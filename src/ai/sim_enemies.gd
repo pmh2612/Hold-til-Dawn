@@ -201,22 +201,27 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 		var near_door: bool = e.pos.distance_to(door_pos) <= e.r + T
 		var goal: Vector2 = door_pos + GameSim.DOOR_DIR[e.door] * (e.r + 0.2 * T)
 		var arrived = near_door
-		var outside = true
+		var in_base_now: bool = SimWorld.inside_base(e.pos, e.r + 2.0)
+		var breach_now: bool = SimPhases.any_breach(sim)
 		if e.state == 1:
 			goal = target_p.pos
-			arrived = e.pos.distance_to(goal) <= e.r + 0.4 * T
-		elif e.state == 3 and (SimWorld.inside_base(e.pos, e.r + 2) or near_door):
-			# through the broken door to the generator
+			arrived = e.pos.distance_to(goal) <= e.r + 0.4 * T and SimWorld.line_clear(sim, e.pos, goal)
+		elif e.state == 3:
+			# through any broken door to the generator
 			goal = Vector2.ZERO
-			arrived = e.pos.length() <= 2.5 * T
-			outside = false
+			arrived = e.pos.length() <= 2.5 * T and SimWorld.inside_base(e.pos)
+		var goal_in_base: bool = SimWorld.inside_base(goal, e.r + 2.0)
+		var use_base_nav: bool = in_base_now or ((goal_in_base or e.state == 3) and breach_now)
+		var outside: bool = not use_base_nav
 		if not arrived:
-			var way = enemy_waypoint(sim, e, goal, outside)
-			e.pos += (way - e.pos).normalized() * minf(e.spd * dt, e.pos.distance_to(goal))
+			var way: Vector2 = base_waypoint(sim, e.pos, goal, float(e.r), int(e.door), float(e.get("stuck_t", 0.0))) if use_base_nav else Vector2(enemy_waypoint(sim, e, goal, true))
+			var step_vec: Vector2 = way - e.pos
+			if step_vec.length_squared() > 0.0001:
+				e.pos += step_vec.normalized() * minf(e.spd * dt, maxf(step_vec.length(), minf(e.spd * dt, e.pos.distance_to(goal))))
 		elif e.cd <= 0:
 			enemy_attack(sim, e, target_p)
 		e.pos = SimWorld.move_actor(sim, old_pos, e.pos, e.r)
-		if outside:
+		if outside and not SimWorld.inside_base(e.pos, e.r + 2.0):
 			e.pos = SimWorld.push_out(e.pos, e.r)
 		tick_blocked(sim, e, old_pos, arrived, dt)
 		index += 1
@@ -313,16 +318,26 @@ static func enemy_near(sim: GameSim, pos, radius) -> Variant:
 static func tick_spitter(sim: GameSim, e, dt) -> void:
 	var best = nearest_player(sim, e.pos, ROAM_SIGHT if e.state == 4 else 8.0 * T, false)
 	var bd: float = best.pos.distance_to(e.pos) if best != null else INF
+	var in_base_now: bool = SimWorld.inside_base(e.pos, e.r + 2.0)
 	if best == null and e.state == 4:
 		SimRoamers.wander(sim, e, dt)
 	elif best == null:
 		var front: Vector2 = Vector2(GameSim.DOOR_POS[e.door] + GameSim.DOOR_DIR[e.door] * 4 * T)
 		if e.pos.distance_to(front) > 0.5 * T:
-			e.pos += (enemy_waypoint(sim, e, front) - e.pos).normalized() * e.spd * dt
-			e.pos = SimWorld.push_out(e.pos, e.r)
+			var way: Vector2 = base_waypoint(sim, e.pos, front, float(e.r), int(e.door), float(e.get("stuck_t", 0.0))) if in_base_now else Vector2(enemy_waypoint(sim, e, front))
+			var step_v: Vector2 = way - e.pos
+			if step_v.length_squared() > 0.0001:
+				e.pos += step_v.normalized() * e.spd * dt
+			if not in_base_now:
+				e.pos = SimWorld.push_out(e.pos, e.r)
 	elif bd > 5.5 * T or not SimWorld.line_clear(sim, e.pos, best.pos):
-		e.pos += (enemy_waypoint(sim, e, best.pos) - e.pos).normalized() * e.spd * dt
-		e.pos = SimWorld.push_out(e.pos, e.r)
+		var use_base: bool = in_base_now or (SimWorld.inside_base(best.pos, e.r + 2.0) and SimPhases.any_breach(sim))
+		var way: Vector2 = base_waypoint(sim, e.pos, best.pos, float(e.r), int(e.door), float(e.get("stuck_t", 0.0))) if use_base else Vector2(enemy_waypoint(sim, e, best.pos))
+		var step_v: Vector2 = way - e.pos
+		if step_v.length_squared() > 0.0001:
+			e.pos += step_v.normalized() * e.spd * dt
+		if not use_base:
+			e.pos = SimWorld.push_out(e.pos, e.r)
 	elif e.cd <= 0:
 		e.cd = SPITTER_ATTACK_INTERVAL
 		swung(sim, e)
@@ -468,6 +483,61 @@ static func spawn_position(sim: GameSim, door: int, distance: float, any_side: b
 	while float(SimWorld.wall_dist(pos)) < distance * T:
 		pos += dir * T
 	return pos
+
+# Guided navigation through broken base doors and around interior furniture so enemies never wedge on door jambs or tables.
+static func base_waypoint(sim: GameSim, from: Vector2, goal: Vector2, radius: float, preferred_door: int = -1, stuck_t: float = 0.0) -> Vector2:
+	var from_in: bool = SimWorld.inside_base(from, -2.0)
+	var goal_in: bool = SimWorld.inside_base(goal, 2.0)
+	var walls = SimWorld.wall_rects(SimWorld.door_mask(sim))
+	if from_in != goal_in:
+		var door: int = -1
+		if preferred_door >= 0 and preferred_door < 3 and float(sim.doors[preferred_door]) <= 0.0:
+			door = preferred_door
+		var best_d: float = INF
+		if door < 0:
+			for i in range(3):
+				if float(sim.doors[i]) <= 0.0:
+					var d_score: float = from.distance_to(GameSim.DOOR_POS[i]) + GameSim.DOOR_POS[i].distance_to(goal)
+					if d_score < best_d:
+						best_d = d_score
+						door = i
+		if door >= 0:
+			var dp: Vector2 = Vector2(GameSim.DOOR_POS[door])
+			var dd: Vector2 = Vector2(GameSim.DOOR_DIR[door])
+			var side_offset: float = absf((from - dp).dot(dd.orthogonal()))
+			var along_out: float = (from - dp).dot(dd)
+			var outer_pt: Vector2 = dp + dd * (radius + 0.75 * T)
+			var inner_pt: Vector2 = dp - dd * (radius + 0.9 * T)
+			if not from_in:
+				# Approach the exact centreline outside the broken doorway, then step straight through.
+				if along_out > radius + 0.85 * T or side_offset > 0.45 * T:
+					return SimWorld.navigate(sim, from, outer_pt, radius, true)
+				return inner_pt
+			else:
+				# Exiting the base: line up with the interior threshold first, routing via open centre if furniture blocks.
+				var along_in: float = -along_out
+				if along_in > radius + 0.95 * T or side_offset > 0.45 * T:
+					if sim.world.navigation_segment_clear(from, inner_pt, radius, walls, Vector2.INF):
+						return inner_pt
+					if from.length() > 1.0 * T:
+						return Vector2.ZERO
+					return SimWorld.navigate(sim, from, inner_pt, radius, false)
+				return outer_pt
+	# Both inside the base (or no broken door): steer cleanly around interior furniture.
+	if sim.world.navigation_segment_clear(from, goal, radius, walls, goal):
+		return goal
+	if from_in and from.length() > 1.1 * T and sim.world.navigation_segment_clear(from, Vector2.ZERO, radius, walls, Vector2.INF):
+		return Vector2.ZERO
+	var way: Vector2 = Vector2(SimWorld.navigate(sim, from, goal, radius, false))
+	if way.distance_squared_to(from) < 16.0 or stuck_t >= 0.35:
+		# Unstick steering: nudge toward open base centre plus a gentle tangent toward the goal.
+		var to_center: Vector2 = -from
+		var to_goal: Vector2 = goal - from
+		var dir: Vector2 = (to_center.normalized() * 0.65 + to_goal.normalized() * 0.55)
+		if dir.length_squared() < 0.01:
+			dir = Vector2.DOWN
+		return from + dir.normalized() * T
+	return way
 
 static func enemy_waypoint(sim: GameSim, e, goal, outside = null) -> Variant:
 	if outside == null: outside = true

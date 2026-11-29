@@ -710,6 +710,22 @@ func get_navigation_grid(radius: float, walls) -> Variant:
 			for x in range(maxi(-NAV_REACH, lo.x), mini(NAV_REACH, hi.x) + 1):
 				if box.has_point(Vector2(x, y) * 32):
 					grid.set_point_solid(Vector2i(x, y))
+	# Keep open doorway centrelines passable on the 32 px grid whenever the actual gap fits this body radius.
+	if walls.size() > 1 and radius < GameSim.DOOR_GAP - 1.0:
+		for i in range(3):
+			var dp: Vector2 = Vector2(GameSim.DOOR_POS[i])
+			var blocked_door: bool = false
+			for wall in walls:
+				if wall.has_point(dp):
+					blocked_door = true
+					break
+			if blocked_door:
+				continue
+			var dd: Vector2 = Vector2(GameSim.DOOR_DIR[i])
+			for step_i in range(-2, 3):
+				var cell := Vector2i(((dp + dd * float(step_i) * 24.0) / 32.0).round())
+				if grid.is_in_boundsv(cell):
+					grid.set_point_solid(cell, false)
 	var result = Cs.init(NavigationGrid.new(), {"grid": grid})
 	fast_grids[[radius, walls]] = result
 	navigation_grid_builds += 1

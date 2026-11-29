@@ -125,8 +125,8 @@ static func at_bench(sim: GameSim, p) -> bool:
 static func craft_role(recipe) -> int:
 	return 1 if recipe[3] == "healing_flask" else 2 if recipe[5] else -1
 
-static func can_craft_here(sim: GameSim, p, idx: int) -> bool:
-	return sim.phase in ["day", "dusk", "night"] if GameSim.RECIPES[idx][3] == "revive" else at_bench(sim, p)
+static func can_craft_here(sim: GameSim, p, _idx: int) -> bool:
+	return at_bench(sim, p)
 
 # Checks every rule of MEC-10; Note() tells the player why not.
 static func can_craft(sim: GameSim, p, idx: int, tell: bool = true) -> bool:

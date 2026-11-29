@@ -3,7 +3,7 @@ extends RefCounted
 
 # Part of GameSim (game_sim.gd); in the C# version this was src/world/GameSim.World.cs.
 # Rules only: the match state lives on GameSim, passed in as `sim`.
-const STORAGE_REACH: float = 1.8 * T
+const STORAGE_REACH: float = 1.25 * T
 
 # The wall pieces for each of the 8 ways the three doors can be open or shut, built once: bodies are pushed
 # out of them several times a tick. Callers only read the arrays.

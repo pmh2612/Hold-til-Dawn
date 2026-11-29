@@ -120,11 +120,14 @@ func at_storage_local(me) -> bool:
 # Panels close by themselves out of reach: the workbench tab, and the bag when it was opened as the chest. The tab
 # keeps half a tile of slack past the reach, so a step back while crafting does not flick it shut.
 var bag_at_chest: bool = false
-const PANEL_SLACK: float = 0.5 * GameSim.T
+const PANEL_SLACK: float = 0.1 * GameSim.T
 
 func keep_panels_in_reach(me) -> void:
 	if me == null:
 		return
+	if main.craft_open and bag_open:
+		bag_open = false
+		drag_from = null
 	var in_base: bool = self.in_base_local(me)
 	if bag_open and main.exploration_chests.bag_exploration_chest >= 0 and not main.exploration_chests.at_exploration_chest_local(me, main.exploration_chests.bag_exploration_chest):
 		bag_open = false
@@ -132,8 +135,10 @@ func keep_panels_in_reach(me) -> void:
 		drag_from = null
 	var station: Vector2 = GameSim.RADIO_POS if main.craft_panel.radio_mode else GameSim.WORKBENCH_POS
 	var reach: float = GameSim.RADIO_REACH if main.craft_panel.radio_mode else GameSim.BENCH_REACH
-	if main.craft_open and (int(me[5]) != 0 or not main.craft_panel.field_mode and not (in_base and Vector2(main.local_pos).distance_to(station) <= reach + PANEL_SLACK)):
+	if main.craft_open and (int(me[5]) != 0 or not (in_base and Vector2(main.local_pos).distance_to(station) <= reach + PANEL_SLACK)):
 		main.craft_open = false
+		main.craft_panel.radio_mode = false
+		main.craft_panel.field_mode = false
 		drag_from = null
 	# the chest has no slack: past its reach its slots go (the server refuses them there too)
 	if bag_open and bag_at_chest and not self.at_storage_local(me):
@@ -238,7 +243,7 @@ func filter_primary_attack(pressed: bool) -> bool:
 func bag_slots(vs, me) -> Variant:
 	var out = []
 	var expedition: bool = main.exploration_chests.bag_exploration_chest >= 0 and main.exploration_chests.at_exploration_chest_local(me, main.exploration_chests.bag_exploration_chest)
-	var sto: bool = expedition or self.at_storage_local(me)
+	var sto: bool = expedition or (bag_at_chest and self.at_storage_local(me))
 	var columns: int = 4 if expedition else 8
 	var count: int = GameSim.EXPLORATION_CHEST_SLOTS if expedition else GameSim.STORAGE_SLOTS
 	var inv_w: float = 4 * SLOT + 3 * SLOT_GAP

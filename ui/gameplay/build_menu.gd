@@ -73,17 +73,15 @@ func build_problem(me) -> Variant:
 	var why = SimTowers.tower_spot_problem(spot, main.geometry)
 	if why != "":
 		return why
-	if main.snap.get("tw", []).size() + main.snap.get("construction", []).size() >= GameSim.MAX_TOWERS:
+	var existing_towers: int = main.snap.get("tw", []).size() + main.snap.get("construction", []).size()
+	if existing_towers >= GameSim.MAX_TOWERS:
 		return "Tower limit"
 	for q in main.snap.ps.values():
 		if Vector2(q[2]).distance_to(spot) < 1.1 * T:
 			return "Spot occupied"
-	if main.snap.get("free_tower", false):
-		return ""
-	var tier: int = 2
+	if existing_towers > 0 and 2 > main.snap.get("unlock", 0):
+		return "Defeat first boss"
 	var cost = GameSim.TOWER_COST
-	if tier > main.snap.get("unlock", 0):
-		return "Clear night 1" if tier == 1 else "Defeat first boss"
 	for res in cost:
 		if InventoryUi.carried(me, res) < cost[res]:
 			return "Need %d %s" % [cost[res], res]
@@ -112,13 +110,11 @@ func draw_build_menu(c, vs, me) -> void:
 	main.panel(c, box_)
 	main.text(c, box_.position + Vector2(10, 16), "TOWER | T: cancel", 10, GOLD, 0, -1.0, true)
 	var unlock: int = main.snap.get("unlock", 0)
+	var existing_towers: int = main.snap.get("tw", []).size() + main.snap.get("construction", []).size()
 	for i in range(BUILD_OPTIONS.size()):
 		var o = BUILD_OPTIONS[i]
-		var locked: bool = o[3] > unlock
+		var locked: bool = existing_towers > 0 and o[3] > unlock
 		var cost = o[2]
-		if o[0] == "tower" and main.snap.get("free_tower", false):
-			locked = false
-			cost = "free"
 		var picked: bool = o[0] == build_kind
 		var col: Color = Color(1, 1, 1, 0.35) if locked else GOLD if picked else Color.WHITE
 		main.text(c, box_.position + Vector2(10, 38 + i * 18), "%d  %s - %s%s" % [i + 1, o[1], cost, "  LOCKED" if locked else ""], 11, col)

@@ -90,14 +90,14 @@ static func build_tower(sim: GameSim, p, at = null) -> void:
 	if i < 0:
 		SimPlayers.note(sim, p, "Tower limit: %d" % [MAX_TOWERS])
 		return
-	if not sim.free_tower:
-		if sim.unlock < 2:
-			SimPlayers.note(sim, p, "Defeat first boss")
+	var existing_towers: int = sim.towers.filter(func(tw): return tw != null).size() + sim.construction.size()
+	if existing_towers > 0 and sim.unlock < 2:
+		SimPlayers.note(sim, p, "Defeat first boss")
+		return
+	for res in GameSim.TOWER_COST:
+		if SimInventory.count(sim, p, res) < GameSim.TOWER_COST[res]:
+			SimPlayers.note(sim, p, "Need 10 wood + 5 titanium")
 			return
-		for res in GameSim.TOWER_COST:
-			if SimInventory.count(sim, p, res) < GameSim.TOWER_COST[res]:
-				SimPlayers.note(sim, p, "Need 10 wood + 5 titanium")
-				return
 	if not SimConstruction.reserve_tower(sim, p, i, spot):
 		SimPlayers.note(sim, p, "Spot reserved")
 

@@ -55,7 +55,7 @@ var next_wave = 0.0
 var carry = 0.0
 var boss_spawned = false
 var towers = [null, null, null]
-var free_tower = true
+var free_tower = false
 var ext = -1.0
 var pad_clear = [0.0, 0.0, 0.0]
 var msg = ""
@@ -264,9 +264,9 @@ static var NODE_MUL: int = WorldSettings.get_current().node_multiplier
 const WORKBENCH_POS: Vector2 = Vector2(-3.2, -2.0) * T
 const STORAGE_POS: Vector2 = Vector2(3.3, -2.0) * T
 const RADIO_POS: Vector2 = Vector2(3.0, 1.25) * T
-const RADIO_REACH: float = 1.5 * T
+const RADIO_REACH: float = 1.35 * T
 # how close you have to stand to use them
-const BENCH_REACH: float = 2.2 * T
+const BENCH_REACH: float = 1.35 * T
 var harvest_snapshot_source
 var harvest_snapshot = []
 var harvest_snapshot_state = []
@@ -422,7 +422,7 @@ func start_match() -> Variant:
 	doors = [DOOR_HP, DOOR_HP, DOOR_HP]
 	unlock = 0
 	towers = [null, null, null]
-	free_tower = true
+	free_tower = false
 	SimConstruction.cancel_all_construction(self)
 	shown_unlock = 0
 	bosses_killed = 0

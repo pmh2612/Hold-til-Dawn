@@ -208,8 +208,11 @@ static func tick_hunt(sim: GameSim, e, dt: float) -> void:
 	if not arrived:
 		# A boss embedded in a resource cluster cannot use its ordinary navigation grid to escape.
 		var escaping: bool = ignores_scenery(e)
-		var way: Vector2 = e.goal if escaping else SimEnemies.enemy_waypoint(sim, e, e.goal, false)
-		e.pos = SimWorld.move_actor(sim, old, old + (way - old).normalized() * minf(e.spd * dt, old.distance_to(e.goal)), e.r, escaping)
+		var use_base_nav: bool = not escaping and (SimWorld.inside_base(e.pos, e.r + 4.0) or (SimWorld.inside_base(e.goal, e.r + 4.0) and SimPhases.any_breach(sim)))
+		var way: Vector2 = e.goal if escaping else SimEnemies.base_waypoint(sim, e.pos, e.goal, float(e.r), int(e.door), float(e.get("stuck_t", 0.0))) if use_base_nav else Vector2(SimEnemies.enemy_waypoint(sim, e, e.goal, false))
+		var move_vec: Vector2 = way - old
+		if move_vec.length_squared() > 0.0001:
+			e.pos = SimWorld.move_actor(sim, old, old + move_vec.normalized() * minf(e.spd * dt, maxf(move_vec.length(), minf(e.spd * dt, old.distance_to(e.goal)))), e.r, escaping)
 	elif e.cd <= 0:
 		var aim: Vector2 = GameSim.DOOR_POS[e.door] if e.state == 2 else e.goal
 		e.face = (aim - e.pos).angle()

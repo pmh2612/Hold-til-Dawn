@@ -120,19 +120,28 @@ func gameplay_key(code) -> void:
 	elif code == 77:
 		main.minimap.toggle_map()
 	elif code == 67:
+		if main.craft_open:
+			main.craft_open = false
+			main.craft_panel.radio_mode = false
+			main.craft_panel.field_mode = false
+			main.inventory.drag_from = null
+			return
+		# Never allow opening C while Tab (bag/storage) is already open.
+		if main.inventory.bag_open:
+			return
 		var me = main.snap.ps.get(main.my_id)
-		if not main.craft_open:
-			var at_radio: bool = me != null and int(me[5]) == 0 and main.inventory.in_base_local(me) and SimWorld.near_radio(Vector2(main.local_pos))
-			if me == null or int(me[5]) != 0:
-				return
-			main.craft_panel.radio_mode = at_radio
-			main.craft_panel.field_mode = not at_radio and not main.inventory.at_bench_local(me)
-			if main.craft_panel.field_mode:
-				main.craft_panel.select_craft_category(1)
-				main.craft_panel.craft_sel = 9
-			if at_radio:
-				main.act("radio_open")
-		main.craft_open = not main.craft_open
+		if me == null or int(me[5]) != 0:
+			return
+		var at_radio: bool = main.inventory.in_base_local(me) and SimWorld.near_radio(Vector2(main.local_pos))
+		var at_bench: bool = main.inventory.at_bench_local(me)
+		if not at_radio and not at_bench:
+			main.build_menu.note("Stand close to workbench")
+			return
+		main.craft_panel.radio_mode = at_radio
+		main.craft_panel.field_mode = false
+		if at_radio:
+			main.act("radio_open")
+		main.craft_open = true
 		main.build_menu.close_build()
 		main.minimap.map_big = false
 		main.craft_panel.select_craft_category(main.craft_panel.craft_category)
@@ -140,7 +149,10 @@ func gameplay_key(code) -> void:
 		main.exploration_chests.bag_exploration_chest = -1
 		main.inventory.drag_from = null
 	elif code == 4194306:
-		# the bag opens anywhere; opened at the chest it is the chest, and closes when you walk away from it
+		# Never allow opening Tab while C (workbench/radio) is already open.
+		if main.craft_open:
+			return
+		# the bag opens anywhere; the 40-slot shared storage only appears when standing right next to the chest
 		main.inventory.bag_open = not main.inventory.bag_open
 		main.exploration_chests.bag_exploration_chest = -1
 		if main.inventory.bag_open:
@@ -150,7 +162,6 @@ func gameplay_key(code) -> void:
 					break
 		main.inventory.bag_at_chest = main.inventory.bag_open and main.inventory.at_storage_local(main.snap.ps.get(main.my_id))
 		main.inventory.drag_from = null
-		main.craft_open = false
 	elif code == 4194340:
 		main.act("skip")
 	else:

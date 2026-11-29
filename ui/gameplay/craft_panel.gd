@@ -179,7 +179,7 @@ func craft_block(me, i: int) -> Variant:
 		var have: int = main.survival_feedback.craft_have_local(me, Cs.s(res))
 		if have < need:
 			return "Need %d %s" % [need - have, SimInventory.item_name(res)]
-	if id != "revive" and not main.inventory.at_bench_local(me):
+	if not main.inventory.at_bench_local(me):
 		return "Move to workbench"
 	var busy: int = int(me[26])
 	if busy >= 0 and busy != i:

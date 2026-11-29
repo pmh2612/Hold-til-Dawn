@@ -29,7 +29,7 @@ func _ready() -> void:
 	var p = s.players[1]
 	var q = s.players[2]
 	SimPhases.dusk(s)
-	check(s.towers.all(func(tw): return tw == null) and s.free_tower, "dusk never builds a tower automatically")
+	check(s.towers.all(func(tw): return tw == null), "dusk never builds a tower automatically")
 	s.phase = "day"
 	s.nodes.clear()
 	s.enemies.clear()
@@ -38,9 +38,13 @@ func _ready() -> void:
 	q.pos = GameSim.HALF * -0.5
 	var at = s.free_tower_spot(0)
 	s.action(1, "build", ["tower", at, false])
+	check(s.construction.is_empty() and s.towers.all(func(tw): return tw == null), "tower placement is rejected without 10 wood and 5 titanium")
+	s.set_count(p, "wood", 10)
+	s.set_count(p, "titanium", 5)
+	s.action(1, "build", ["tower", at, false])
 	check(s.construction.size() == 1 and s.towers.all(func(tw): return tw == null), "confirming a position starts the six-second channel without an instant tower")
 	s.tick_tower_construction(p, 6.1)
-	check(s.towers[0] != null and not s.free_tower, "manual construction completes the free tower")
+	check(s.towers[0] != null and s.count(p, "wood") == 0 and s.count(p, "titanium") == 0, "manual construction completes the tower and consumes 10 wood + 5 titanium")
 	s.set_count(p, "wood", 20)
 	s.set_count(p, "stone", 20)
 	for kind in ["wood", "stone"]:
@@ -110,7 +114,8 @@ func _ready() -> void:
 
 	# Regression: closing placement while the confirming LMB is held used to attack and cancel it.
 	s.towers = [null, null, null]
-	s.free_tower = true
+	s.set_count(p, "wood", 10)
+	s.set_count(p, "titanium", 5)
 	s.world.rebuild([], s.towers, [])
 	at = s.free_tower_spot(0)
 	p.pos = at + Vector2(0, 80)
@@ -156,6 +161,66 @@ func _ready() -> void:
 	check(p.atk, "releasing then clicking again restores normal combat")
 	click.pressed = false
 	Input.parse_input_event(click.duplicate())
+	# Regression: enemies moving into and inside the base through a broken door must not get stuck.
+	var bs = GameSim.new()
+	bs.add_player(1, "Eng", 2)
+	bs.start_match()
+	bs.nodes.clear()
+	bs.enemies.clear()
+	bs.world.rebuild([], bs.towers, [])
+	bs.phase = "night"
+	bs.active = [0]
+	bs.next_wave = INF
+	bs.doors[0] = 0.0
+	bs.broken[0] = true
+	var bp = bs.players[1]
+	bp.pos = Vector2(3.0 * GameSim.T, 0.5 * GameSim.T)
+	bp.inside = true
+	var g_in = bs.spawn(GameSim.GRUNT, 0, 0.0)
+	g_in.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 3.0 * GameSim.T
+	var w_corner = bs.spawn(GameSim.WRECKER, 0, 0.0)
+	w_corner.pos = GameSim.WORKBENCH_POS + Vector2(-12.0, 26.0)
+	w_corner.state = 3
+	var start_base_hp: float = float(bs.base_hp)
+	for _i in range(140):
+		bs.tick_enemies(0.05)
+	check(SimWorld.inside_base(g_in.pos) and bs.base_hp < start_base_hp, "breaching enemies enter through broken door and damage the generator without getting stuck")
+	check(w_corner.pos.length() < 3.0 * GameSim.T, "interior enemies navigate around base furniture toward the generator without getting stuck")
+	# Regression: AI Engineer bot builds towers when holding materials, repairs towers, and dodges line/acid/proj hazards.
+	var ais = GameSim.new()
+	ais.add_player(1, "Scout", 0)
+	ais.action(1, "add_bot", 0)
+	ais.start_match()
+	ais.nodes.clear()
+	ais.enemies.clear()
+	ais.world.rebuild([], ais.towers, [])
+	var eng_bot = ais.players.values().filter(func(x): return x.bot and x.role == 2)[0]
+	ais.active = [0]
+	ais.players[1].pos = Vector2.ZERO
+	eng_bot.pos = ais.free_tower_spot(0) + Vector2(0, 72)
+	ais.set_count(eng_bot, "wood", 15)
+	ais.set_count(eng_bot, "titanium", 5)
+	for _i in range(160):
+		ais.tick(0.05)
+	check(ais.towers[0] != null and ais.count(eng_bot, "titanium") == 0, "Engineer bot builds a defence tower automatically when carrying materials")
+	ais.towers[0].hp = 120.0
+	ais.towers[0].pause = 0.0
+	ais.set_count(eng_bot, "wood", 10)
+	for _i in range(80):
+		ais.tick(0.05)
+	check(ais.towers[0].hp > 140.0, "Engineer bot repairs damaged defence towers automatically")
+	var dodge_start: Vector2 = eng_bot.pos
+	ais.tele.append({"kind": "line", "pos": dodge_start - Vector2(64, 0), "end": dodge_start + Vector2(180, 0), "r": 24.0, "t": 1.0, "dur": 1.0, "dmg": 35.0})
+	var dg = Bots.dodge_goal(ais, eng_bot)
+	check(dg != null and absf(Vector2(dg).y - dodge_start.y) > 28.0, "AI teammates sidestep boss line telegraphs perpendicularly")
+	ais.tele.clear()
+	ais.acid_pools.append({"pos": dodge_start, "r": 64.0, "until": ais.clock + 5.0})
+	var ag = Bots.dodge_goal(ais, eng_bot)
+	check(ag != null and Vector2(ag).distance_to(dodge_start) > 64.0, "AI teammates move out of boss acid pools")
+	ais.acid_pools.clear()
+	ais.proj.append({"pos": dodge_start - Vector2(96, 0), "vel": Vector2(256, 0), "dmg": 6.0, "ttl": 1.0})
+	var pg = Bots.dodge_goal(ais, eng_bot)
+	check(pg != null and absf(Vector2(pg).y - dodge_start.y) > 24.0, "AI teammates sidestep incoming enemy projectiles")
 	game.queue_free()
 	await get_tree().process_frame
 	print(("GAMEPLAY REFINE FAILED" if failed else "GAMEPLAY REFINE ALL OK") + ": %d checks" % checks)

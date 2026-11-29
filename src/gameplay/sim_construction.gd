@@ -36,10 +36,15 @@ static func tick_tower_construction(sim: GameSim, p, dt: float) -> bool:
 		if int(job.get("owner")) != int(p.id):
 			continue
 		var at: Vector2 = Vector2(job.get("pos"))
-		if p.state != 0 or p.role != 2 or SimInventory.count(sim, p, "hammer") <= 0 or p.inside or p.craft_idx >= 0 or p.atk or p.taken > job.get("taken") or Vector2(p.pos).distance_to(Vector2(job.get("origin"))) > 4:
+		var has_materials: bool = true
+		for id in GameSim.TOWER_COST:
+			if SimInventory.count(sim, p, id) < GameSim.TOWER_COST[id]:
+				has_materials = false
+				break
+		if p.state != 0 or p.role != 2 or SimInventory.count(sim, p, "hammer") <= 0 or not has_materials or p.inside or p.craft_idx >= 0 or p.atk or p.taken > job.get("taken") or Vector2(p.pos).distance_to(Vector2(job.get("origin"))) > 4:
 			sim.construction.remove_at(i)
 			p.tower_build_t = 0.0
-			SimPlayers.note(sim, p, "Build cancelled")
+			SimPlayers.note(sim, p, "Need tower materials" if not has_materials else "Build cancelled")
 			return false
 		p.activity = "repair"
 		p.activity_target = at
@@ -56,20 +61,18 @@ static func tick_tower_construction(sim: GameSim, p, dt: float) -> bool:
 				why = "Spot occupied"
 		if sim.towers[job.get("slot")] != null:
 			why = "Tower slot occupied"
-		if not sim.free_tower:
-			if sim.unlock < 2:
-				why = "Defeat first boss"
-			for id in GameSim.TOWER_COST:
-				if SimInventory.count(sim, p, id) < GameSim.TOWER_COST[id]:
-					why = "Need tower materials"
+		var built_towers: int = sim.towers.filter(func(tw): return tw != null).size()
+		if built_towers > 0 and sim.unlock < 2:
+			why = "Defeat first boss"
+		for id in GameSim.TOWER_COST:
+			if SimInventory.count(sim, p, id) < GameSim.TOWER_COST[id]:
+				why = "Need tower materials"
 		if why != "":
 			SimPlayers.note(sim, p, why)
 			return true
-		if sim.free_tower:
-			sim.free_tower = false
-		else:
-			for id in GameSim.TOWER_COST:
-				SimInventory.take(sim, p, id, GameSim.TOWER_COST[id])
+		for id in GameSim.TOWER_COST:
+			SimInventory.take(sim, p, id, GameSim.TOWER_COST[id])
+		sim.free_tower = false
 		SimTowers.place_tower(sim, job.get("slot"), at)
 		sim.world.rebuild(sim.nodes, sim.towers, sim.built_walls)
 		SimPlayers.note(sim, p, "Tower ready")

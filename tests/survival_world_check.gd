@@ -116,11 +116,15 @@ func run() -> void:
 	p.pos = s.free_tower_spot(0)
 	q.pos = Vector2.ZERO
 	s.build_tower(p)
-	check(s.construction.size() == 1 and s.towers[0] == null and s.free_tower, "tower starts as a reserved dirt foundation")
+	check(s.construction.is_empty() and s.towers[0] == null, "tower requires materials even for the first tower")
+	s.set_count(p, "wood", 10)
+	s.set_count(p, "titanium", 5)
+	s.build_tower(p)
+	check(s.construction.size() == 1 and s.towers[0] == null, "tower starts as a reserved dirt foundation")
 	s.tick_tower_construction(p, 5.9)
 	check(s.towers[0] == null, "tower cannot fire before six seconds")
 	s.tick_tower_construction(p, 0.2)
-	check(s.towers[0] != null and not s.free_tower, "six seconds completes the free tower")
+	check(s.towers[0] != null and s.count(p, "wood") == 0 and s.count(p, "titanium") == 0, "six seconds completes the tower and consumes materials")
 	s.unlock = 2
 	p.pos = s.free_tower_spot(2)
 	s.set_count(p, "wood", 20)

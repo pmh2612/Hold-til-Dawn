@@ -372,24 +372,33 @@ func check_mechanics() -> void:
 	s.world.rebuild(s.nodes, s.towers)
 	var te = s.players[1]
 	var ts = s.players[2]
+	s.set_count(te, "wood", 10)
+	s.set_count(te, "titanium", 5)
 	te.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 1.5 * 32
 	s.action(1, "tower", 0)
 	s.tick_tower_construction(s.players[1], 6.1)
-	self.check(s.towers[0] == null and s.free_tower, "no tower right at a door")
+	self.check(s.towers[0] == null and s.count(te, "wood") == 10, "no tower right at a door")
 	te.pos = SimWorld.pad_pos(0)
 	s.action(1, "tower", 0)
 	s.tick_tower_construction(s.players[1], 6.1)
-	self.check(s.towers[0] == null and s.free_tower, "no tower on a landing pad")
+	self.check(s.towers[0] == null and s.count(te, "wood") == 10, "no tower on a landing pad")
 	self.check(SimTowers.tower_spot_problem(Vector2.ZERO, null) != "" and SimTowers.tower_spot_problem(s.free_tower_spot(1), s.world) == "", "towers go outside the base, anywhere off the pads")
 	ts.pos = s.free_tower_spot(0)
 	s.action(2, "tower", 0)
 	self.check(s.towers[0] == null, "only an Engineer builds towers")
 	ts.pos = Vector2.ZERO
 	te.pos = s.free_tower_spot(0)
+	s.set_count(te, "wood", 0)
+	s.set_count(te, "titanium", 0)
+	s.action(1, "tower", 0)
+	s.tick_tower_construction(s.players[1], 6.1)
+	self.check(s.towers[0] == null and s.construction.is_empty(), "Engineer cannot build a tower without required materials")
+	s.set_count(te, "wood", 10)
+	s.set_count(te, "titanium", 5)
 	s.action(1, "tower", 0)
 	s.tick_tower_construction(s.players[1], 6.1)
 	var tw = s.towers[0]
-	self.check(tw != null and tw.hp == 300.0 and not s.free_tower and s.count(te, "wood") == 0, "the free tower is placed beside door A's landing pad at no cost")
+	self.check(tw != null and tw.hp == 300.0 and s.count(te, "wood") == 0 and s.count(te, "titanium") == 0, "the first tower requires and spends 10 wood + 5 titanium")
 	te.pos = s.free_tower_spot(2)
 	s.set_count(te, "wood", 20)
 	s.set_count(te, "titanium", 10)
@@ -481,7 +490,7 @@ func check_mechanics() -> void:
 	self.run(s, 1.1, "dusk")
 	self.check(s.phase == "dusk", "the vote skips the day once 180 s have passed")
 	self.check(absf(s.t - 15.0) < 0.05, "dusk warning lasts 15 s (BAL-05)")
-	self.check(s.towers.all(func(tw): return tw == null) and s.free_tower, "dusk preserves the free tower for manual placement")
+	self.check(s.towers.all(func(tw): return tw == null), "dusk never builds a tower automatically")
 
 # ---- tests/ai/SimCheck.Bosses.cs
 # Owner: Vu Duc Viet Anh. Boss archetype and threat checks (AGT-05..11, table 4.2, FML-05, FML-09).
