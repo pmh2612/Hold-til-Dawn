@@ -229,6 +229,7 @@ static func reset_player(sim: GameSim, p) -> void:
 	p.attack_sequence = 0
 	p.attack_item = ""
 	p.attack_aim = 0.0
+	p.blade_combo = 0
 	p.hit_kind = ""
 	p.hit_sequence = 0
 	clear_poison(p)
@@ -238,6 +239,8 @@ static func reset_player(sim: GameSim, p) -> void:
 	p.revive_p = 0.0
 	p.revive_target = null
 	p.gather_acc = 0.0
+	p.gathering = false
+	p.gather_pos = Vector2.ZERO
 	p.repair_acc = 0.0
 	p.aim = 0.0
 	p.atk = false
@@ -342,14 +345,28 @@ static func tick_players(sim: GameSim, dt) -> void:
 		tick_craft(sim, p, dt)
 		if p.inside:
 			p.revive_p = 0.0
+			p.gathering = false
+			p.gather_acc = 0.0
+			if p.inter and p.role == 2 and Vector2(p.pos).length() <= 2.4 * T and float(sim.base_hp) < float(BASE_HP):
+				if SimInventory.count(sim, p, "repair_kit") > 0:
+					SimTacticalItems.use_tactical_item(sim, p, "repair_kit", Vector2.ZERO)
+				else:
+					note(sim, p, "Need repair kit")
+				p.inter = false
 			continue
+		if p.atk or p.channel > 0 or p.craft_idx >= 0:
+			p.gathering = false
+			p.gather_acc = 0.0
 		if p.atk and p.atk_cd <= 0:
 			attack(sim, p)
 		if p.inter:
 			interact(sim, p, dt)
 		else:
 			p.revive_p = 0.0
-			p.gather_acc = 0.0
+			if p.get("gathering", false):
+				tick_gather(sim, p, dt)
+			else:
+				p.gather_acc = 0.0
 
 static func tick_entry(sim: GameSim, p, dt) -> void:
 	var door = -1
@@ -386,38 +403,71 @@ static func begin_attack_pose(p, item: String, duration: float) -> void:
 	p.attack_item = item
 	p.attack_aim = float(p.aim)
 
-# MEC-02 / MEC-03: a melee swing hits every enemy in the 90-degree arc once; a bow fires one arrow.
+static func _knockback_enemy(sim: GameSim, e, dir: Vector2, dist: float) -> void:
+	if e.hp <= 0 or int(e.type) == BOSS:
+		return
+	var push: Vector2 = dir.normalized() if dir.length_squared() > 0.001 else Vector2.RIGHT
+	var start: Vector2 = Vector2(e.pos)
+	var next: Vector2 = SimWorld.move_actor(sim, start, start + push * dist, float(e.r))
+	var open_doors = sim.doors.map(func(d): return sim.phase != "night" or d <= 0)
+	next = SimWorld.collide(next, float(e.r), open_doors)
+	if IslandMap.on_land(next, float(e.r)):
+		e.pos = next
+
+# MEC-02 / MEC-03: melee weapons have distinct arcs and perks; crafted bows fire loaded explosive arrows first, then normal arrows.
 static func attack(sim: GameSim, p) -> void:
 	var selected = SimTacticalItems.selected_item(sim, p)
 	if SimTacticalItems.is_tactical_use(selected):
+		return
+	if selected == "explosive_arrow":
+		note(sim, p, "Drag onto Bow to load")
+		p.atk_cd = 0.5
 		return
 	var w = p.weapon
 	if w == "long_spear":
 		SimTacticalItems.attack_long_spear(sim, p)
 		return
 	var st = GameSim.WEAPON_STATS[w]
-	if st[4] and not SimInventory.use_bow_arrow(p):
-		note(sim, p, "No arrows")
-		SimAudio.emit(sim, "empty_bow", p.pos, p.id)
-		p.atk_cd = 0.5
-		return
+	var ammo_kind: String = "arrow"
+	if st[4]:
+		ammo_kind = SimInventory.consume_bow_ammo(p)
+		if ammo_kind == "":
+			note(sim, p, "No arrows")
+			SimAudio.emit(sim, "empty_bow", p.pos, p.id)
+			p.atk_cd = 0.5
+			return
 	p.atk_cd = attack_interval(w, int(p.role))
-	begin_attack_pose(p, w, GameSim.WEAPON_SWING_TIME)
+	var pose_item: String = "explosive_arrow" if (st[3] and ammo_kind == "explosive_arrow") else Cs.s(w)
+	begin_attack_pose(p, pose_item, GameSim.WEAPON_SWING_TIME)
 	SimAudio.emit(sim, "bow" if st[3] else "attack_" + str(w), p.pos, p.id)
 	var dir = Vector2.from_angle(p.aim)
 	if st[3]:
-		sim.arrows.append({"pos": p.pos + dir * (0.4 * T), "vel": dir * ARROW_SPEED * T, "dmg": st[0], "left": st[2] * T - 0.4 * T, "owner": p.id})
+		if ammo_kind == "explosive_arrow":
+			sim.arrows.append({"pos": p.pos + dir * (0.4 * T), "vel": dir * ARROW_SPEED * T, "dmg": SimTacticalItems.EXPLOSIVE_ARROW_DAMAGE, "left": st[2] * T - 0.4 * T, "owner": p.id, "explosive": true})
+		else:
+			sim.arrows.append({"pos": p.pos + dir * (0.4 * T), "vel": dir * ARROW_SPEED * T, "dmg": st[0], "left": st[2] * T - 0.4 * T, "owner": p.id})
 		return
 	var reach: float = float(st[2] * T)
+	var min_dot: float = cos(PI / 3.0) if w == "stun_maul" else cos(deg_to_rad(55.0)) if w == "titanium_blade" else cos(PI / 4.0)
+	var dmg: float = float(st[0])
+	if w == "titanium_blade":
+		var combo: int = int(p.get("blade_combo", 0)) + 1
+		if combo >= 3:
+			combo = 0
+			dmg = roundf(dmg * SimTacticalItems.TITANIUM_BLADE_CRIT_MUL)
+		p.blade_combo = combo
 	for e in sim.enemies:
 		var d: Vector2 = Vector2(e.pos - p.pos)
-		if d.length() <= reach + e.r and (d.length() < 0.5 * T or dir.dot(d.normalized()) >= cos(PI / 4)) and SimWorld.line_clear(sim, p.pos, e.pos):
-			hit(sim, e, st[0], p)
+		if d.length() <= reach + e.r and (d.length() < 0.5 * T or dir.dot(d.normalized()) >= min_dot) and SimWorld.line_clear(sim, p.pos, e.pos):
+			hit(sim, e, dmg, p)
 			if w == "stun_maul":
 				if e.type == BOSS:
-					e.slow_until = float(sim.clock) + 1.0
+					e.slow_until = maxf(float(e.get("slow_until", 0.0)), float(sim.clock) + SimTacticalItems.STUN_MAUL_BOSS_SLOW)
 				else:
-					e.stun_until = float(sim.clock) + 0.8
+					e.stun_until = maxf(float(e.get("stun_until", 0.0)), float(sim.clock) + SimTacticalItems.STUN_MAUL_STUN)
+					_knockback_enemy(sim, e, d if d.length_squared() > 1.0 else dir, 0.55 * T)
+			elif w == "hammer":
+				_knockback_enemy(sim, e, d if d.length_squared() > 1.0 else dir, 0.75 * T)
 	sim.enemies = sim.enemies.filter(func(e): return e.hp > 0)
 
 # Arrows fly toward the cursor, hit the first enemy on their way and stop at walls or at their range.
@@ -494,10 +544,125 @@ static func hit(sim: GameSim, e, dmg, p) -> void:
 		if e.type == BOSS:
 			sim.boss_dead = true
 
+static func nearest_gather_node(sim: GameSim, p):
+	var best = null
+	var best_d: float = 1.5 * T
+	for nd in sim.nodes:
+		if nd.amount > 0:
+			var dist: float = nd.pos.distance_to(p.pos)
+			if dist <= best_d and SimWorld.line_clear(sim, p.pos, nd.pos, nd.pos):
+				best_d = dist
+				best = nd
+	return best
+
+static func try_engineer_repair_interact(sim: GameSim, p) -> bool:
+	if p.role != 2:
+		return false
+	if SimWorld.inside_base(p.pos):
+		if Vector2(p.pos).length() <= 2.4 * T and float(sim.base_hp) < float(BASE_HP):
+			if SimInventory.count(sim, p, "repair_kit") > 0:
+				SimTacticalItems.use_tactical_item(sim, p, "repair_kit", Vector2.ZERO)
+			else:
+				note(sim, p, "Need repair kit")
+			p.inter = false
+			return true
+		return false
+	for i in 3:
+		var dp: Vector2 = Vector2(GameSim.DOOR_POS[i])
+		if p.pos.distance_to(dp) <= 1.5 * T:
+			var cap: float = SimTacticalItems.field_door_cap(sim, i)
+			if cap <= float(sim.doors[i]):
+				return false
+			if SimInventory.count(sim, p, "repair_kit") > 0:
+				SimTacticalItems.use_tactical_item(sim, p, "repair_kit", dp)
+			else:
+				note(sim, p, "Need repair kit")
+			p.inter = false
+			return true
+	for tw in sim.towers:
+		if tw != null and p.pos.distance_to(tw.pos) <= 1.5 * T:
+			var tcap: float = SimTacticalItems.field_tower_cap(sim, tw)
+			if tcap <= float(tw.hp):
+				return false
+			if SimInventory.count(sim, p, "repair_kit") > 0:
+				SimTacticalItems.use_tactical_item(sim, p, "repair_kit", Vector2(tw.pos))
+			else:
+				note(sim, p, "Need repair kit")
+			p.inter = false
+			return true
+	return false
+
+# Continues farming a nearby resource node after a single E tap, as long as the player stands still.
+static func tick_gather(sim: GameSim, p, dt: float) -> void:
+	if p.state != 0 or p.inside or p.atk or p.channel > 0 or p.craft_idx >= 0 or p.get("tower_build_t", 0.0) > 0 or p.get("repair_kit_t", 0.0) > 0:
+		p.gathering = false
+		p.gather_acc = 0.0
+		return
+	if Vector2(p.pos).distance_to(Vector2(p.get("gather_pos", p.pos))) > 2.0:
+		p.gathering = false
+		p.gather_acc = 0.0
+		return
+	var nd = nearest_gather_node(sim, p)
+	if nd == null:
+		p.gathering = false
+		p.gather_acc = 0.0
+		return
+	if SimInventory.room(sim, p, GameSim.RES[nd.type]) <= 0:
+		note(sim, p, "Bag full")
+		p.gathering = false
+		p.gather_acc = 0.0
+		return
+	p.activity = "gather"
+	p.activity_target = nd.pos
+	p.gather_acc += 0.35 * dt
+	if p.gather_acc >= 1.0:
+		p.gather_acc = 0.0
+		nd.amount -= 1
+		SimInventory.add_to_player(p.inv, GameSim.RES[nd.type], 1)
+		if nd.amount <= 0 or SimInventory.room(sim, p, GameSim.RES[nd.type]) <= 0:
+			if nd.amount > 0:
+				note(sim, p, "Bag full")
+			p.gathering = false
+
+# Single-tap E handler: starts standing-still farming (no need to hold E).
+# Priority when both chest and farmable node are in reach: locked chest WITH key > farm > other chest.
+static func interact_tap(sim: GameSim, p) -> void:
+	if p.state != 0:
+		return
+	if p.inside:
+		try_engineer_repair_interact(sim, p)
+		return
+	if revive_target_for(sim, p) != null:
+		return
+	if SimSupplies.has_locked_chest_with_key(sim, p):
+		p.gathering = false
+		p.gather_acc = 0.0
+		return
+	if try_engineer_repair_interact(sim, p):
+		p.gathering = false
+		p.gather_acc = 0.0
+		return
+	var nd = nearest_gather_node(sim, p)
+	if nd != null:
+		SimSupplies.cancel_chest_unlock(sim, p)
+		if SimInventory.room(sim, p, GameSim.RES[nd.type]) <= 0:
+			note(sim, p, "Bag full")
+			p.gathering = false
+			p.gather_acc = 0.0
+			return
+		if not p.get("gathering", false) or Vector2(p.pos).distance_to(Vector2(p.get("gather_pos", p.pos))) > 2.0:
+			p.gathering = true
+			p.gather_pos = Vector2(p.pos)
+			p.gather_acc = 0.0
+		return
+	SimSupplies.try_loot_chest(sim, p, 0.0)
+
 static func interact(sim: GameSim, p, dt) -> void:
 	var revive_target = revive_target_for(sim, p)
 	for q in sim.players.values():
 		if q == revive_target and q.state == 1:
+			p.gathering = false
+			p.gather_acc = 0.0
 			p.activity = "revive"
 			p.activity_target = q.pos
 			p.revive_p += dt / (10.0 if p.role == 1 else 20.0)
@@ -514,6 +679,8 @@ static func interact(sim: GameSim, p, dt) -> void:
 	if SimInventory.count(sim, p, "revive") > 0:
 		for q in sim.players.values():
 			if q == revive_target and q.state == 2:
+				p.gathering = false
+				p.gather_acc = 0.0
 				p.activity = "revive"
 				p.activity_target = q.pos
 				p.revive_p += dt / REVIVE_KIT_TIME
@@ -528,61 +695,30 @@ static func interact(sim: GameSim, p, dt) -> void:
 					say(sim, "%s is back" % [q.name])
 				return
 	p.revive_p = 0.0
-	if SimInventory.pick_up(sim, p):
-		p.inter = false
+	# Priority: locked chest WITH key comes first; in all other cases near a resource node, farm takes priority.
+	if SimSupplies.has_locked_chest_with_key(sim, p):
+		p.gathering = false
+		p.gather_acc = 0.0
+		if SimSupplies.try_loot_chest(sim, p, float(dt)):
+			return
+	# Repairs require a crafted Repair kit (+100 HP per kit for doors, towers, or base generator; wood cannot repair).
+	if try_engineer_repair_interact(sim, p):
+		p.gathering = false
+		p.gather_acc = 0.0
 		return
+	var nd = nearest_gather_node(sim, p)
+	if nd != null:
+		SimSupplies.cancel_chest_unlock(sim, p)
+		if not p.get("gathering", false):
+			p.gathering = true
+			p.gather_pos = Vector2(p.pos)
+		tick_gather(sim, p, float(dt))
+		return
+	# No farmable node in reach: open an already-unlocked chest or report missing chest key.
 	if SimSupplies.try_loot_chest(sim, p, float(dt)):
 		return
-	# repairs need the Engineer's hammer (ITM-04) and wood (BAL-23)
-	if p.role == 2 and not SimWorld.inside_base(p.pos) and SimInventory.count(sim, p, "hammer") > 0:
-		for i in 3:
-			var dp: Vector2 = Vector2(GameSim.DOOR_POS[i])
-			if p.pos.distance_to(dp) <= 1.5 * T:
-				var cap: float = float(DOOR_HP * 0.3 if sim.broken[i] else DOOR_HP)
-				if sim.broken[i] and SimPhases.enemy_inside(sim) or sim.door_pause[i] > 0 or sim.doors[i] >= cap or SimInventory.count(sim, p, "wood") <= 0:
-					return
-				p.activity = "repair"
-				p.activity_target = dp
-				var amt = 15.0 * dt
-				sim.doors[i] = minf(cap, sim.doors[i] + amt)
-				p.repair_acc += amt
-				if p.repair_acc >= 10.0:
-					p.repair_acc -= 10.0
-					SimInventory.take(sim, p, "wood", 1)
-				return
-		for tw in sim.towers:
-			if tw != null and p.pos.distance_to(tw.pos) <= 1.5 * T:
-				var tcap: float = float(TOWER_HP * 0.3 if tw.wrecked else TOWER_HP)
-				if tw.wrecked and SimEnemies.enemy_near(sim, tw.pos, TOWER_LIGHT) or tw.pause > 0 or tw.hp >= tcap or SimInventory.count(sim, p, "wood") <= 0:
-					return
-				p.activity = "repair"
-				p.activity_target = tw.pos
-				var tamt = 15.0 * dt
-				tw.hp = minf(tcap, tw.hp + tamt)
-				p.repair_acc += tamt
-				if p.repair_acc >= 10.0:
-					p.repair_acc -= 10.0
-					SimInventory.take(sim, p, "wood", 1)
-				return
-	for nd in sim.nodes:
-		if nd.amount > 0 and nd.pos.distance_to(p.pos) <= 1.5 * T and SimWorld.line_clear(sim, p.pos, nd.pos, nd.pos):
-			if SimInventory.room(sim, p, GameSim.RES[nd.type]) <= 0:
-				note(sim, p, "Bag full")
-				p.gather_acc = 0.0
-				return
-			p.activity = "gather"
-			p.activity_target = nd.pos
-			if p.gather_acc > 0 and p.pos.distance_to(p.gather_pos) > 4.0:
-				p.gather_acc = 0.0
-			if p.gather_acc == 0.0:
-				p.gather_pos = p.pos
-			p.gather_acc += 0.35 * dt
-			if p.gather_acc >= 1.0:
-				p.gather_acc = 0.0
-				nd.amount -= 1
-				SimInventory.add_to_player(p.inv, GameSim.RES[nd.type], 1)
-			return
 	# nothing in reach
+	p.gathering = false
 	p.gather_acc = 0.0
 
 static func hurt(sim: GameSim, p, dmg) -> void:
@@ -601,6 +737,8 @@ static func hurt(sim: GameSim, p, dmg) -> void:
 	p.revive_p = 0.0
 	p.revive_target = null
 	p.gather_acc = 0.0
+	p.gathering = false
+	p.gather_pos = Vector2.ZERO
 	p.craft_idx = -1
 	if sim.radio_builder == int(p.id):
 		SimSupplies.cancel_radio_build(sim)

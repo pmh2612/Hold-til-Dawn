@@ -48,15 +48,23 @@ func check_weapon_cadence() -> void:
 			sim.tick_players(2.0)
 			check(sim.audio_sequence == stopped, "%s / %s stops attacking when released" % [GameSim.ROLES[role], weapon])
 	reset()
-	give("bow", 1)
-	give("explosive_arrow", 3)
-	check(sim.use_tactical_item(p, "explosive_arrow", field + Vector2(200, 0)), "first explosive arrow fires")
-	p.atk_cd -= 0.61
-	advance(0.61)
-	check(not sim.use_tactical_item(p, "explosive_arrow", field + Vector2(200, 0)) and sim.count(p, "explosive_arrow") == 2, "explosive arrow cannot bypass its faster cooldown")
-	p.atk_cd -= 0.07
-	advance(0.07)
-	check(sim.use_tactical_item(p, "explosive_arrow", field + Vector2(200, 0)) and sim.count(p, "explosive_arrow") == 1, "explosive arrow can fire again after two thirds of a second")
+	p.inv[0] = ["bow", 1]
+	p.inv[1] = ["explosive_arrow", 3]
+	p.sel = 0
+	p.aim = 0.0
+	check(not sim.use_tactical_item(p, "explosive_arrow", field + Vector2(200, 0)) and sim.count(p, "explosive_arrow") == 3, "explosive arrows cannot fire directly without loading into a bow")
+	sim.move_slot(p, ["inv", 1, "inv", 0])
+	check(SimInventory.loaded_explosive(p.inv[0]) == 3 and p.inv[1] == null, "dragging explosive arrows onto bow loads them into the bow")
+	p.atk = true
+	sim.tick_players(dt)
+	check(sim.arrows.size() == 1 and bool(sim.arrows[0].get("explosive", false)) and SimInventory.loaded_explosive(p.inv[0]) == 2, "first loaded explosive arrow fires from bow")
+	sim.clock += 0.61
+	sim.tick_players(0.61)
+	check(sim.arrows.size() == 1 and SimInventory.loaded_explosive(p.inv[0]) == 2, "loaded explosive arrow cannot bypass bow cooldown")
+	sim.clock += 0.07
+	sim.tick_players(0.07)
+	check(sim.arrows.size() == 2 and bool(sim.arrows[1].get("explosive", false)) and SimInventory.loaded_explosive(p.inv[0]) == 1, "loaded explosive arrow fires again after bow cooldown")
+	p.atk = false
 
 func reset() -> void:
 	sim.phase = "day"
@@ -119,7 +127,7 @@ func run() -> void:
 	p = sim.players[1]
 	ally = sim.players[2]
 	check_weapon_cadence()
-	check(GameSim.RECIPES.size() == 18 and not GameSim.ITEMS.has("wood_shield"), "18 approved recipes including hammer and cargo frame, no shield")
+	check(GameSim.RECIPES.size() == 17 and not GameSim.ITEMS.has("wood_shield") and GameSim.recipe_idx("base") < 0 and GameSim.recipe_idx("repair_kit") >= 0, "17 approved recipes with unified repair kit, no separate base repair or shield")
 	for i in range(GameSim.RECIPES.size()):
 		reset()
 		p.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
@@ -188,8 +196,10 @@ func run() -> void:
 		advance(0.6)
 	check(not sim.use_tactical_item(p, "vine_trap", field) and sim.vine_traps.size() == 3, "per-player trap cap")
 	var grunt = enemy(field)
+	var grunt2 = enemy(field + Vector2(40, 0))
 	advance(0.3)
-	check(grunt.get("stun_until", 0.0) > float(sim.clock), "trap roots normal enemy")
+	check(grunt.get("stun_until", 0.0) >= float(sim.clock) + 3.5 and grunt2.get("stun_until", 0.0) >= float(sim.clock) + 3.5, "vine trap roots and stuns an enemy group for 4s")
+	check(grunt.hp == 165.0 and grunt2.hp == 165.0, "vine trap deals 35 AoE thorn damage to snared enemies")
 	sim.tick_enemies(0.1)
 	check(Vector2(grunt.pos) == field, "rooted enemy cannot move")
 	advance(121.0)
@@ -199,29 +209,29 @@ func run() -> void:
 	sim.use_tactical_item(p, "vine_trap", field)
 	var boss = boss_at(field)
 	advance(0.3)
-	check(sim.vine_traps.size() == 1 and boss.get("stun_until", 0.0) == 0, "boss ignores vine trap")
+	check(sim.vine_traps.size() == 0 and boss.hp == 1950.0 and boss.get("slow_until", 0.0) >= float(sim.clock) + 3.0 and boss.get("stun_until", 0.0) == 0, "vine trap hits boss for 50 damage and slows without hard-stunning")
 	reset()
 	give("poison_flask", 3)
-	grunt = enemy(field + Vector2(24, 0))
+	grunt = enemy(field + Vector2(68, 0))
 	check(sim.use_tactical_item(p, "poison_flask", field), "throw poison")
 	advance(0.5)
-	check(float(grunt.hp) == 196.0, "poison pulse deals 4 damage")
+	check(float(grunt.hp) == 188.0 and float(grunt.get("slow_until", 0.0)) > float(sim.clock), "wide poison pulse deals 12 damage (24/s) and slows enemies")
 	advance(0.2)
 	check(sim.use_tactical_item(p, "poison_flask", field), "throw overlapping staggered poison")
 	advance(0.3)
 	advance(0.2)
-	check(float(grunt.hp) == 192.0, "staggered poison zones do not stack")
+	check(float(grunt.hp) == 176.0, "staggered poison zones do not stack")
 	var before: float = float(grunt.hp)
 	advance(20.0)
 	check(float(grunt.hp) == before and sim.tactical_areas.size() == 0, "expired areas do not catch up damage")
 	reset()
 	give("poison_flask")
 	grunt = enemy(field + Vector2(24, 0))
-	grunt.hp = 4.0
+	grunt.hp = 12.0
 	sim.use_tactical_item(p, "poison_flask", field)
 	advance(0.5)
-	check(sim.enemies.size() == 0 and p.kills == 1 and p.dmg == 4.0, "poison kills use normal damage / kill accounting")
-	sim.hit(grunt, 4.0, p)
+	check(sim.enemies.size() == 0 and p.kills == 1 and p.dmg == 12.0, "poison kills use normal damage / kill accounting")
+	sim.hit(grunt, 12.0, p)
 	check(p.kills == 1, "dead targets cannot award duplicate kills")
 	reset()
 	give("healing_flask")
@@ -244,35 +254,79 @@ func run() -> void:
 	reset()
 	p.weapon = "long_spear"
 	p.aim = 0.0
-	var a = enemy(field + Vector2(36, 0))
-	var b = enemy(field + Vector2(56, 0))
-	var c = enemy(field + Vector2(78, 0))
-	var side = enemy(field + Vector2(50, 42))
+	var a = enemy(field + Vector2(32, 0))
+	var b = enemy(field + Vector2(48, 0))
+	var c = enemy(field + Vector2(64, 0))
+	var d = enemy(field + Vector2(80, 0))
+	var e5 = enemy(field + Vector2(88, 0))
+	var side = enemy(field + Vector2(50, 46))
 	sim.attack(p)
-	check(a.hp == 176.0 and b.hp == 176.0 and c.hp == 200.0 and side.hp == 200.0, "long spear hits nearest two in a narrow line")
+	check(a.hp == 172.0 and b.hp == 172.0 and c.hp == 172.0 and d.hp == 172.0 and e5.hp == 200.0 and side.hp == 200.0, "long spear pierces up to 4 targets in a narrow line for 28 DMG")
 	reset()
 	p.weapon = "stun_maul"
 	p.aim = 0.0
 	grunt = enemy(field + Vector2(24, 0))
+	var maul_start_x: float = float(grunt.pos.x)
 	sim.attack(p)
-	check(grunt.hp == 158.0 and grunt.get("stun_until", 0.0) > sim.clock and is_equal_approx(float(p.atk_cd), 1.0 / (0.65 * 1.5)), "maul damages / stuns with its faster heavy-weapon cadence")
+	check(grunt.hp == 152.0 and grunt.get("stun_until", 0.0) >= sim.clock + 1.4 and float(grunt.pos.x) > maul_start_x + 8.0 and is_equal_approx(float(p.atk_cd), 1.0 / (0.65 * 1.5)), "maul deals 48 DMG, stuns 1.5s, and knocks enemies back")
 	boss = boss_at(field + Vector2(25, 0))
 	sim.attack(p)
-	check(boss.get("slow_until", 0.0) > sim.clock and boss.get("stun_until", 0.0) == 0.0, "maul slows boss instead of stunning")
+	check(boss.get("slow_until", 0.0) >= sim.clock + 1.9 and boss.get("stun_until", 0.0) == 0.0, "maul slows boss for 2.0s instead of stunning")
 	reset()
-	give("explosive_arrow", 3)
-	check(not sim.use_tactical_item(p, "explosive_arrow", field + Vector2.RIGHT * 200) and sim.count(p, "explosive_arrow") == 3, "explosive arrows require a bow")
-	give("starter_bow", 1)
+	p.weapon = "titanium_blade"
+	p.aim = 0.0
+	grunt = enemy(field + Vector2(28, 0))
+	sim.attack(p)
+	sim.attack(p)
+	var before_crit: float = float(grunt.hp)
+	sim.attack(p)
+	check(before_crit == 152.0 and grunt.hp == 114.0, "titanium blade deals 24 DMG and crits on every 3rd swing for 38 DMG (x1.6)")
+	reset()
+	p.weapon = "hammer"
+	p.aim = 0.0
+	grunt = enemy(field + Vector2(24, 0))
+	var ham_start_x: float = float(grunt.pos.x)
+	sim.attack(p)
+	check(grunt.hp == 186.0 and float(grunt.pos.x) > ham_start_x + 12.0, "hammer deals 14 DMG and knocks non-boss enemies back")
+	reset()
+	p.inv[0] = ["explosive_arrow", 3]
+	p.sel = 0
+	p.weapon = sim.weapon_of(p)
+	p.aim = 0.0
+	sim.attack(p)
+	check(sim.arrows.is_empty() and sim.count(p, "explosive_arrow") == 3, "selecting explosive arrows without a bow cannot shoot them")
+	p.inv[1] = ["starter_bow", 1]
+	sim.move_slot(p, ["inv", 0, "inv", 1])
+	check(p.inv[0] != null and p.inv[0][0] == "explosive_arrow" and int(p.inv[0][1]) == 3, "starter bow refuses explosive arrows; crafted Bow is required")
+	p.inv[1] = ["bow", 1]
+	p.inv[2] = ["arrow", 5]
+	sim.move_slot(p, ["inv", 2, "inv", 1])
+	sim.move_slot(p, ["inv", 0, "inv", 1])
+	check(SimInventory.loaded_explosive(p.inv[1]) == 3 and SimInventory.loaded(p.inv[1]) == 5 and p.inv[0] == null, "crafted Bow holds both explosive (3) and normal (5) arrows")
+	p.sel = 1
+	p.weapon = sim.weapon_of(p)
 	grunt = enemy(field + Vector2(70, 0))
-	b = enemy(field + Vector2(76, 20))
-	check(sim.use_tactical_item(p, "explosive_arrow", field + Vector2.RIGHT * 200) and sim.count(p, "explosive_arrow") == 2, "Scout starter bow consumes explosive ammo")
+	b = enemy(field + Vector2(76, 42))
+	sim.attack(p)
+	check(SimInventory.loaded_explosive(p.inv[1]) == 2 and SimInventory.loaded(p.inv[1]) == 5, "bow prioritizes explosive arrows ahead of normal arrows")
 	sim.tick_arrows(0.2)
-	check(grunt.hp == 160.0 and b.hp == 160.0 and p.hp == p.maxhp, "explosive arrow damages nearby foes once, no friendly fire")
+	check(grunt.hp == 142.0 and b.hp == 142.0 and float(grunt.get("slow_until", 0.0)) > float(sim.clock) and p.hp == p.maxhp, "explosive arrow deals 58 AoE DMG (2-tile radius) + slow, no friendly fire")
 	check(sim.arrows.size() == 0, "explosive projectile consumed on impact")
+	# Exhaust remaining explosive arrows, then verify bow seamlessly switches to normal arrows
+	sim.attack(p)
+	sim.attack(p)
+	sim.arrows.clear()
+	check(SimInventory.loaded_explosive(p.inv[1]) == 0 and SimInventory.loaded(p.inv[1]) == 5, "all explosive arrows fire before any normal arrow is spent")
+	sim.attack(p)
+	check(sim.arrows.size() == 1 and not bool(sim.arrows[0].get("explosive", false)) and SimInventory.loaded(p.inv[1]) == 4, "after explosive arrows run out, bow fires loaded normal arrows")
 	reset()
-	give("explosive_arrow", 1)
-	give("bow", 1)
-	sim.use_tactical_item(p, "explosive_arrow", field + Vector2.RIGHT * 500)
+	p.inv[0] = ["bow", 1]
+	p.inv[1] = ["explosive_arrow", 1]
+	sim.move_slot(p, ["inv", 1, "inv", 0])
+	p.sel = 0
+	p.weapon = sim.weapon_of(p)
+	p.aim = 0.0
+	sim.attack(p)
 	sim.tick_arrows(1.0)
 	check(sim.arrows.size() == 0 and sim.tactical_areas.size() == 1, "explosive arrow detonates at maximum range")
 	reset()
@@ -323,6 +377,24 @@ func run() -> void:
 	sim.use_tactical_item(p, "repair_kit", Vector2(tower.pos))
 	sim.tick_field_repair(p, 3.1)
 	check(tower.hp == 90.0, "wrecked tower repair stays within 30 percent cap")
+	# Unified Repair kit also repairs the base generator (+100 HP) inside the base.
+	reset()
+	give("repair_kit", 2)
+	p.pos = Vector2(0, 48)
+	sim.base_hp = 650.0
+	check(sim.use_tactical_item(p, "repair_kit", Vector2.ZERO), "begin base generator repair with unified repair kit")
+	sim.tick_field_repair(p, 3.1)
+	check(sim.base_hp == 750.0 and sim.count(p, "repair_kit") == 1, "unified repair kit adds +100 HP to base generator and consumes 1 kit")
+	# Wood alone can no longer repair doors or towers.
+	reset()
+	give("hammer", 1)
+	give("wood", 20)
+	p.pos = door + direction * 30
+	sim.doors[0] = 300.0
+	p.inter = true
+	sim.interact(p, 2.0)
+	p.inter = false
+	check(sim.doors[0] == 300.0 and sim.count(p, "wood") == 20, "wood cannot repair doors without a crafted repair kit")
 	reset()
 	give("haste_tonic", 1)
 	p.inv[0] = ["haste_tonic", 1]

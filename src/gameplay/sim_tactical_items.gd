@@ -4,8 +4,24 @@ extends RefCounted
 # Part of GameSim (game_sim.gd); in the C# version this was src/gameplay/GameSim.TacticalItems.cs.
 # Rules only: the match state lives on GameSim, passed in as `sim`.
 const MAX_VINE_TRAPS: int = 12
-const EXPLOSIVE_ARROW_DAMAGE: float = 40.0
+const EXPLOSIVE_ARROW_DAMAGE: float = 58.0
+const EXPLOSIVE_ARROW_RADIUS: float = 2.0
+const EXPLOSIVE_ARROW_SLOW: float = 1.5
 const HASTE_DURATION: float = 30.0
+const VINE_TRAP_TRIGGER_PAD: float = 22.0
+const VINE_TRAP_RADIUS: float = 1.8
+const VINE_TRAP_DAMAGE: float = 35.0
+const VINE_TRAP_BOSS_DAMAGE: float = 50.0
+const VINE_TRAP_ROOT: float = 4.0
+const VINE_TRAP_BOSS_SLOW: float = 3.5
+const POISON_DURATION: float = 7.0
+const POISON_RADIUS: float = 2.4
+const POISON_PULSE_DAMAGE: float = 12.0
+const POISON_SLOW: float = 1.0
+const LONG_SPEAR_TARGETS: int = 4
+const STUN_MAUL_STUN: float = 1.5
+const STUN_MAUL_BOSS_SLOW: float = 2.0
+const TITANIUM_BLADE_CRIT_MUL: float = 1.6
 
 # constants shared with GameSim
 const ARROW_SPEED = GameSim.ARROW_SPEED
@@ -18,16 +34,26 @@ const TOWER_HP = GameSim.TOWER_HP
 const TOWER_LIGHT = GameSim.TOWER_LIGHT
 
 static func is_tactical_use(id) -> bool:
-	return id == "vine_trap" or id == "poison_flask" or id == "healing_flask" or id == "haste_tonic" or id == "repair_kit" or id == "explosive_arrow"
+	return id == "vine_trap" or id == "poison_flask" or id == "healing_flask" or id == "haste_tonic" or id == "repair_kit"
 
 static func tactical_description(id) -> Variant:
 	if id == "explosive_arrow":
-		return ["Blast DMG %d | Radius 1.5" % int(EXPLOSIVE_ARROW_DAMAGE), "Bow in bag | Select ammo + LMB"]
+		return ["Blast %d DMG | Radius %.1f | Slow %.1fs" % [int(EXPLOSIVE_ARROW_DAMAGE), EXPLOSIVE_ARROW_RADIUS, EXPLOSIVE_ARROW_SLOW], "Drag onto Bow to load (fires first)"]
 	if id == "long_spear":
-		return ["DMG %d | Reach 2.6" % int(GameSim.WEAPON_STATS["long_spear"][0]), "Hits 2 targets"]
+		return ["DMG %d | Reach %.1f | Pierces %d foes" % [int(GameSim.WEAPON_STATS["long_spear"][0]), float(GameSim.WEAPON_STATS["long_spear"][2]), LONG_SPEAR_TARGETS], "Line thrust — excels holding choke points"]
 	if id == "stun_maul":
-		return ["DMG %d | Stun 0.8s" % int(GameSim.WEAPON_STATS["stun_maul"][0])]
-	return ["Root: 2.5s"] if id == "vine_trap" else ["8 DMG/s | 5s"] if id == "poison_flask" else ["+8 HP/s | 5s"] if id == "healing_flask" else ["Speed +20%% | %ds" % int(HASTE_DURATION)] if id == "haste_tonic" else ["Hold E 2s: unlock", "Single use"] if id == "chest_key" else ["+100 HP: door / tower"] if id == "repair_kit" else []
+		return ["DMG %d | Wide 120° slam + Knockback" % int(GameSim.WEAPON_STATS["stun_maul"][0]), "Stuns %.1fs | Slows Boss %.1fs" % [STUN_MAUL_STUN, STUN_MAUL_BOSS_SLOW]]
+	if id == "titanium_blade":
+		return ["DMG %d | Fast 110° arc | Highest DPS" % int(GameSim.WEAPON_STATS["titanium_blade"][0]), "Every 3rd swing crits for x%.1f DMG" % TITANIUM_BLADE_CRIT_MUL]
+	if id == "stone_spear":
+		return ["DMG %d | Fast 1.8-tile sweep" % int(GameSim.WEAPON_STATS["stone_spear"][0]), "Reliable Day-1 melee upgrade"]
+	if id == "hammer":
+		return ["DMG %d | Knockback foes 0.75 tiles" % int(GameSim.WEAPON_STATS["hammer"][0]), "Engineer tool: builds defence towers"]
+	if id == "vine_trap":
+		return ["%d AoE DMG | Roots group %.1fs" % [int(VINE_TRAP_DAMAGE), VINE_TRAP_ROOT], "%d DMG + %.1fs slow vs Boss" % [int(VINE_TRAP_BOSS_DAMAGE), VINE_TRAP_BOSS_SLOW]]
+	if id == "poison_flask":
+		return ["%d DMG/s + Slow | %ds toxic cloud" % [int(POISON_PULSE_DAMAGE * 2.0), int(POISON_DURATION)], "Wide %.1f-tile corrosive area" % POISON_RADIUS]
+	return ["+8 HP/s | 5s"] if id == "healing_flask" else ["Speed +20%% | %ds" % int(HASTE_DURATION)] if id == "haste_tonic" else ["Hold E 2s: unlock", "Single use"] if id == "chest_key" else ["+100 HP: base / door / tower", "Engineer only | 3s channel"] if id == "repair_kit" else []
 
 static func player_speed(sim: GameSim, p) -> float:
 	var speed: float = float(SPEED) * (1.2 if int(p.role) == 0 else 1.0) * (1.2 if p.get("haste_until", 0.0) > float(sim.clock) else 1.0)
@@ -52,10 +78,14 @@ static func use_selected_item(sim: GameSim, p, aim_point: Vector2) -> void:
 	use_tactical_item(sim, p, selected_item(sim, p), aim_point)
 
 static func use_tactical_item(sim: GameSim, p, id, aim_point: Vector2) -> bool:
-	if not is_tactical_use(id) or not aim_point.is_finite() or not sim.phase in ["day", "dusk", "night"] or int(p.state) != 0 or p.inside or int(p.craft_idx) >= 0 or float(p.channel) > 0 or SimInventory.count(sim, p, id) <= 0 or p.get("item_cd", 0.0) > float(sim.clock) or p.get("repair_kit_t", 0.0) > 0:
+	if id == "explosive_arrow":
+		SimPlayers.note(sim, p, "Drag onto Bow to load")
+		return false
+	var allow_inside: bool = id == "repair_kit"
+	if not is_tactical_use(id) or not aim_point.is_finite() or not sim.phase in ["day", "dusk", "night"] or int(p.state) != 0 or (p.inside and not allow_inside) or int(p.craft_idx) >= 0 or float(p.channel) > 0 or SimInventory.count(sim, p, id) <= 0 or p.get("item_cd", 0.0) > float(sim.clock) or p.get("repair_kit_t", 0.0) > 0:
 		return false
 	var pos: Vector2 = Vector2(p.pos)
-	var at: Vector2 = pos + (aim_point - pos).limit_length((2.0 if id == "vine_trap" else 5.0) * T)
+	var at: Vector2 = pos + (aim_point - pos).limit_length((2.5 if id == "vine_trap" else 5.5) * T)
 	var now: float = float(sim.clock)
 	if id == "haste_tonic":
 		if p.get("haste_until", 0.0) > now:
@@ -64,20 +94,6 @@ static func use_tactical_item(sim: GameSim, p, id, aim_point: Vector2) -> bool:
 		p.haste_until = now + HASTE_DURATION
 	elif id == "repair_kit":
 		return begin_field_repair(sim, p, aim_point)
-	elif id == "explosive_arrow":
-		if SimInventory.count(sim, p, "bow") + SimInventory.count(sim, p, "starter_bow") == 0:
-			SimPlayers.note(sim, p, "Needs a bow")
-			return false
-		if float(p.atk_cd) > 0:
-			return false
-		var dir: Vector2 = (aim_point - pos).normalized()
-		if dir == Vector2.ZERO:
-			dir = Vector2.from_angle(float(p.aim))
-		sim.arrows.append({"pos": pos + dir * 0.4 * T, "vel": dir * ARROW_SPEED * T, "dmg": EXPLOSIVE_ARROW_DAMAGE, "left": 7.6 * T, "owner": p.id, "explosive": true})
-		p.aim = dir.angle()
-		SimPlayers.begin_attack_pose(p, "explosive_arrow", GameSim.WEAPON_SWING_TIME)
-		# Special arrows keep their existing role-neutral cadence, now 50% faster too.
-		p.atk_cd = SimPlayers.attack_interval("bow", -1)
 	else:
 		if not SimWorld.line_clear(sim, pos, at) or not IslandMap.on_land(at, 8.0) or id == "vine_trap" and Vector2(sim.world.resolve_fast(at, 8.0)).distance_to(at) > 1.0:
 			SimPlayers.note(sim, p, "Blocked")
@@ -95,21 +111,20 @@ static func use_tactical_item(sim: GameSim, p, id, aim_point: Vector2) -> bool:
 			if sim.tactical_areas.size() >= MAX_TACTICAL_AREAS:
 				SimPlayers.note(sim, p, "Wait")
 				return false
-			sim.tactical_areas.append({"pos": at, "owner": p.id, "kind": "poison" if id == "poison_flask" else "heal", "until": now + 5.0, "next": now + 0.5})
+			var is_poison: bool = id == "poison_flask"
+			sim.tactical_areas.append({"pos": at, "owner": p.id, "kind": "poison" if is_poison else "heal", "until": now + (POISON_DURATION if is_poison else 5.0), "next": now + 0.5})
 	SimInventory.take(sim, p, id, 1)
-	if id == "explosive_arrow":
-		SimAudio.emit(sim, "bow", pos, p.id)
-	elif id in ["poison_flask", "healing_flask"]:
+	if id in ["poison_flask", "healing_flask"]:
 		SimAudio.emit(sim, "flask", pos, p.id)
 	p.item_cd = now + 0.6
 	# the throw / drink plays as a short swing of the character
-	if id != "explosive_arrow":
-		SimPlayers.begin_attack_pose(p, Cs.s(id), 0.25)
+	SimPlayers.begin_attack_pose(p, Cs.s(id), 0.25)
 	SimPlayers.note(sim, p, "Used " + SimInventory.item_name(id))
 	return true
 
 static func tick_tactical_items(sim: GameSim) -> void:
 	var now: float = float(sim.clock)
+	var trap_triggered: bool = false
 	if now >= sim.next_trap_check:
 		sim.next_trap_check = now + 0.25
 		for i in range(sim.vine_traps.size() - 1, -1, -1):
@@ -117,15 +132,35 @@ static func tick_tactical_items(sim: GameSim) -> void:
 			if float(trap.until) <= now:
 				sim.vine_traps.remove_at(i)
 				continue
+			var tripped: bool = false
 			for e in sim.enemies:
-				if e.hp <= 0 or int(e.type) == BOSS or not SimBosses.hittable(sim, e) or Vector2(e.pos).distance_to(Vector2(trap.pos)) > float(e.r) + 16.0:
+				if e.hp <= 0 or not SimBosses.hittable(sim, e) or float(e.get("root_until", 0.0)) > now or float(e.get("trap_hit_at", -1.0)) >= now or Vector2(e.pos).distance_to(Vector2(trap.pos)) > float(e.r) + VINE_TRAP_TRIGGER_PAD:
 					continue
-				e.stun_until = maxf(e.get("stun_until", 0.0), now + 2.5)
-				e.root_until = maxf(e.get("root_until", 0.0), now + 2.5)
-				sim.vine_traps.remove_at(i)
+				tripped = true
 				break
+			if not tripped:
+				continue
+			trap_triggered = true
+			var owner = sim.players.get(trap.owner)
+			var snare_r: float = VINE_TRAP_RADIUS * T
+			for e in sim.enemies:
+				if e.hp <= 0 or not SimBosses.hittable(sim, e) or Vector2(e.pos).distance_to(Vector2(trap.pos)) > snare_r + float(e.r):
+					continue
+				e.trap_hit_at = now
+				if int(e.type) == BOSS:
+					e.slow_until = maxf(e.get("slow_until", 0.0), now + VINE_TRAP_BOSS_SLOW)
+					if owner != null:
+						SimPlayers.hit(sim, e, VINE_TRAP_BOSS_DAMAGE, owner)
+				else:
+					e.stun_until = maxf(e.get("stun_until", 0.0), now + VINE_TRAP_ROOT)
+					e.root_until = maxf(e.get("root_until", 0.0), now + VINE_TRAP_ROOT)
+					if owner != null:
+						SimPlayers.hit(sim, e, VINE_TRAP_DAMAGE, owner)
+			sim.vine_traps.remove_at(i)
 	# Each actor receives a given area effect once per half-second, even where areas overlap.
 	if sim.tactical_areas.size() == 0:
+		if trap_triggered:
+			sim.enemies = sim.enemies.filter(func(e): return e.hp > 0)
 		return
 	sim.poisoned.clear()
 	sim.healed.clear()
@@ -138,9 +173,10 @@ static func tick_tactical_items(sim: GameSim) -> void:
 			var owner = sim.players.get(area.owner)
 			if Cs.s(area.kind) == "poison" and owner != null:
 				for e in sim.enemies:
-					if e.hp > 0 and SimBosses.hittable(sim, e) and e.get("area_poison_at", 0.0) <= now and Vector2(e.pos).distance_to(Vector2(area.pos)) <= 1.8 * T + float(e.r) and SimWorld.line_clear(sim, area.pos, e.pos) and Cs.set_add(sim.poisoned, int(e.id)):
+					if e.hp > 0 and SimBosses.hittable(sim, e) and e.get("area_poison_at", 0.0) <= now and Vector2(e.pos).distance_to(Vector2(area.pos)) <= POISON_RADIUS * T + float(e.r) and SimWorld.line_clear(sim, area.pos, e.pos) and Cs.set_add(sim.poisoned, int(e.id)):
 						e.area_poison_at = now + 0.5
-						SimPlayers.hit(sim, e, 4.0, owner)
+						e.slow_until = maxf(float(e.get("slow_until", 0.0)), now + POISON_SLOW)
+						SimPlayers.hit(sim, e, POISON_PULSE_DAMAGE, owner)
 			elif Cs.s(area.kind) == "heal":
 				for q in sim.players.values():
 					if int(q.state) == 0 and not SimPlayers.is_poisoned(sim, q) and q.get("area_heal_at", 0.0) <= now and Vector2(q.pos).distance_to(Vector2(area.pos)) <= 1.8 * T and SimWorld.line_clear(sim, area.pos, q.pos) and Cs.set_add(sim.healed, int(q.id)):
@@ -154,12 +190,14 @@ static func tick_tactical_items(sim: GameSim) -> void:
 static func explode_arrow(sim: GameSim, arrow) -> void:
 	var at: Vector2 = Vector2(arrow.pos)
 	var owner = sim.players.get(arrow.owner)
+	var now: float = float(sim.clock)
 	if owner != null:
 		for e in sim.enemies:
-			if e.hp > 0 and SimBosses.hittable(sim, e) and Vector2(e.pos).distance_to(at) <= 1.5 * T + float(e.r) and SimWorld.line_clear(sim, at, e.pos):
+			if e.hp > 0 and SimBosses.hittable(sim, e) and Vector2(e.pos).distance_to(at) <= EXPLOSIVE_ARROW_RADIUS * T + float(e.r) and SimWorld.line_clear(sim, at, e.pos):
+				e.slow_until = maxf(float(e.get("slow_until", 0.0)), now + EXPLOSIVE_ARROW_SLOW)
 				SimPlayers.hit(sim, e, EXPLOSIVE_ARROW_DAMAGE, owner)
 	if sim.tactical_areas.size() < MAX_TACTICAL_AREAS:
-		sim.tactical_areas.append({"pos": at, "owner": arrow.owner, "kind": "blast", "until": float(sim.clock) + 0.3, "next": INF})
+		sim.tactical_areas.append({"pos": at, "owner": arrow.owner, "kind": "blast", "until": now + 0.3, "next": INF})
 
 static func tactical_snapshot(sim: GameSim) -> Variant:
 	var out = []
@@ -173,16 +211,17 @@ static func tactical_snapshot(sim: GameSim) -> Variant:
 static func attack_long_spear(sim: GameSim, p) -> void:
 	var pos: Vector2 = Vector2(p.pos)
 	var dir: Vector2 = Vector2.from_angle(float(p.aim))
+	var spear_reach: float = float(GameSim.WEAPON_STATS["long_spear"][2]) * T
 	var hits = []
 	for e in sim.enemies:
 		var delta: Vector2 = Vector2(e.pos) - pos
 		var along: float = delta.dot(dir)
 		var side: float = absf(delta.cross(dir))
-		if SimBosses.hittable(sim, e) and along >= 0 and along <= 2.6 * T + float(e.r) and side <= 10.0 + float(e.r) and SimWorld.line_clear(sim, pos, e.pos):
+		if SimBosses.hittable(sim, e) and along >= 0 and along <= spear_reach + float(e.r) and side <= 12.0 + float(e.r) and SimWorld.line_clear(sim, pos, e.pos):
 			hits.append([along, e])
 	Cs.sort_cmp(hits, func(a, b): return Cs.compare(a[0], b[0]))
 	var spear_dmg: float = float(GameSim.WEAPON_STATS["long_spear"][0])
-	for i in range(mini(2, hits.size())):
+	for i in range(mini(LONG_SPEAR_TARGETS, hits.size())):
 		SimPlayers.hit(sim, hits[i][1], spear_dmg, p)
 	p.atk_cd = SimPlayers.attack_interval("long_spear", int(p.role))
 	SimPlayers.begin_attack_pose(p, "long_spear", GameSim.WEAPON_SWING_TIME)
@@ -190,9 +229,23 @@ static func attack_long_spear(sim: GameSim, p) -> void:
 	sim.enemies = sim.enemies.filter(func(e): return e.hp > 0)
 
 static func begin_field_repair(sim: GameSim, p, aim: Vector2) -> bool:
-	if int(p.role) != 2 or SimWorld.inside_base(p.pos):
-		SimPlayers.note(sim, p, "Use outside base")
+	if int(p.role) != 2:
+		SimPlayers.note(sim, p, "Engineer only")
 		return false
+	var in_base_pos: bool = bool(p.inside) or SimWorld.inside_base(p.pos)
+	if in_base_pos:
+		if float(sim.base_hp) >= float(GameSim.BASE_HP):
+			SimPlayers.note(sim, p, "Generator full")
+			return false
+		p.repair_kit_kind = "base"
+		p.repair_kit_door = -1
+		p.repair_kit_target = null
+		p.repair_kit_t = 3.0
+		p.repair_kit_pos = p.pos
+		p.repair_kit_spot = Vector2.ZERO
+		p.atk = false
+		SimPlayers.note(sim, p, "Repairing base...")
+		return true
 	var target = null
 	var kind = ""
 	var door: int = -1
@@ -239,7 +292,9 @@ static func tick_field_repair(sim: GameSim, p, dt: float) -> bool:
 	var left: float = p.get("repair_kit_t", 0.0)
 	if left <= 0:
 		return false
-	if int(p.state) != 0 or p.atk or p.inside or Vector2(p.pos).distance_to(Vector2(p.repair_kit_pos)) > 4.0 or SimInventory.count(sim, p, "repair_kit") == 0:
+	var kind = Cs.s(p.repair_kit_kind)
+	var inside_invalid: bool = bool(p.inside) and kind != "base"
+	if int(p.state) != 0 or p.atk or inside_invalid or Vector2(p.pos).distance_to(Vector2(p.repair_kit_pos)) > 4.0 or SimInventory.count(sim, p, "repair_kit") == 0:
 		p.repair_kit_t = 0.0
 		SimPlayers.note(sim, p, "Repair cancelled")
 		return false
@@ -248,11 +303,15 @@ static func tick_field_repair(sim: GameSim, p, dt: float) -> bool:
 	p.repair_kit_t = maxf(0.0, left - dt)
 	if float(p.repair_kit_t) > 0:
 		return true
-	var kind = Cs.s(p.repair_kit_kind)
 	var target = p.repair_kit_target
 	var before: float = 0.0
 	var after: float = 0.0
-	if kind == "door":
+	if kind == "base":
+		before = float(sim.base_hp)
+		after = minf(float(GameSim.BASE_HP), before + 100.0)
+		if after > before:
+			sim.base_hp = after
+	elif kind == "door":
 		var i: int = int(p.repair_kit_door)
 		before = float(sim.doors[i])
 		after = minf(field_door_cap(sim, i), before + 100.0)

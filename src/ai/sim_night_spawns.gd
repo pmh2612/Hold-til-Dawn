@@ -47,6 +47,10 @@ static func plan_night_quota(sim: GameSim) -> void:
 	sim.regular_quota = maxi(1, int(budget / maxf(1.0, cost / maxi(1, kinds))))
 	sim.night_quota = sim.regular_quota + (1 if sim.boss_night else 0)
 	sim.night_spawned = 0
+	sim.boss_quota_spawned = 0
+
+static func regular_spawned(sim: GameSim) -> int:
+	return maxi(0, sim.night_spawned - sim.boss_quota_spawned)
 
 # Quota enemies (the night's own, not daytime roamers or a boss's brood) still alive.
 static func night_alive(sim: GameSim) -> int:
@@ -69,7 +73,7 @@ static func pull_night_forward(sim: GameSim) -> void:
 	if sim.night_spawned == 0 or sim.pending_wave_budget >= MIN_ENEMY_COST or night_alive(sim) > 0:
 		return
 	var now: float = float(sim.elapsed)
-	if sim.night_spawned < sim.regular_quota:
+	if regular_spawned(sim) < sim.regular_quota:
 		if float(sim.next_wave) > now + CLEARED_WAVE_DELAY:
 			sim.next_wave = now + CLEARED_WAVE_DELAY
 	elif sim.boss_night and not sim.boss_spawned:
@@ -85,6 +89,11 @@ static func reset_night_spawns(sim: GameSim) -> void:
 
 static func plan_night_wave(sim: GameSim) -> void:
 	# Old unfinished waves are discarded. Neither a full field nor a hitch accumulates future bursts.
+	if regular_spawned(sim) >= sim.regular_quota:
+		sim.pending_wave_budget = 0.0
+		return
+	if sim.pending_wave_budget > 0.0 and sim.pending_wave_budget < MIN_ENEMY_COST:
+		sim.carry = float(sim.carry) + sim.pending_wave_budget
 	var crew: float = 1.0 + 0.35 * maxi(0, sim.players.size() - 1)
 	var growth: float = 1 if sim.night_index == 0 else 1 + 0.08 * clampi(int(sim.wave) - 1, 0, 3)
 	var boss_scale: float = 1
@@ -102,8 +111,11 @@ static func plan_night_wave(sim: GameSim) -> void:
 static func tick_pending_night_spawn(sim: GameSim) -> void:
 	var now: float = float(sim.elapsed)
 	if sim.pending_wave_budget < MIN_ENEMY_COST:
+		if sim.pending_wave_budget > 0.0:
+			sim.carry = float(sim.carry) + sim.pending_wave_budget
+			sim.pending_wave_budget = 0.0
 		return
-	if sim.night_spawned >= sim.regular_quota:
+	if regular_spawned(sim) >= sim.regular_quota:
 		sim.pending_wave_budget = 0
 		return
 	# an unfinished wave hands what is left to the next one, so the night's quota still comes

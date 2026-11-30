@@ -219,6 +219,24 @@ func draw_minimap(c, vs, me) -> void:
 	if not big:
 		main.text(c, r.position + Vector2(3, 10), "M", 10, Color(1, 1, 1, 0.6), 0, -1.0, true)
 		self.draw_here_name(c, vs)
+	else:
+		var close_r: Rect2 = big_map_close_button(vs)
+		var mouse: Vector2 = Vector2(main.hud.get_local_mouse_position())
+		InventoryUi.draw_close_button(c, close_r, close_r.has_point(mouse))
+
+func big_map_close_button(vs) -> Rect2:
+	var r: Rect2 = map_rect(vs)
+	return Rect2(r.end.x - 28.0, r.position.y + 6.0, 22.0, 22.0)
+
+func map_mouse(ev) -> bool:
+	if not map_big or ev.button_index != MOUSE_BUTTON_LEFT:
+		return false
+	if ev.pressed:
+		var mouse: Vector2 = Vector2(main.hud.get_local_mouse_position())
+		if big_map_close_button(main.hud.size).has_point(mouse):
+			map_big = false
+			return true
+	return false
 
 # local function To of the method above
 static func draw_chest_marker(c, at: Vector2, s: float, opened: bool) -> void:

@@ -370,6 +370,14 @@ static func chest_by_id(sim: GameSim, id: int) -> Variant:
 static func in_chest_reach(sim: GameSim, p, c) -> bool:
 	return c != null and p.state == 0 and (sim.phase == "day" or sim.phase == "dusk" or sim.phase == "night") and not p.inside and Vector2(p.pos).distance_squared_to(c.pos) <= CHEST_REACH * CHEST_REACH and SimWorld.line_clear(sim, p.pos, c.pos)
 
+static func has_locked_chest_with_key(sim: GameSim, p) -> bool:
+	if p.state != 0 or SimInventory.count(sim, p, "chest_key") <= 0:
+		return false
+	for c in sim.exploration_chests:
+		if not c.opened and in_chest_reach(sim, p, c):
+			return true
+	return false
+
 static func can_access_chest(sim: GameSim, p, c) -> bool:
 	return c != null and c.opened and in_chest_reach(sim, p, c)
 

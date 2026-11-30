@@ -27,8 +27,7 @@ static func dawn(sim: GameSim) -> void:
 	for tw in sim.towers:
 		if tw != null:
 			tw.wrecked = false
-	for nd in sim.nodes:
-		nd.amount = 5
+	# Harvested resource nodes stay depleted across days (no automatic dawn refill).
 	for p in sim.players.values():
 		p.inside = false
 		p.entry = 0.0

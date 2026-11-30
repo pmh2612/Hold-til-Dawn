@@ -68,7 +68,10 @@ func run() -> void:
 			check(is_inf(float(w.first_hit(site.pos, site.pos, 1))), "exhausted scenery resource no longer blocks movement")
 		s.dawn()
 		w.rebuild(s.nodes, s.towers)
-		check(int(n["amount"]) == 5, "scenery resource regenerates at dawn")
+		check(int(n["amount"]) == 0, "exhausted resource does not regenerate at dawn")
+		n["amount"] = 2
+		s.dawn()
+		check(int(n["amount"]) == 2, "partially harvested resource keeps remaining amount at dawn")
 	print("HARVEST ALL OK")
 
 static func check_asset(name) -> void:

@@ -49,14 +49,16 @@ func draw_tactical_areas() -> void:
 			continue
 		# a flask: in the air first (only for one thrown just now: an old area seen late has no flight)
 		var left: float = float(a_[2])
-		var fresh: bool = left > 5.0 - FLASK_FLIGHT - 0.1
+		var full_dur: float = SimTacticalItems.POISON_DURATION if kind == "poison" else 5.0
+		var fresh: bool = left > full_dur - FLASK_FLIGHT - 0.1
 		if fresh and age < FLASK_FLIGHT:
 			var from: Vector2 = thrower_pos(a_[3] if a_.size() > 3 else null, at)
 			draw_flask_flight(from, at, age / FLASK_FLIGHT, kind)
 			continue
 		var open: float = clampf((age - FLASK_FLIGHT) / 0.3, 0.0, 1.0) if fresh else 1.0
 		var fade: float = clampf(left / 0.6, 0.0, 1.0)
-		var r: float = 1.8 * T * ease(open, 0.38)
+		var base_r: float = (SimTacticalItems.POISON_RADIUS if kind == "poison" else 1.8) * T
+		var r: float = base_r * ease(open, 0.38)
 		if kind == "heal":
 			active_heal_spots.append(at)
 			draw_heal_zone(at, r, open, fade, fresh, now)
@@ -130,17 +132,24 @@ func draw_heal_zone(at: Vector2, r: float, open: float, fade: float, fresh: bool
 		main.draw_rect(Rect2(p.round(), Vector2(2, 2)), Color(bright, sin(life * PI) * 0.85 * fade))
 
 func draw_poison_zone(at: Vector2, r: float, open: float, fade: float, fresh: bool, now: float, tint_: Color) -> void:
-	main.draw_circle(at, r, Color(tint_, 0.13 * fade))
-	main.draw_arc(at, r, 0, TAU, 32, Color(tint_, 0.8 * fade), 2.0)
+	var core := Color("C9F25A")
+	var dark := Color("4D6E1F")
+	var pulse: float = fposmod(now * 2.0, 1.0)
+	main.draw_circle(at, r, Color(tint_, 0.17 * fade))
+	main.draw_circle(at, r * 0.58, Color(dark, 0.16 * fade))
+	main.draw_arc(at, r * (0.28 + 0.72 * ease(pulse, 0.5)), 0.0, TAU, 32, Color(core, (1.0 - pulse) * 0.55 * fade), 2.2)
+	main.draw_arc(at, r, 0, TAU, 36, Color(tint_, 0.88 * fade), 2.4)
 	if fresh and open < 1.0:
-		for i in range(8):
-			var d: Vector2 = Vector2.from_angle(i * TAU / 8 + 0.3)
-			var p: Vector2 = at + d * (6 + 26 * open) - Vector2(0, 10 * sin(open * PI))
-			main.draw_rect(Rect2(p.round(), Vector2(2, 2)), Color(tint_.lightened(0.3), 1 - open))
-	for i in range(5):
-		var p: Vector2 = at + Vector2.from_angle(i * TAU / 5 + now * 0.25) * (r * 0.55)
-		p.y -= 3.0 + 3.0 * sin(now * 3 + i)
-		main.draw_rect(Rect2(p.round(), Vector2(3, 3)), Color(tint_, fade))
+		for i in range(12):
+			var d: Vector2 = Vector2.from_angle(i * TAU / 12.0 + 0.3)
+			var p: Vector2 = at + d * (8 + 38 * open) - Vector2(0, 14 * sin(open * PI))
+			main.draw_rect(Rect2(p.round(), Vector2(3, 3)), Color(core, 1 - open))
+	for i in range(8):
+		var life: float = fposmod(now * 0.9 + float(i) * 0.125, 1.0)
+		var p: Vector2 = at + Vector2.from_angle(i * TAU / 8.0 + now * 0.3) * (r * (0.3 + 0.52 * (0.5 + 0.5 * sin(float(i) * 1.9))))
+		p.y -= life * 16.0
+		var sz: float = 3.5 if i % 2 == 0 else 2.5
+		main.draw_circle(p, sz * 0.55, Color(core if i % 2 == 0 else tint_, sin(life * PI) * 0.9 * fade))
 
 func thrower_pos(owner, fallback: Vector2) -> Vector2:
 	if owner == null:
@@ -215,26 +224,27 @@ func draw_trap(at: Vector2, age: float) -> void:
 			var col: Color = Color("7A6046", inv_g) if i % 3 != 0 else Color(lit_vine, inv_g)
 			main.draw_rect(Rect2(p.round(), Vector2(2.5, 2.5)), col)
 
-# explosive vine-lashing burst when a trap triggers and snares an enemy
+# explosive vine-lashing burst when a trap triggers and snares an enemy group
 func draw_trap_snap(at: Vector2, k: float) -> void:
 	var inv_k: float = 1.0 - k
 	var dark_vine := Color("3B6B29", inv_k)
 	var lit_vine := Color("88C946", inv_k)
 	var thorn := Color("E4F59C", inv_k)
-	main.draw_circle(at, 20.0 * (0.4 + 0.6 * k), Color(lit_vine.r, lit_vine.g, lit_vine.b, 0.25 * inv_k))
-	main.draw_arc(at, 14.0 + 22.0 * ease(k, 0.4), 0.0, TAU, 24, Color(thorn.r, thorn.g, thorn.b, 0.85 * inv_k), 2.5)
-	# 8 snapping vine lashes whipping inward and upward around the target
-	for i in range(8):
-		var ang: float = float(i) * TAU / 8.0 + k * 0.9
-		var outer: Vector2 = at + Vector2.from_angle(ang) * (22.0 * (1.0 - 0.35 * k))
-		var mid: Vector2 = at + Vector2.from_angle(ang + 0.55) * (12.0 * (1.0 - 0.2 * k)) - Vector2(0.0, 10.0 * sin(k * PI))
-		var inner: Vector2 = at + Vector2.from_angle(ang + 1.1) * (5.0 + 4.0 * (1.0 - k)) - Vector2(0.0, 18.0 * ease(k, 0.5))
-		main.draw_polyline(PackedVector2Array([outer, mid, inner]), dark_vine, 3.2)
-		main.draw_polyline(PackedVector2Array([outer, mid, inner]), lit_vine, 1.5)
-	# Flying leaf fragments & dirt
+	var snare_r: float = SimTacticalItems.VINE_TRAP_RADIUS * T
+	main.draw_circle(at, snare_r * (0.35 + 0.65 * k), Color(lit_vine.r, lit_vine.g, lit_vine.b, 0.28 * inv_k))
+	main.draw_arc(at, snare_r * (0.3 + 0.75 * ease(k, 0.4)), 0.0, TAU, 28, Color(thorn.r, thorn.g, thorn.b, 0.9 * inv_k), 2.8)
+	# 10 snapping vine lashes whipping outward across the AoE snare radius
 	for i in range(10):
-		var d: Vector2 = Vector2.from_angle(float(i) * TAU / 10.0 + 0.2)
-		var p: Vector2 = at + d * (8.0 + 26.0 * k) - Vector2(0.0, 16.0 * sin(k * PI) + float(i % 3) * 3.0)
+		var ang: float = float(i) * TAU / 10.0 + k * 0.8
+		var outer: Vector2 = at + Vector2.from_angle(ang) * (snare_r * (0.45 + 0.55 * ease(k, 0.45)))
+		var mid: Vector2 = at + Vector2.from_angle(ang + 0.45) * (snare_r * 0.52) - Vector2(0.0, 12.0 * sin(k * PI))
+		var inner: Vector2 = at + Vector2.from_angle(ang + 0.95) * (8.0 + 6.0 * (1.0 - k)) - Vector2(0.0, 18.0 * ease(k, 0.5))
+		main.draw_polyline(PackedVector2Array([outer, mid, inner]), dark_vine, 3.4)
+		main.draw_polyline(PackedVector2Array([outer, mid, inner]), lit_vine, 1.6)
+	# Flying thorn fragments & dirt
+	for i in range(12):
+		var d: Vector2 = Vector2.from_angle(float(i) * TAU / 12.0 + 0.2)
+		var p: Vector2 = at + d * (10.0 + snare_r * 0.8 * k) - Vector2(0.0, 18.0 * sin(k * PI) + float(i % 3) * 3.0)
 		main.draw_rect(Rect2(p.round(), Vector2(3, 2)), thorn if i % 2 == 0 else lit_vine)
 
 # Thorny living vines wrapped around a rooted enemy's feet and lower torso
@@ -300,12 +310,12 @@ func draw_heal_aura(id, p, foot: Vector2) -> void:
 # the explosive arrow's burst over its short life
 func draw_blast(at: Vector2, age: float, tint_: Color) -> void:
 	var k: float = clampf(age / 0.35, 0.0, 1.0)
-	var r: float = 1.5 * T
-	main.draw_circle(at, r * (0.3 + 0.7 * k), Color(2.2, 1.5, 0.6, 0.5 * (1 - k)))
-	main.draw_arc(at, r * (0.4 + 0.8 * k), 0, TAU, 32, Color(tint_, 1 - k), 3.0)
-	for i in range(10):
-		var d: Vector2 = Vector2.from_angle(i * TAU / 10 + 0.4)
-		var p: Vector2 = at + d * r * (0.2 + 0.9 * k) - Vector2(0, 14 * sin(k * PI))
+	var r: float = SimTacticalItems.EXPLOSIVE_ARROW_RADIUS * T
+	main.draw_circle(at, r * (0.3 + 0.7 * k), Color(2.2, 1.5, 0.6, 0.52 * (1 - k)))
+	main.draw_arc(at, r * (0.4 + 0.8 * k), 0, TAU, 36, Color(tint_, 1 - k), 3.2)
+	for i in range(12):
+		var d: Vector2 = Vector2.from_angle(i * TAU / 12.0 + 0.4)
+		var p: Vector2 = at + d * r * (0.2 + 0.9 * k) - Vector2(0, 16 * sin(k * PI))
 		main.draw_rect(Rect2(p.round(), Vector2(3, 3)), Color(1.8, 1.2, 0.5, 1 - k))
 
 # haste: streaks behind a runner and sparks at the feet
@@ -330,6 +340,13 @@ func draw_haste(id, p, foot: Vector2) -> void:
 # Keep that palette with tapered ribbons, moving outward to actual gameplay reach.
 # No sector/rectangle outline: only the brief attack trail is drawn under the actor.
 # Bows show their range through the actual moving arrow projectiles.
+static func _weapon_half_arc(weapon: String) -> float:
+	if weapon == "stun_maul":
+		return PI / 3.0
+	if weapon == "titanium_blade":
+		return deg_to_rad(55.0)
+	return PI / 4.0
+
 func draw_attack_range(foot: Vector2, aim: float, weapon: String, progress: float) -> void:
 	if weapon in ["bow", "starter_bow", "explosive_arrow"] or progress < 0.0 or progress >= 1.0:
 		return
@@ -337,31 +354,32 @@ func draw_attack_range(foot: Vector2, aim: float, weapon: String, progress: floa
 	var fade: float = minf(1.0, progress / 0.12) * minf(1.0, (1.0 - progress) / 0.3)
 	var reach: float = weapon_reach(weapon)
 	var radius: float = reach * (0.28 + 0.72 * travel)
-	var blue := Color("267AD8")
-	var cyan: Color = Main.NEON_CYAN
-	var ice := Color("DCF9FF")
+	var half_arc: float = _weapon_half_arc(weapon)
+	var blue := Color("D89226" if weapon == "stun_maul" else "267AD8")
+	var cyan: Color = Color("FFD06B") if weapon == "stun_maul" else Main.NEON_CYAN
+	var ice := Color("FFF5D6" if weapon == "stun_maul" else "DCF9FF")
 	if weapon == "long_spear":
 		var dir := Vector2.from_angle(aim)
-		draw_thrust_trail(foot, dir, radius, 10.0, Color(blue, 0.24 * fade))
-		draw_thrust_trail(foot, dir, radius, 5.0, Color(cyan, 0.66 * fade))
-		draw_thrust_trail(foot, dir, radius, 1.5, Color(ice, 0.90 * fade))
+		draw_thrust_trail(foot, dir, radius, 12.0, Color(blue, 0.26 * fade))
+		draw_thrust_trail(foot, dir, radius, 6.0, Color(cyan, 0.70 * fade))
+		draw_thrust_trail(foot, dir, radius, 1.8, Color(ice, 0.92 * fade))
 	else:
-		# All ribbons lie inside the damage endpoint, including the soft blue rim.
-		draw_slash_ribbon(foot, aim, radius, 9.0, Color(blue, 0.22 * fade))
-		draw_slash_ribbon(foot, aim, radius, 5.0, Color(cyan, 0.70 * fade))
-		draw_slash_ribbon(foot, aim, radius - 1.0, 1.5, Color(ice, 0.90 * fade))
+		# All ribbons lie inside the damage endpoint, including the soft outer rim.
+		draw_slash_ribbon(foot, aim, radius, 9.0, Color(blue, 0.22 * fade), half_arc)
+		draw_slash_ribbon(foot, aim, radius, 5.0, Color(cyan, 0.70 * fade), half_arc)
+		draw_slash_ribbon(foot, aim, radius - 1.0, 1.5, Color(ice, 0.90 * fade), half_arc)
 		# A faint inner echo adds motion without a second hard range boundary.
-		draw_slash_ribbon(foot, aim, maxf(3.0, radius - 9.0), 1.0, Color(cyan, 0.15 * fade))
+		draw_slash_ribbon(foot, aim, maxf(3.0, radius - 9.0), 1.0, Color(cyan, 0.15 * fade), half_arc)
 	if progress > 0.2:
 		# Three tiny fading motes, deterministic and bounded: no particle emitters.
 		for i in range(3):
-			var offset: float = (i - 1) * 0.46 if weapon != "long_spear" else 0.0
+			var offset: float = (i - 1) * (half_arc * 0.58) if weapon != "long_spear" else 0.0
 			var direction := Vector2.from_angle(aim + offset)
 			var at: Vector2 = foot + direction * maxf(2.0, radius - 3.0 - i * 3.0)
 			main.draw_rect(Rect2(at.round() - Vector2.ONE, Vector2(2, 2)), Color(ice, 0.55 * fade))
 
 # One small polygon per layer; opacity and thickness taper smoothly at both ends.
-func draw_slash_ribbon(foot: Vector2, aim: float, radius: float, width: float, tint_: Color) -> void:
+func draw_slash_ribbon(foot: Vector2, aim: float, radius: float, width: float, tint_: Color, half_arc: float = PI / 4.0) -> void:
 	var points := PackedVector2Array()
 	var colours := PackedColorArray()
 	for edge in range(2):
@@ -369,7 +387,7 @@ func draw_slash_ribbon(foot: Vector2, aim: float, radius: float, width: float, t
 			var t: float = (index if edge == 0 else 16 - index) / 16.0
 			var taper: float = pow(maxf(0.01, sin(t * PI)), 0.7)
 			var r: float = maxf(1.0, radius - (width * taper if edge == 1 else 0.0))
-			points.append(foot + Vector2.from_angle(aim - PI / 4 + t * PI / 2) * r)
+			points.append(foot + Vector2.from_angle(aim - half_arc + t * (2.0 * half_arc)) * r)
 			colours.append(Color(tint_, tint_.a * taper * (0.35 if edge == 1 else 1.0)))
 	main.draw_polygon(points, colours)
 
@@ -389,9 +407,10 @@ static func attack_outline(weapon: String, foot: Vector2, aim: float) -> PackedV
 	if weapon in ["bow", "starter_bow", "explosive_arrow"]:
 		return PackedVector2Array([foot, foot + dir * reach])
 	if weapon == "long_spear":
-		var side := dir.orthogonal() * 10
+		var side := dir.orthogonal() * 12
 		return PackedVector2Array([foot - side, foot + dir * reach - side, foot + dir * reach + side, foot + side])
+	var half_arc: float = _weapon_half_arc(weapon)
 	var outline := PackedVector2Array()
 	for i in range(17):
-		outline.append(foot + Vector2.from_angle(aim - PI / 4 + i * PI / 32) * reach)
+		outline.append(foot + Vector2.from_angle(aim - half_arc + i * (2.0 * half_arc) / 16.0) * reach)
 	return outline

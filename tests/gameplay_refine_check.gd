@@ -205,10 +205,10 @@ func _ready() -> void:
 	check(ais.towers[0] != null and ais.count(eng_bot, "titanium") == 0, "Engineer bot builds a defence tower automatically when carrying materials")
 	ais.towers[0].hp = 120.0
 	ais.towers[0].pause = 0.0
-	ais.set_count(eng_bot, "wood", 10)
-	for _i in range(80):
+	ais.set_count(eng_bot, "repair_kit", 2)
+	for _i in range(100):
 		ais.tick(0.05)
-	check(ais.towers[0].hp > 140.0, "Engineer bot repairs damaged defence towers automatically")
+	check(ais.towers[0].hp >= 220.0 and ais.count(eng_bot, "repair_kit") == 1, "Engineer bot repairs damaged defence towers automatically using a repair kit (+100 HP)")
 	var dodge_start: Vector2 = eng_bot.pos
 	ais.tele.append({"kind": "line", "pos": dodge_start - Vector2(64, 0), "end": dodge_start + Vector2(180, 0), "r": 24.0, "t": 1.0, "dur": 1.0, "dmg": 35.0})
 	var dg = Bots.dodge_goal(ais, eng_bot)
@@ -221,6 +221,110 @@ func _ready() -> void:
 	ais.proj.append({"pos": dodge_start - Vector2(96, 0), "vel": Vector2(256, 0), "dmg": 6.0, "ttl": 1.0})
 	var pg = Bots.dodge_goal(ais, eng_bot)
 	check(pg != null and absf(Vector2(pg).y - dodge_start.y) > 24.0, "AI teammates sidestep incoming enemy projectiles")
+	# Regression: every bot crafts bandages & self-heals; only 1 bot rescues a downed ally; all bots upgrade gear/backpack & never idle by day.
+	var team_s = GameSim.new()
+	team_s.add_player(1, "Human", 1)
+	team_s.action(1, "add_bot", 0)  # Engineer
+	team_s.action(1, "add_bot", 0)  # Scout
+	team_s.action(1, "add_bot", 0)  # Healer
+	team_s.start_match()
+	team_s.enemies.clear()
+	var b_eng = team_s.players.values().filter(func(x): return x.bot and x.role == 2)[0]
+	var b_heal = team_s.players.values().filter(func(x): return x.bot and x.role == 1)[0]
+	var b_scout = team_s.players.values().filter(func(x): return x.bot and x.role == 0)[0]
+	# 1) Single designated rescuer when 1 teammate goes down (Healer preferred; others do NOT abandon posts).
+	var human = team_s.players[1]
+	team_s.phase = "night"
+	team_s.t = 300.0
+	team_s.next_wave = INF
+	team_s.active = [0]
+	human.pos = GameSim.DOOR_POS[0] + Vector2(-96, 0)
+	b_eng.pos = GameSim.DOOR_POS[0] + Vector2(-64, -48)
+	b_heal.pos = GameSim.DOOR_POS[0] + Vector2(-128, 48)
+	b_scout.pos = GameSim.DOOR_POS[0] + Vector2(-64, 48)
+	human.state = 1
+	human.bleed = 60.0
+	var rescue_map: Dictionary = Bots.assign_rescuers(team_s)
+	check(rescue_map.size() == 1 and rescue_map.has(b_heal.id), "only 1 bot (preferring Healer) is assigned to rescue a downed teammate")
+	# 2) Every bot self-heals with a bandage when injured.
+	human.state = 0
+	for b in [b_eng, b_heal, b_scout]:
+		team_s.set_count(b, "bandage", 2)
+		b.hp = b.maxhp * 0.45
+		b.channel = 0.0
+	for _i in range(60):
+		team_s.tick(0.05)
+	check(b_eng.hp > b_eng.maxhp * 0.65 and b_heal.hp > b_heal.maxhp * 0.65 and b_scout.hp > b_scout.maxhp * 0.65, "all bot roles self-heal with bandages when low HP")
+	# 3) Daytime upgrades (bandage, weapon, armour, backpack Cargo frame) & active non-idle behavior.
+	team_s.dawn()
+	team_s.enemies.clear()
+	for b in [b_eng, b_heal, b_scout]:
+		b.pos = GameSim.WORKBENCH_POS + Vector2(0, 28)
+		b.hp = b.maxhp
+		b.channel = 0.0
+		b.craft_idx = -1
+		team_s.set_count(b, "bandage", 0)
+		team_s.set_count(b, "herb", 4)
+		team_s.set_count(b, "wood", 42)
+		team_s.set_count(b, "stone", 30)
+		team_s.set_count(b, "titanium", 8)
+	# Give Engineer enough time to build a tower AND craft gear/backpack/bandages; Healer & Scout craft gear/backpack/bandages.
+	for _i in range(600):
+		team_s.tick(0.05)
+	check(team_s.towers.any(func(tw): return tw != null), "Engineer bot builds a defence tower during the day")
+	check(team_s.count(b_eng, "bandage") >= 2 and team_s.count(b_heal, "bandage") >= 2 and team_s.count(b_scout, "bandage") >= 2, "all bot roles craft bandages for themselves")
+	check(int(b_eng.get("bag_tier", 0)) >= 1 and int(b_heal.get("bag_tier", 0)) >= 1 and int(b_scout.get("bag_tier", 0)) >= 1, "all bot roles upgrade their backpack (Cargo frame)")
+	check(team_s.armour_tier(b_eng) >= 1 and team_s.armour_tier(b_heal) >= 1 and team_s.armour_tier(b_scout) >= 1, "all bot roles upgrade their armour")
+	check(team_s.count(b_heal, "stone_spear") > 0 and team_s.count(b_scout, "bow") > 0, "bots upgrade their weapons during the day")
+	# 4) Verify bots never stand idle when bag is full during the day (they deposit to shared storage and resume gathering).
+	var full_bot = b_heal
+	full_bot.pos = GameSim.STORAGE_POS + Vector2(0, 28)
+	full_bot.craft_idx = -1
+	team_s.set_count(full_bot, "bandage", 4)
+	team_s.set_count(full_bot, "healing_flask", 4)
+	full_bot.armour = 2
+	for s_i in range(full_bot.inv.size()):
+		if full_bot.inv[s_i] == null:
+			full_bot.inv[s_i] = ["stone", SimInventory.STACK]
+	var start_pos_idle: Vector2 = full_bot.pos
+	var moved_or_deposited: bool = false
+	for _i in range(120):
+		team_s.tick(0.05)
+		if SimInventory.count_in(team_s.storage, "stone") > 0 or full_bot.pos.distance_to(start_pos_idle) > 2.5 * GameSim.T:
+			moved_or_deposited = true
+	check(moved_or_deposited, "bots deposit surplus to storage and keep moving instead of standing idle with a full bag")
+	# 5) Regression: Healer (even bare-handed with healing_flask in slot 0) & Engineer bots actively fight Wreckers/Bosses instead of endlessly dodging.
+	team_s.phase = "night"
+	team_s.t = 300.0
+	team_s.next_wave = INF
+	team_s.active = [0]
+	team_s.enemies.clear()
+	human.pos = Vector2.ZERO
+	human.inside = true
+	b_scout.pos = Vector2(0, 900)  # keep Scout out of fight so Healer & Engineer must deal the damage
+	b_heal.inv = SimInventory.empty_slots(8)
+	b_heal.inv[0] = ["healing_flask", 5]
+	b_heal.sel = 0
+	b_heal.hp = b_heal.maxhp
+	b_heal.pos = GameSim.DOOR_POS[0] + Vector2(-96, -24)
+	b_eng.inv = SimInventory.empty_slots(8)
+	b_eng.inv[0] = ["hammer", 1]
+	b_eng.sel = 0
+	b_eng.hp = b_eng.maxhp
+	b_eng.pos = GameSim.DOOR_POS[0] + Vector2(-96, 24)
+	b_heal.dmg = 0.0
+	b_eng.dmg = 0.0
+	var wrecker = team_s.spawn(GameSim.WRECKER, 0, 0.0)
+	wrecker.pos = GameSim.DOOR_POS[0] + Vector2(-150, 0)
+	wrecker.hp = 600.0
+	wrecker.maxhp = 600.0
+	wrecker.spd = 0.0
+	wrecker.cd = 0.0  # cd == 0 used to trigger eternal should_weave retreat!
+	for _i in range(80):
+		team_s.tick(0.05)
+	check(float(b_heal.dmg) > 20.0 and float(b_eng.dmg) > 20.0, "Healer (even unarmed with flasks) and Engineer bots actively fight heavy enemies instead of endlessly dodging (heal_dmg=%.0f, eng_dmg=%.0f)" % [b_heal.dmg, b_eng.dmg])
+	# 6) Regression: tower limit scales by day (Day 1 = 1, Day 2 = 2, Day 3 = 3).
+	check(SimTowers.max_towers_for_day(1) == 1 and SimTowers.max_towers_for_day(2) == 2 and SimTowers.max_towers_for_day(3) == 3, "tower cap unlocks 1 on Day 1, 2 on Day 2, and 3 on Day 3")
 	game.queue_free()
 	await get_tree().process_frame
 	print(("GAMEPLAY REFINE FAILED" if failed else "GAMEPLAY REFINE ALL OK") + ": %d checks" % checks)

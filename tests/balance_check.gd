@@ -37,10 +37,22 @@ func check_weapon_hierarchy() -> void:
 	])
 	check(d_bow > d_starter * 1.5 and d_bow_scout > d_starter_scout * 1.5, "crafted Bow deals at least 50% more DPS than Scout free Starter Bow")
 	check(d_bow > d_fists, "crafted Bow exceeds bare-hands DPS")
-	check(d_stone > d_fists * 1.3 and d_long >= d_stone, "Day-1 crafted spears strictly beat bare hands")
-	check(d_maul > d_stone and d_blade > d_maul, "Tier-2 Titanium weapons strictly outperform Day-1 spears (Stun Maul < Titanium Blade)")
-	check(d_blade >= d_fists * 1.9 and d_blade <= d_fists * 2.1, "Titanium Blade hits ~2.0x bare-hands endgame ratio")
+	check(d_stone > d_fists * 1.3 and d_long > d_stone, "Day-1 Stone Spear strictly beats bare hands and Tier-1 Long Spear strictly beats Stone Spear")
+	check(d_maul > d_long and d_blade > d_maul, "Tier-2 Titanium weapons strictly outperform lower tiers (Long Spear < Stun Maul < Titanium Blade)")
+	check(d_blade >= d_fists * 2.0 and d_blade <= d_fists * 2.3, "Titanium Blade hits ~2.2x bare-hands endgame ratio")
 	check(d_exp > d_blade, "Explosive Arrow AoE burst exceeds single-target melee DPS")
+	# Verify weapon crafting difficulty strictly rises with tier and damage.
+	var craft_score := func(id: String) -> float:
+		var cost: Dictionary = GameSim.RECIPES[GameSim.recipe_idx(id)][1]
+		return float(cost.get("wood", 0)) * 1.0 + float(cost.get("stone", 0)) * 1.2 + float(cost.get("titanium", 0)) * 3.0
+	var c_hammer: float = craft_score.call("hammer")
+	var c_stone: float = craft_score.call("stone_spear")
+	var c_bow: float = craft_score.call("bow")
+	var c_long: float = craft_score.call("long_spear")
+	var c_maul: float = craft_score.call("stun_maul")
+	var c_blade: float = craft_score.call("titanium_blade")
+	check(c_hammer < c_stone and c_stone < c_long and c_long < c_maul and c_maul < c_blade and c_hammer < c_bow, "weapon crafting cost strictly scales with power (Hammer < Stone Spear < Long Spear < Stun Maul < Titanium Blade)")
+	check(int(GameSim.RECIPES[GameSim.recipe_idx("stone_spear")][2]) == 0 and int(GameSim.RECIPES[GameSim.recipe_idx("bow")][2]) == 0 and int(GameSim.RECIPES[GameSim.recipe_idx("long_spear")][2]) == 1 and int(GameSim.RECIPES[GameSim.recipe_idx("stun_maul")][2]) == 2 and int(GameSim.RECIPES[GameSim.recipe_idx("titanium_blade")][2]) == 2, "weapon unlock tiers separate Day-1 (0), Day-2 Long Spear (1), and Post-Boss Titanium weapons (2)")
 
 func check_enemy_scaling_and_modes() -> void:
 	for mode in range(3):

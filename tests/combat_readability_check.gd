@@ -204,13 +204,17 @@ func check_attack_identity() -> void:
 	p.atk_cd = 0
 	p.item_cd = 0
 	p.inv = SimInventory.empty_slots(8)
-	p.inv[0] = ["explosive_arrow", 1]
-	p.inv[1] = ["bow", 1]
+	p.inv[0] = ["bow", 1]
+	p.inv[1] = ["explosive_arrow", 1]
 	p.sel = 0
 	p.pos = Vector2(0, 640)
+	p.aim = 0.0
+	sim.move_slot(p, ["inv", 1, "inv", 0])
 	var before: int = int(p.attack_sequence)
-	check(SimTacticalItems.use_tactical_item(sim, p, "explosive_arrow", p.pos + Vector2.RIGHT * 100), "last explosive arrow fires successfully")
+	p.weapon = sim.weapon_of(p)
+	sim.attack(p)
 	var pose: Array = sim.snapshot().attack_pose[1]
+	check(sim.arrows.size() == 1 and bool(sim.arrows[0].get("explosive", false)), "last loaded explosive arrow fires from Bow successfully")
 	check(sim.count(p, "explosive_arrow") == 0 and int(pose[0]) == before + 1 and pose[1] == "explosive_arrow", "animation keeps the explosive-arrow identity after consuming its final ammo")
 	p.sel = 1
 	p.aim = PI
@@ -292,11 +296,11 @@ func check_weapon_reach() -> void:
 			var dir := Vector2.from_angle(angle)
 			var outline := TacticalItemsView.attack_outline(weapon, p.pos, angle)
 			if weapon == "long_spear":
-				check(is_equal_approx((outline[1] - p.pos).dot(dir), reach) and is_equal_approx(absf((outline[1] - p.pos).cross(dir)), 10), "long spear effect ends at full 2.6-tile reach with the actual narrow hit width / %d" % direction)
+				check(is_equal_approx((outline[1] - p.pos).dot(dir), reach) and is_equal_approx(absf((outline[1] - p.pos).cross(dir)), 12), "long spear effect ends at full 2.8-tile reach with the actual narrow hit width / %d" % direction)
 			elif GameSim.WEAPON_STATS[weapon][3]:
-				check(outline[-1].is_equal_approx(p.pos + dir * reach), weapon + " trajectory ends at full eight-tile range / %d" % direction)
+				check(outline[-1].is_equal_approx(p.pos + dir * reach), weapon + " trajectory ends at full bow range / %d" % direction)
 			else:
-				check(outline.size() == 17 and outline[8].is_equal_approx(p.pos + dir * reach) and is_equal_approx(outline[0].distance_to(p.pos), reach), weapon + " effect reaches its actual 90-degree damage arc / %d" % direction)
+				check(outline.size() == 17 and outline[8].is_equal_approx(p.pos + dir * reach) and is_equal_approx(outline[0].distance_to(p.pos), reach), weapon + " effect reaches its actual damage arc / %d" % direction)
 			if GameSim.WEAPON_STATS[weapon][3]:
 				continue
 			sim.enemies.clear()
@@ -311,4 +315,4 @@ func check_weapon_reach() -> void:
 			p.atk_cd = 0
 			sim.attack(p)
 			check(near.hp < 500 and far.hp == 500, weapon + " maximum effect range matches actual enemy-body contact / %d" % direction)
-	check(is_equal_approx(TacticalItemsView.weapon_reach("explosive_arrow"), 8 * GameSim.T), "explosive-arrow guide uses the actual eight-tile flight range")
+	check(is_equal_approx(TacticalItemsView.weapon_reach("explosive_arrow"), float(GameSim.WEAPON_STATS["bow"][2]) * GameSim.T), "explosive-arrow guide uses the actual bow flight range")

@@ -20,7 +20,13 @@ static var MODES = ["Easy", "Medium", "Hard"]
 static var MODE_MUL = [[0.75, 0.80, 0.75], [1.0, 1.0, 1.0], [1.25, 1.20, 1.25]]
 static var RES = ["wood", "stone", "herb", "titanium"]
 # Permanent equipment, healing and maintenance are craftable. Tactical buffs/traps are chest loot only.
-static var RECIPES = [["Arrows", {"wood": 1}, 0, "arrow", 5, false], ["Stone spear", {"wood": 8, "stone": 12}, 0, "stone_spear", 1, false], ["Bow", {"wood": 8, "stone": 4}, 0, "bow", 1, false], ["Long spear", {"wood": 10, "stone": 8}, 0, "long_spear", 1, false], ["Titanium blade", {"wood": 10, "titanium": 20}, 2, "titanium_blade", 1, false], ["Stun maul", {"wood": 8, "titanium": 6}, 2, "stun_maul", 1, false], ["Explosive arrows", {"wood": 3, "stone": 4, "titanium": 2}, 2, "explosive_arrow", 3, false], ["Light armour", {"wood": 6}, 0, "light_armour", 1, false], ["Bandage", {"herb": 2}, 0, "bandage", 1, false], ["Revival kit", {"herb": 4, "titanium": 4}, 0, "revive", 1, false], ["Base repair", {"stone": 5}, 0, "base", 100, true], ["Stone armour", {"wood": 8, "stone": 16}, 0, "stone_armour", 1, false], ["Titanium armour", {"titanium": 24}, 2, "titanium_armour", 1, false], ["Healing flask", {"herb": 6, "titanium": 2}, 0, "healing_flask", 1, false], ["Field repair kit", {"wood": 4, "stone": 3, "titanium": 1}, 0, "repair_kit", 1, true], ["Chest key", {"wood": 2, "stone": 2}, 0, "chest_key", 1, false], ["Hammer", {"wood": 6, "stone": 4}, 0, "hammer", 1, false], ["Cargo frame", {"wood": 12, "stone": 6, "titanium": 2}, 0, "cargo_frame", 1, false]]
+static var RECIPES = [["Arrows", {"wood": 1}, 0, "arrow", 5, false], ["Stone spear", {"wood": 8, "stone": 10}, 0, "stone_spear", 1, false], ["Bow", {"wood": 12, "stone": 8}, 0, "bow", 1, false], ["Long spear", {"wood": 14, "stone": 14, "titanium": 4}, 1, "long_spear", 1, false], ["Titanium blade", {"wood": 12, "stone": 10, "titanium": 26}, 2, "titanium_blade", 1, false], ["Stun maul", {"wood": 14, "stone": 12, "titanium": 16}, 2, "stun_maul", 1, false], ["Explosive arrows", {"wood": 4, "stone": 6, "titanium": 4}, 2, "explosive_arrow", 3, false], ["Light armour", {"wood": 6}, 0, "light_armour", 1, false], ["Bandage", {"herb": 2}, 0, "bandage", 1, false], ["Revival kit", {"herb": 4, "titanium": 4}, 0, "revive", 1, false], ["Repair kit", {"wood": 4, "stone": 3, "titanium": 1}, 0, "repair_kit", 1, true], ["Stone armour", {"wood": 8, "stone": 16}, 0, "stone_armour", 1, false], ["Titanium armour", {"titanium": 24}, 2, "titanium_armour", 1, false], ["Healing flask", {"herb": 6, "titanium": 2}, 0, "healing_flask", 1, false], ["Chest key", {"wood": 2, "stone": 2}, 0, "chest_key", 1, false], ["Hammer", {"wood": 6, "stone": 4}, 0, "hammer", 1, false], ["Cargo frame", {"wood": 12, "stone": 6, "titanium": 2}, 0, "cargo_frame", 1, false]]
+
+static func recipe_idx(id: String) -> int:
+	for i in range(RECIPES.size()):
+		if Cs.s(RECIPES[i][3]) == id:
+			return i
+	return -1
 var world = WorldGeometry.new()
 var phase = "lobby"
 var t = 0.0
@@ -162,6 +168,7 @@ var night_quota: int = 0
 # players waiting, so a strong team clears the night sooner. The night's clock stays the upper limit.
 var night_spawned: int = 0
 var regular_quota: int = 0
+var boss_quota_spawned: int = 0
 # when the boss of nights 2 and 4 comes (seconds into the night), unless the field is cleared before
 const BOSS_AT: float = 150.0
 var boss_at: float = BOSS_AT
@@ -186,11 +193,11 @@ static var BAG_ITEMS = ["", "cargo_frame"]
 static var BAG_BONUS = [0, 4]
 const STORAGE_SLOTS: int = 40
 # id -> [name, stack size, kind]; kind is res, use, ammo, weapon, tool, armour, bag or quest.
-static var ITEMS = {"wood": ["Wood", SimInventory.STACK, "res"], "stone": ["Stone", SimInventory.STACK, "res"], "herb": ["Herb", SimInventory.STACK, "res"], "titanium": ["Titanium", SimInventory.STACK, "res"], "bandage": ["Bandage", SimInventory.STACK, "use"], "arrow": ["Arrow", SimInventory.STACK, "ammo"], "revive": ["Revival kit", 3, "use"], "long_spear": ["Long spear", 1, "weapon"], "stun_maul": ["Stun maul", 1, "weapon"], "vine_trap": ["Vine trap", 5, "use"], "poison_flask": ["Poison flask", 5, "use"], "healing_flask": ["Healing flask", 5, "use"], "haste_tonic": ["Haste tonic", 5, "use"], "chest_key": ["Chest key", 10, "tool"], "explosive_arrow": ["Explosive arrow", 12, "ammo"], "repair_kit": ["Field repair kit", 3, "use"], "stone_spear": ["Stone spear", 1, "weapon"], "titanium_blade": ["Titanium blade", 1, "weapon"], "starter_bow": ["Starter bow", 1, "weapon"], "bow": ["Bow", 1, "weapon"], "hammer": ["Hammer", 1, "weapon"], "light_armour": ["Light armour", 1, "armour"], "stone_armour": ["Stone armour", 1, "armour"], "titanium_armour": ["Titanium armour", 1, "armour"], "cargo_frame": ["Cargo frame", 1, "bag"], "battery_cells": ["Radio battery", 1, "quest"], "antenna_assembly": ["Antenna assembly", 1, "quest"], "locator_circuit": ["Locator circuit", 1, "quest"]}
+static var ITEMS = {"wood": ["Wood", SimInventory.STACK, "res"], "stone": ["Stone", SimInventory.STACK, "res"], "herb": ["Herb", SimInventory.STACK, "res"], "titanium": ["Titanium", SimInventory.STACK, "res"], "bandage": ["Bandage", SimInventory.STACK, "use"], "arrow": ["Arrow", SimInventory.STACK, "ammo"], "revive": ["Revival kit", 3, "use"], "long_spear": ["Long spear", 1, "weapon"], "stun_maul": ["Stun maul", 1, "weapon"], "vine_trap": ["Vine trap", 5, "use"], "poison_flask": ["Poison flask", 5, "use"], "healing_flask": ["Healing flask", 5, "use"], "haste_tonic": ["Haste tonic", 5, "use"], "chest_key": ["Chest key", 10, "tool"], "explosive_arrow": ["Explosive arrow", 12, "ammo"], "repair_kit": ["Repair kit", 5, "use"], "stone_spear": ["Stone spear", 1, "weapon"], "titanium_blade": ["Titanium blade", 1, "weapon"], "starter_bow": ["Starter bow", 1, "weapon"], "bow": ["Bow", 1, "weapon"], "hammer": ["Hammer", 1, "weapon"], "light_armour": ["Light armour", 1, "armour"], "stone_armour": ["Stone armour", 1, "armour"], "titanium_armour": ["Titanium armour", 1, "armour"], "cargo_frame": ["Cargo frame", 1, "bag"], "battery_cells": ["Radio battery", 1, "quest"], "antenna_assembly": ["Antenna assembly", 1, "quest"], "locator_circuit": ["Locator circuit", 1, "quest"]}
 # id -> [damage, attacks per second, reach or range in tiles, ranged, uses arrows] (BAL-08..10, BAL-42)
 const WEAPON_ATTACK_SPEED: float = 1.5
 const WEAPON_SWING_TIME: float = 0.25 / WEAPON_ATTACK_SPEED
-static var WEAPON_STATS = {"long_spear": [24.0, 1.0, 2.6, false, false], "stun_maul": [42.0, 0.65, 1.5, false, false], "fists": [11.0, 1.5, 1.5, false, false], "stone_spear": [16.0, 1.5, 1.5, false, false], "titanium_blade": [22.0, 1.5, 1.5, false, false], "hammer": [13.0, 1.2, 1.5, false, false], "starter_bow": [10.0, 1.0, 8.0, true, false], "bow": [18.0, 1.0, 8.0, true, true]}
+static var WEAPON_STATS = {"long_spear": [28.0, 1.0, 2.8, false, false], "stun_maul": [48.0, 0.65, 1.7, false, false], "fists": [11.0, 1.5, 1.5, false, false], "stone_spear": [17.0, 1.5, 1.8, false, false], "titanium_blade": [24.0, 1.5, 1.6, false, false], "hammer": [14.0, 1.2, 1.5, false, false], "starter_bow": [12.0, 1.0, 8.0, true, false], "bow": [24.0, 1.0, 8.5, true, true]}
 # armour items by tier; ARMOUR holds the matching values (BAL-11)
 static var ARMOUR_ITEMS = ["", "light_armour", "stone_armour", "titanium_armour"]
 # Team storage inside the base (BAL-18).
@@ -386,8 +393,12 @@ func action(id, kind, arg) -> void:
 		SimInventory.move_slot(self, p, arg)
 	elif kind == "open_chest":
 		SimSupplies.open_chest_panel(self, p, int(arg))
-	elif kind == "give":
-		SimInventory.give_or_drop(self, p)
+	elif kind == "pickup":
+		SimInventory.pick_up(self, p)
+	elif kind == "drop_slot":
+		SimInventory.drop_slot(self, p, int(arg))
+	elif kind == "interact_tap":
+		SimPlayers.interact_tap(self, p)
 	elif kind == "cancel_craft":
 		p.craft_idx = -1
 	elif kind == "use_item":

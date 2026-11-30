@@ -312,7 +312,7 @@ func _unhandled_input(input_event) -> void:
 	elif ev is InputEventMouseButton:
 		# the pause and result screens are Controls and take their clicks first (ui/menu/pause_screen.tscn,
 		# ui/menu/result_screen.tscn); then the panels, then the world (right mouse = flask)
-		if inventory.hotbar_mouse(ev) or build_menu.build_mouse(ev) or inventory.inventory_mouse(ev) or craft_panel.craft_mouse(ev):
+		if gameplay_hud.keyboard_help.help_mouse(ev) or minimap.map_mouse(ev) or inventory.hotbar_mouse(ev) or build_menu.build_mouse(ev) or inventory.inventory_mouse(ev) or craft_panel.craft_mouse(ev):
 			return
 		if ev.pressed and ev.button_index == 1 and not inventory.ui_captures_mouse():
 			var me = snap.ps.get(my_id)
@@ -738,6 +738,8 @@ func _draw() -> void:
 			draw_circle(dp, 12, Color(dc.r * 1.8, dc.g * 1.8, dc.b * 1.8, 0.3))
 			# the item's own icon, floating (art/items)
 			inventory.draw_item_icon(self, d[1], dp.round(), 1.0)
+			if int(d[2]) > 1:
+				text(self, dp.round() + Vector2(-12, 12), "x%d" % [int(d[2])], 8, Color.WHITE, 2, 24)
 		elif kind == 6 and Cs.s(it[2]) == "chest":
 			base_props.draw_chest(Vector2(it[3]))
 		elif kind == 6 and Cs.s(it[2]) == "lighthouse":

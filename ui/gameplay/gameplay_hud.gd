@@ -48,15 +48,37 @@ func draw_interaction_hint(c, vs, me, ph) -> void:
 		elif main.inventory.at_storage_local(me):
 			hint = "Tab: storage"
 	var gathering_hint = false
+	if hint == "" and me[1] == 2 and me[5] == 0:
+		if (me[19] or SimWorld.inside_base(main.local_pos)) and Vector2(main.local_pos).length() <= 2.4 * T and float(main.snap.get("base", GameSim.BASE_HP)) < float(GameSim.BASE_HP):
+			hint = "E / Kit: repair base (+100 HP)" if InventoryUi.carried(me, "repair_kit") > 0 else "Need repair kit"
 	if hint == "" and me[1] == 2 and me[5] == 0 and not me[19]:
 		var tws = main.snap.get("tw", [])
 		for tw in tws:
 			if main.local_pos.distance_to(tw[1]) <= 1.5 * T:
 				var tcap: float = float(GameSim.TOWER_HP * (0.3 if tw[3] else 1.0))
-				hint = "Tower %d/%d" % [tw[2], tcap] + ("  |  E: repair" if tw[2] < tcap else "")
+				if tw[2] < tcap:
+					hint = "Tower %d/%d  |  %s" % [tw[2], tcap, "E / Kit: repair (+100 HP)" if InventoryUi.carried(me, "repair_kit") > 0 else "Need repair kit"]
+				else:
+					hint = "Tower %d/%d" % [tw[2], tcap]
 				break
 		if hint == "" and main.free_tower_here():
 			hint = "T: tower"
+	var drop_hint = false
+	if hint == "" and me[5] == 0:
+		var best_drop = null
+		var best_d: float = SimInventory.PICKUP_REACH
+		for d in main.snap.get("drops", []):
+			var is_player_drop: bool = float(d[3]) < 0.0
+			if not is_player_drop and SimWorld.inside_base(main.local_pos):
+				continue
+			var dist: float = main.local_pos.distance_to(Vector2(d[0]))
+			if dist <= best_d:
+				best_d = dist
+				best_drop = d
+		if best_drop != null:
+			var label: String = SimInventory.item_name(best_drop[1])
+			hint = "G: pick up %s x%d" % [label, int(best_drop[2])] if int(best_drop[2]) > 1 else "G: pick up %s" % [label]
+			drop_hint = true
 	if hint == "" and ph in ["day", "dusk"] and me[5] == 0:
 		for nd in main.snap.nodes:
 			if nd[2] > 0 and main.local_pos.distance_to(nd[1]) <= 1.5 * T:
@@ -73,12 +95,12 @@ func draw_interaction_hint(c, vs, me, ph) -> void:
 				hint = ""
 			elif main.snap.broken[i] and main.snap.inside_en:
 				hint = "Enemies inside"
-			elif InventoryUi.carried(me, "wood") <= 0:
-				hint = "Need wood"
-			elif Input.is_physical_key_pressed(69):
-				hint = "Interrupted!" if main.snap.dpause[i] else "Door %s %d/%d" % [dn, dur, cap]
+			elif InventoryUi.carried(me, "repair_kit") <= 0:
+				hint = "Need repair kit"
+			elif main.snap.dpause[i]:
+				hint = "Interrupted!"
 			else:
-				hint = "E: repair door %s" % [dn]
+				hint = "E / Kit: repair door %s (+100 HP)" % [dn]
 			if ph == "night" and dur > 0:
 				hint += "F: enter" if hint == "" else "  |  F: enter"
 			break
@@ -90,17 +112,20 @@ func draw_interaction_hint(c, vs, me, ph) -> void:
 				if main.snap.doors[i] > 0 and main.local_pos.distance_to(GameSim.DOOR_POS[i]) <= 2.0 * T:
 					hint = "F: enter"
 	if hint != "":
-		if not gathering_hint and me[22] != "gather":
+		if drop_hint or (not gathering_hint and me[22] != "gather"):
 			var at := Vector2(0, vs.y - 74)
 			c.draw_string_outline(main.font_ui, at, hint, HORIZONTAL_ALIGNMENT_CENTER, vs.x, 13, 3, Color.BLACK)
-			c.draw_string(main.font_ui, at, hint, HORIZONTAL_ALIGNMENT_CENTER, vs.x, 13, Color("FF4C42"))
+			c.draw_string(main.font_ui, at, hint, HORIZONTAL_ALIGNMENT_CENTER, vs.x, 13, GOLD if drop_hint else Color("FF4C42"))
 
 # Gameplay keys (F3 and zoom stay in Main.cs). Each key sends one action string to GameSim.Action.
 func gameplay_key(code) -> void:
 	if help_open and code != KEY_H:
 		return
-	if code == KEY_E and main.craft_open and main.craft_panel.radio_mode:
-		main.craft_panel.repair_radio()
+	if code == KEY_E:
+		if main.craft_open and main.craft_panel.radio_mode:
+			main.craft_panel.repair_radio()
+		elif not main.inventory.ui_captures_mouse():
+			main.act("interact_tap")
 		return
 	if code == KEY_H:
 		help_open = not help_open
@@ -116,7 +141,7 @@ func gameplay_key(code) -> void:
 	elif code == 86:
 		main.act("vote")
 	elif code == 71:
-		main.act("give")
+		main.act("pickup")
 	elif code == 77:
 		main.minimap.toggle_map()
 	elif code == 67:

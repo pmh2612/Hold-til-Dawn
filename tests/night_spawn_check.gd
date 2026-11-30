@@ -149,6 +149,33 @@ func run() -> void:
 	sim.elapsed = 111.0
 	sim.tick_waves()
 	check(sim.boss_spawned and sim.night_spawned == sim.night_quota, "once the regular enemies are cleared the boss comes early")
+	# Regression: Night 2 & Night 4 advance to Day 3 & Day 5 after clearing all enemies when boss spawns mid-night.
+	for boss_night_k in [2, 4]:
+		var bn = GameSim.new()
+		for i in range(1, 4):
+			bn.add_player(i, "P%d" % i, i - 1)
+		bn.start_match()
+		bn.k = boss_night_k
+		bn.night()
+		bn.boss_at = 35.0  # Force boss to spawn mid-night while regular enemies still remain in the quota
+		var advanced_early: bool = false
+		var boss_seen_mid_night: bool = false
+		for step in range(2400):
+			bn.t = maxf(10.0, bn.t)  # Keep night timer > 0 so advancement MUST come from clearing all enemies
+			bn.elapsed += 0.25
+			bn.tick_waves()
+			if bn.boss_spawned and SimNightSpawns.regular_spawned(bn) < bn.regular_quota:
+				boss_seen_mid_night = true
+			for e in bn.enemies:
+				if e.type == GameSim.BOSS:
+					bn.boss_dead = true
+				e.hp = 0.0
+			bn.enemies.clear()
+			bn.check_end(0.25)
+			if bn.phase == "day" and int(bn.k) == boss_night_k + 1:
+				advanced_early = true
+				break
+		check(boss_seen_mid_night and advanced_early, "night %d advances to day %d once boss and all quota enemies die (no night_quota - 1 deadlock)" % [boss_night_k, boss_night_k + 1])
 	# All enemies ask for a route after a collider revision. The bounded rotating update must serve all.
 	prepare(sim, 5)
 	sim.next_wave = INF

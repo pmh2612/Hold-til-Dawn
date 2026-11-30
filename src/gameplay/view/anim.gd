@@ -78,8 +78,6 @@ func player_attack(id, p, skin) -> Variant:
 		return null
 	var weapon = Cs.s(p[8])
 	var hand = p[7][int(p[25])]
-	if hand != null and Cs.s(hand[0]) == "explosive_arrow":
-		weapon = "explosive_arrow"
 	if authoritative != null and int(authoritative[0]) > 0:
 		weapon = Cs.s(authoritative[1])
 	var n = WEAPON_ANIM.get(weapon, null)

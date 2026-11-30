@@ -62,8 +62,9 @@ static func tick_tower_construction(sim: GameSim, p, dt: float) -> bool:
 		if sim.towers[job.get("slot")] != null:
 			why = "Tower slot occupied"
 		var built_towers: int = sim.towers.filter(func(tw): return tw != null).size()
-		if built_towers > 0 and sim.unlock < 2:
-			why = "Defeat first boss"
+		var limit: int = SimTowers.tower_limit(sim)
+		if built_towers >= limit:
+			why = "Day %d unlocks tower %d" % [limit + 1, limit + 1] if limit < GameSim.MAX_TOWERS else "Tower limit"
 		for id in GameSim.TOWER_COST:
 			if SimInventory.count(sim, p, id) < GameSim.TOWER_COST[id]:
 				why = "Need tower materials"

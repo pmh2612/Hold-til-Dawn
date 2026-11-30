@@ -72,34 +72,45 @@ func draw_installed_radio() -> void:
 	var built: bool = rescue[1]
 	var at: Vector2 = GameSim.RADIO_POS
 	main.draw_set_transform(at)
-	# Separate oak worktable, bolted metal edge, visible legs and a radio chassis from day one.
+	# Plain wooden radio worktable with a field transceiver — the 3 repair parts stay hidden until C is pressed.
 	main.draw_rect(Rect2(-35, -2, 70, 10), Color(Color("242B28"), 0.5))
 	for x in [-29, 23]:
 		main.draw_rect(Rect2(x, -8, 6, 13), Color("3B3026"))
 		main.draw_rect(Rect2(x + 1, -8, 2, 11), Color("80613C"))
+	# Oak tabletop & front metal trim
 	main.draw_rect(Rect2(-35, -27, 70, 25), Color("252F32"))
 	main.draw_rect(Rect2(-33, -25, 66, 19), Color("947044"))
-	for y in [-20, -13]:
+	for y in [-20, -14]:
 		main.draw_line(Vector2(-31, y), Vector2(31, y), Color("655034"), 1)
 	main.draw_rect(Rect2(-34, -6, 68, 4), Color("B19667"))
-	main.draw_rect(Rect2(-26, -47, 48, 20), Color("1C282D"))
-	main.draw_rect(Rect2(-24, -45, 44, 16), Color("526C63"))
-	main.draw_rect(Rect2(-21, -42, 21, 9), Color("182E31"))
-	main.draw_rect(Rect2(-19, -40, 16, 4), Color("89D99A") if built else Color("677A68"))
-	for x in [5, 13]:
-		main.draw_circle(Vector2(x, -37), 3, Color("CBBA8D"))
-	for x in range(-19, -2, 4):
-		main.draw_line(Vector2(x, -34), Vector2(x, -31), Color("273C3C"), 1)
-	main.draw_line(Vector2(17, -45), Vector2(22, -67), Color("BFCBC6"), 2)
-	main.draw_circle(Vector2(22, -67), 2, Color("F6D78B"))
-	for i in range(3):
-		var slot = Rect2(-29 + i * 20, -24, 18, 16)
-		main.draw_rect(slot, Color("23312F"))
-		main.draw_rect(slot, Color("83BD93") if rescue[3][i] > 0 else Color("C2A66D"), false, 1)
-		if rescue[3][i] > 0:
-			draw_component_icon(main, i, slot.get_center(), 0.85)
-	if built:
-		main.draw_circle(Vector2(16, -31), 2, Color("8FFF9C"))
+	# Subtle desk accessories (field notepad on left, coiled handset cord on right) — no component slots
+	main.draw_rect(Rect2(-29, -20, 14, 11), Color("3B3328"))
+	main.draw_rect(Rect2(-28, -19, 12, 9), Color("D9CEB4"))
+	main.draw_line(Vector2(-26, -16), Vector2(-19, -16), Color("8A7E68"), 1)
+	main.draw_line(Vector2(-26, -13), Vector2(-21, -13), Color("8A7E68"), 1)
+	# Coiled handset resting on the right side of the desk
+	main.draw_rect(Rect2(16, -20, 12, 5), Color("1E262A"))
+	main.draw_rect(Rect2(17, -19, 10, 3), Color("3F4C50"))
+	main.draw_line(Vector2(14, -22), Vector2(18, -18), Color("222A2E"), 1.5)
+	# Main field radio transceiver chassis centered on the back half of the table
+	main.draw_rect(Rect2(-26, -47, 50, 22), Color("1C282D"))
+	main.draw_rect(Rect2(-24, -45, 46, 18), Color("4E665E"))
+	main.draw_rect(Rect2(-24, -45, 46, 3), Color("6A857B"))
+	# Frequency dial window
+	main.draw_rect(Rect2(-21, -41, 22, 9), Color("162629"))
+	main.draw_rect(Rect2(-19, -39, 18, 5), Color("89D99A") if built else Color("5D7061"))
+	main.draw_line(Vector2(-12, -39), Vector2(-12, -34), Color("D95A4E") if not built else Color("EBF7C8"), 1)
+	# Speaker grille vents below dial
+	for x in range(-20, -1, 3):
+		main.draw_line(Vector2(x, -30), Vector2(x, -28), Color("243636"), 1)
+	# Tuning knobs & status indicator lamp
+	for x in [6, 15]:
+		main.draw_circle(Vector2(x, -37), 3, Color("243033"))
+		main.draw_circle(Vector2(x, -37), 2, Color("CBBA8D"))
+	main.draw_circle(Vector2(16, -30), 2, Color("8FFF9C") if built else Color("A85848"))
+	# Telescopic antenna
+	main.draw_line(Vector2(18, -45), Vector2(23, -67), Color("BFCBC6"), 2)
+	main.draw_circle(Vector2(23, -67), 2, Color("F6D78B"))
 	var progress: float = float(rescue[2])
 	if progress > 0:
 		main.draw_rect(Rect2(-33, 9, 66, 5), Color("18242A"))

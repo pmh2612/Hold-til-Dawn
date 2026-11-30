@@ -14,16 +14,16 @@ const MENU = Color("9DAFE4")
 
 const ACTIONS = {
 	"Esc": ["Pause", MENU, "PAUSE / CLOSE", "Close panel / pause."],
-	"Tab": ["Bag", MENU, "BAG / STORAGE", "Bag / nearby chest."],
+	"Tab": ["Bag", MENU, "BAG / STORAGE", "Bag / nearby chest.\nDrag outside: drop item."],
 	"Q": ["Bandage", SUPPORT, "BANDAGE", "+30 HP"],
 	"W": ["Move", MOVE, "MOVE FORWARD", "WASD: move\nMouse: aim"],
 	"A": ["Move", MOVE, "MOVE LEFT", "WASD: move\nMouse: aim"],
 	"S": ["Move", MOVE, "MOVE BACK", "WASD: move\nMouse: aim"],
 	"D": ["Move", MOVE, "MOVE RIGHT", "WASD: move\nMouse: aim"],
-	"E": ["Interact", ACTION, "INTERACT", "Hold: gather / repair / revive\nChest: key + hold 2s\nTap: pick up / radio repair"],
+	"E": ["Interact", ACTION, "INTERACT", "Tap: gather (stand still) / repair\nChest: key + hold 2s\nHold: revive ally"],
 	"T": ["Tower", ENGINEER, "PLACE TOWER", "Engineer | Build: 6s\nLMB: place; stay still\nRMB / Esc: cancel"],
 	"F": ["Enter", ENGINEER, "ENTER / LEAVE", "Engineer | Night only\nHold F at intact door"],
-	"G": ["Give/drop", ACTION, "GIVE / DROP", "Give stack to nearby ally.\nNo ally: drop stack."],
+	"G": ["Pick up", ACTION, "PICK UP", "Pick up nearby dropped\nitems (enemy or player)."],
 	"H": ["Help", MENU, "CONTROLS", "H / Esc: close"],
 	"C": ["Craft", SUPPORT, "CRAFT / RADIO", "Workbench / radio nearby\nRevival kit: anywhere"],
 	"V": ["Vote", ACTION, "SKIP DAY", "Vote when available"],
@@ -60,6 +60,22 @@ func action_for(key: String) -> Array:
 		return [("Slot %d" if n <= 4 else "Craft %d") % n, ACTION, "HOTBAR / CRAFT" if n <= 4 else "CRAFT RECIPE", detail]
 	return ACTIONS.get(key, [])
 
+func help_close_button_local() -> Rect2:
+	return Rect2(SIZE.x - 44.0, 14.0, 26.0, 26.0)
+
+func help_mouse(ev) -> bool:
+	if not main.gameplay_hud.help_open or ev.button_index != MOUSE_BUTTON_LEFT:
+		return false
+	if ev.pressed:
+		var viewport: Vector2 = Vector2(main.hud.size)
+		var scale_: float = minf((viewport.x - 24) / SIZE.x, (viewport.y - 24) / SIZE.y)
+		var origin: Vector2 = (viewport - SIZE * scale_) * 0.5
+		var mouse: Vector2 = (Vector2(main.hud.get_local_mouse_position()) - origin) / scale_
+		if help_close_button_local().has_point(mouse):
+			main.gameplay_hud.help_open = false
+			return true
+	return true
+
 func draw_guide(c: Control, viewport: Vector2) -> void:
 	var scale_: float = minf((viewport.x - 24) / SIZE.x, (viewport.y - 24) / SIZE.y)
 	var origin: Vector2 = (viewport - SIZE * scale_) * 0.5
@@ -70,7 +86,9 @@ func draw_guide(c: Control, viewport: Vector2) -> void:
 	c.draw_rect(Rect2(Vector2.ZERO, SIZE), Main.GOLD, false, 2)
 	main.text(c, Vector2(24, 33), "KEYBOARD & MOUSE", 23, PAPER, 0, -1, true)
 	main.text(c, Vector2(24, 58), "Hover a key for details", 11, MUTED)
-	main.text(c, Vector2(691, 33), "H / ESC  CLOSE", 12, Main.GOLD, 2, 184)
+	main.text(c, Vector2(652, 33), "H / ESC  CLOSE", 12, Main.GOLD, 2, 184)
+	var close_r: Rect2 = help_close_button_local()
+	InventoryUi.draw_close_button(c, close_r, close_r.has_point(mouse))
 	c.draw_line(Vector2(24, 73), Vector2(876, 73), Color("34404D"), 1)
 	# The full keyboard silhouette, including unused keys, makes physical positions easy to recognize.
 	c.draw_rect(Rect2(24, 88, 610, 350), Color("090E14"))

@@ -123,9 +123,9 @@ func _ready() -> void:
 			check(rect.position.y > panel.craft_category_button(vs, category).end.y and rect.end.y < panel.craft_panel_rect(vs).position.y + 330 and rect.end.x < panel.craft_detail(panel.craft_panel_rect(vs)).position.x, "recipe %d fits between the two tabs and bag" % i)
 			for other in choices:
 				check(other == i or not rect.intersects(panel.craft_card(vs, other)), "recipe %d does not overlap recipe %d" % [i, other])
-	check(seen.size() == GameSim.RECIPES.size() and seen.size() == 18, "all 18 recipes are visible across Weapons, Equipment and Armor, independent of unlock level")
+	check(seen.size() == GameSim.RECIPES.size() and seen.size() == 17, "all 17 recipes are visible across Weapons, Equipment and Armor, independent of unlock level")
 	check(game.inventory.item_label(["starter_bow", 1]).contains("Infinite") and game.inventory.item_label(["bow", 1, 7]).contains("7 / 30"), "starter and crafted bow show distinct ammunition information")
-	check(game.inventory.item_label(["explosive_arrow", 3]).contains("LMB") and panel.craft_desc("explosive_arrow").size() == 2, "explosive ammo explains bow requirement and firing control")
+	check(game.inventory.item_label(["explosive_arrow", 3]).contains("Drag onto Bow") and panel.craft_desc("explosive_arrow").size() >= 2, "explosive ammo explains bow requirement and loading control")
 	panel.select_craft_category(0)
 	p.inv = SimInventory.empty_slots(8)
 	p.note = ""
@@ -144,19 +144,20 @@ func _ready() -> void:
 	s.unlock = 0
 	refresh(game, p)
 	press(game, KEY_4)
-	check(p.craft_idx == 2, "bow is craftable from day one without titanium")
+	check(p.craft_idx == GameSim.recipe_idx("bow"), "bow is craftable from day one without titanium")
 	s.tick_craft(p, 3)
-	check(s.count(p, "bow") == 1 and s.count(p, "wood") == 12 and s.count(p, "stone") == 16 and s.count(p, "titanium") == 20, "bow charges 8 wood + 4 stone and zero titanium")
+	check(s.count(p, "bow") == 1 and s.count(p, "wood") == 8 and s.count(p, "stone") == 12 and s.count(p, "titanium") == 20, "bow charges 12 wood + 8 stone and zero titanium")
 	p.note = ""
 	p.note_t = 0
 	refresh(game, p)
 	game.craft_panel.select_craft_category(1)
-	press(game, KEY_4)
+	var flask_pos: int = panel.craft_choices().find(GameSim.recipe_idx("healing_flask"))
+	press(game, KEY_1 + flask_pos)
 	check(p.craft_idx < 0 and p.note == "" and s.count(p, "herb") == 20, "Engineer flask shortcut stays disabled silently despite sufficient materials")
 	p.role = 1
 	refresh(game, p)
-	press(game, KEY_4)
-	check(p.craft_idx == 13, "Healer flask shortcut enables at the unlocked workbench")
+	press(game, KEY_1 + flask_pos)
+	check(p.craft_idx == GameSim.recipe_idx("healing_flask"), "Healer flask shortcut enables at the unlocked workbench")
 	s.tick_craft(p, 3)
 	check(s.count(p, "healing_flask") == 1 and s.count(p, "herb") == 14 and s.count(p, "titanium") == 18, "Healer crafts one flask with the normal recipe cost")
 	p.role = 2
@@ -180,7 +181,7 @@ func _ready() -> void:
 	s.set_count(p, "stone", 4)
 	refresh(game, p)
 	press(game, KEY_1)
-	check(p.craft_idx == 16, "first Weapons shortcut starts the day-one hammer recipe")
+	check(p.craft_idx == GameSim.recipe_idx("hammer"), "first Weapons shortcut starts the day-one hammer recipe")
 	s.tick_craft(p, 3)
 	check(s.count(p, "hammer") == 1 and s.count(p, "wood") == 0 and s.count(p, "stone") == 0, "hammer crafts in three seconds for six wood and four stone")
 	panel.select_craft_category(1)
@@ -188,13 +189,18 @@ func _ready() -> void:
 	s.set_count(p, "wood", 2)
 	s.set_count(p, "stone", 2)
 	refresh(game, p)
-	press(game, KEY_6)
-	check(p.craft_idx == 15, "sixth Equipment shortcut starts the chest key recipe")
+	var key_pos: int = panel.craft_choices().find(GameSim.recipe_idx("chest_key"))
+	press(game, KEY_1 + key_pos)
+	check(p.craft_idx == GameSim.recipe_idx("chest_key"), "Equipment chest key shortcut starts the chest key recipe")
 	s.tick_craft(p, 3)
-	press(game, KEY_C)
+	# X close button closes workbench, radio, and bag/storage panels cleanly
+	check(panel.craft_close_button(vs).has_area(), "craft panel exposes an X close button")
+	panel.close_craft()
+	check(not game.craft_open, "closing craft panel via X clears craft_open")
 	p.pos = GameSim.RADIO_POS + Vector2(0, 24)
 	refresh(game, p)
 	press(game, KEY_C)
+	check(game.craft_open and panel.radio_mode and panel.craft_close_button(vs).has_area(), "radio panel exposes an X close button")
 	p.pos = Vector2(0, 300)
 	refresh(game, p)
 	check(not game.craft_open, "walking away closes the radio panel")
@@ -247,12 +253,13 @@ func check_inventory_upgrades(game: Main, p) -> void:
 	p.inv[0] = ["bandage", 3]
 	for res in GameSim.RES:
 		s.set_count(p, res, 20)
-	s.craft(p, 17)
+	var cargo_idx: int = GameSim.recipe_idx("cargo_frame")
+	s.craft(p, cargo_idx)
 	s.tick_craft(p, 3)
 	check(p.bag_tier == 1 and p.inv.size() == 12, "cargo frame expands inventory from eight to twelve slots")
 	check(p.inv[0] == ["bandage", 3] and s.count(p, "cargo_frame") == 0, "cargo frame equips without losing items or consuming a slot")
 	check(GameSim.BAG_ITEMS == ["", "cargo_frame"] and GameSim.ITEMS.keys().filter(func(id): return SimInventory.kind_of(id) == "bag").size() == 1, "exactly one bag upgrade (cargo_frame) exists in the item catalog")
-	check(not s.can_craft(p, 17, false), "equipped cargo frame cannot be crafted repeatedly")
+	check(not s.can_craft(p, cargo_idx, false), "equipped cargo frame cannot be crafted repeatedly")
 	var contents: Array = p.inv.duplicate(true)
 	SimInventory.equip_bag(p, "cargo_frame")
 	check(p.inv.size() == 12 and p.inv == contents, "equipping the cargo frame twice adds no slots and changes no items")
@@ -279,12 +286,12 @@ func check_inventory_upgrades(game: Main, p) -> void:
 	s.move_slot(p, ["inv", 11, "inv", 10])
 	check(p.inv[10] == ["herb", 1] and p.inv[11] == null, "the last expanded slot supports actual transfers")
 	p.inv = SimInventory.empty_slots(12)
-	p.inv[0] = ["bow", 1, 12]
+	p.inv[0] = ["bow", 1, 12, 0]
 	p.inv[1] = ["arrow", 20]
 	s.move_slot(p, ["inv", 1, "inv", 0])
-	check(p.inv[0] == ["bow", 1, 30] and p.inv[1] == ["arrow", 2], "dragging arrows onto a bow fills it to 30 and keeps the remainder")
+	check(SimInventory.loaded(p.inv[0]) == 30 and p.inv[1] == ["arrow", 2], "dragging arrows onto a bow fills it to 30 and keeps the remainder")
 	s.move_slot(p, ["inv", 1, "inv", 0])
-	check(p.inv[0] == ["bow", 1, 30] and p.inv[1] == ["arrow", 2], "a full bow never swaps with its ammo stack")
+	check(SimInventory.loaded(p.inv[0]) == 30 and p.inv[1] == ["arrow", 2], "a full bow never swaps with its ammo stack")
 	p.sel = 0
 	p.weapon = "bow"
 	p.atk_cd = 0
@@ -338,9 +345,19 @@ func check_inventory_upgrades(game: Main, p) -> void:
 	refresh(game, p)
 	press(game, KEY_TAB)
 	check(game.inventory.bag_open and game.inventory.bag_at_chest and game.inventory.bag_slots(Vector2(960, 540), game.snap.ps[1]).size() == p.inv.size() + GameSim.STORAGE_SLOTS, "Tab right beside storage opens the 40-slot shared storage")
+	check(game.inventory.bag_close_button(Vector2(960, 540), game.snap.ps[1]).has_area(), "shared storage panel exposes an X close button")
 	press(game, KEY_C)
 	check(not game.craft_open and game.inventory.bag_open, "C cannot open while Tab bag/storage panel is open")
-	press(game, KEY_TAB)
+	game.inventory.close_bag()
+	check(not game.inventory.bag_open and not game.inventory.bag_at_chest, "closing shared storage via X closes the panel")
+	# Looting a radio component from a chest announces count and name without "(bring to radio)"
+	if not s.exploration_chests.is_empty():
+		var rc = s.exploration_chests[0]
+		rc.opened = true
+		rc.slots[0] = [GameSim.COMPONENT_IDS[0], 1]
+		p.pos = rc.pos + Vector2(12, 0)
+		s.move_slot(p, ["chest:" + str(rc.id), 0, "inv", 4])
+		check(s.msg.contains(GameSim.SUPPLY_NAMES[0]) and not s.msg.contains("bring to radio"), "looting radio component omits (bring to radio) text")
 	# Standing in the middle of the base (too far from both workbench and storage) blocks C and hides shared storage.
 	p.pos = Vector2.ZERO
 	refresh(game, p)

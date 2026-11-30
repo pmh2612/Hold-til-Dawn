@@ -8,7 +8,7 @@ extends RefCounted
 # ingredients + ingredients -> result, the steps to follow and a Craft button. A number key still crafts at once.
 # The server decides (GameSim.CanCraft); the reasons shown here only mirror its rules.
 # the recipe shown on the right
-var craft_sel: int = 16 # Hammer leads the weapons list.
+var craft_sel: int = 15 # Hammer leads the weapons list.
 var craft_category: int = 0
 var radio_mode: bool = false
 var field_mode: bool = false
@@ -23,15 +23,21 @@ func _init(host: Main) -> void:
 	main = host
 
 func craft_choices() -> Variant:
+	if craft_category == 0:
+		# Ordered by crafting tier / progression: Starter -> Day 1 -> Day 2 -> Post-Boss.
+		var ids := ["hammer", "arrow", "stone_spear", "bow", "long_spear", "stun_maul", "titanium_blade", "explosive_arrow"]
+		var out: Array = []
+		for id in ids:
+			var idx: int = GameSim.recipe_idx(id)
+			if idx >= 0:
+				out.append(idx)
+		return out
 	var choices = []
 	var i: int = 0
 	while i < GameSim.RECIPES.size():
 		if category_of(i) == craft_category:
 			choices.append(i)
 		i += 1
-	if choices.has(16):
-		choices.erase(16)
-		choices.push_front(16)
 	return choices
 
 static func category_of(i: int) -> int:
@@ -84,6 +90,16 @@ func craft_button(vs: Vector2) -> Rect2:
 	var d: Rect2 = self.craft_detail(self.craft_panel_rect(vs))
 	return Rect2(d.position.x, d.end.y - 38, d.size.x, 38)
 
+func craft_close_button(vs: Vector2) -> Rect2:
+	var p: Rect2 = self.craft_panel_rect(vs)
+	return Rect2(p.end.x - 34.0, p.position.y + 8.0, 26.0, 26.0)
+
+func close_craft() -> void:
+	main.craft_open = false
+	radio_mode = false
+	field_mode = false
+	main.inventory.drag_from = null
+
 # --- what the recipe is ----------------------------------------------------
 # 8 -> "8", 1.5 -> "1.5"
 static func num(v) -> Variant:
@@ -131,8 +147,8 @@ func craft_desc(id) -> Variant:
 		var ranged: bool = s[3]
 		out.append("DMG " + num(s[0]) + " | " + num(s[1]) + "/s | " + ("Range " if ranged else "Reach ") + num(s[2]))
 		if id == "bow":
-			out.append("Uses arrows | All roles")
-			out.append("Scout starter bow: infinite ammo")
+			out.append("Holds 30 arrows + 12 explosive (fires first)")
+			out.append("Drag arrows onto Bow to load")
 		return out
 	var k: int = 1
 	while k < GameSim.ARMOUR_ITEMS.size():
@@ -205,6 +221,8 @@ func draw_craft_panel(c, vs) -> void:
 	c.draw_rect(p, GOLD * Color(1, 1, 1, 0.7), false, 1.5)
 	c.draw_line(Vector2(p.position.x + 16, p.position.y + HEAD_H - 8), Vector2(p.end.x - 16, p.position.y + HEAD_H - 8), Color(1, 1, 1, 0.1), 1.0)
 	main.text(c, p.position + Vector2(20, 28), "FIELD CRAFT" if field_mode else "WORKBENCH", 18, GOLD, 0, -1.0, true)
+	var close_r: Rect2 = craft_close_button(v)
+	InventoryUi.draw_close_button(c, close_r, close_r.has_point(mouse))
 	# Both categories show all their recipes, including progression-locked ones.
 	var lw: float = self.craft_left_w(p)
 	for category in range(3):
@@ -247,7 +265,7 @@ func draw_craft_bag(c, vs: Vector2, me, mouse: Vector2) -> void:
 		var dragging: bool = drag != null and drag[0] == "inv" and drag[1] == i
 		main.inventory.draw_slot(c, slots[i], null if dragging else item, int(me[25]) == i, str(i + 1) if i < GameSim.HOTBAR else "")
 		if item != null and slots[i].has_point(mouse) and drag == null:
-			main.text(c, p.position + Vector2(20, 408), SimInventory.item_name(item[0]), 11, Color.WHITE)
+			main.text(c, p.position + Vector2(20, 408), main.inventory.item_label(item), 11, Color.WHITE)
 	if drag != null and drag[0] == "inv" and int(drag[1]) < me[7].size():
 		main.inventory.draw_slot(c, Rect2(mouse - Vector2.ONE * InventoryUi.SLOT / 2, Vector2.ONE * InventoryUi.SLOT), me[7][int(drag[1])], true, "")
 
@@ -325,7 +343,9 @@ func draw_radio_panel(c, vs: Vector2, me) -> void:
 	c.draw_rect(p, Color("101219"))
 	c.draw_rect(p, GOLD, false, 1.5)
 	main.text(c, p.position + Vector2(20, 28), "LOCATOR RADIO", 18, GOLD, 0, -1, true)
-	main.text(c, p.position + Vector2(p.size.x - 132, 28), "C / ESC: CLOSE", 11, Color.WHITE)
+	main.text(c, p.position + Vector2(p.size.x - 164, 28), "C / ESC: CLOSE", 11, Color.WHITE)
+	var close_r: Rect2 = craft_close_button(vs)
+	InventoryUi.draw_close_button(c, close_r, close_r.has_point(mouse))
 	c.draw_line(p.position + Vector2(16, HEAD_H - 8), Vector2(p.end.x - 16, p.position.y + HEAD_H - 8), Color(1, 1, 1, 0.15), 1)
 	for i in range(3):
 		var card: Rect2 = radio_part_card(vs, i)
@@ -490,6 +510,9 @@ func craft_mouse(ev) -> bool:
 		return false
 	var vs: Vector2 = Vector2(main.hud.size)
 	var mouse: Vector2 = Vector2(main.hud.get_local_mouse_position())
+	if ev.pressed and craft_close_button(vs).has_point(mouse):
+		close_craft()
+		return true
 	if radio_mode:
 		var drag = main.inventory.drag_from
 		if not ev.pressed and drag != null:

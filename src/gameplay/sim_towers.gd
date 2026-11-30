@@ -38,6 +38,13 @@ static func tower_spot_problem(pos: Vector2, world_) -> Variant:
 		return "Spot blocked"
 	return ""
 
+# Tower cap scales by day: Day 1 = 1 tower, Day 2 = 2 towers, Day 3+ = 3 towers (MAX_TOWERS).
+static func max_towers_for_day(day: int) -> int:
+	return mini(MAX_TOWERS, maxi(1, day))
+
+static func tower_limit(sim: GameSim) -> int:
+	return max_towers_for_day(int(sim.k))
+
 # The first free tower slot, or -1 when all MAX_TOWERS are taken.
 static func free_tower_slot(sim: GameSim) -> int:
 	for i in range(MAX_TOWERS):
@@ -91,8 +98,9 @@ static func build_tower(sim: GameSim, p, at = null) -> void:
 		SimPlayers.note(sim, p, "Tower limit: %d" % [MAX_TOWERS])
 		return
 	var existing_towers: int = sim.towers.filter(func(tw): return tw != null).size() + sim.construction.size()
-	if existing_towers > 0 and sim.unlock < 2:
-		SimPlayers.note(sim, p, "Defeat first boss")
+	var limit: int = tower_limit(sim)
+	if existing_towers >= limit:
+		SimPlayers.note(sim, p, "Day %d unlocks tower %d" % [limit + 1, limit + 1] if limit < MAX_TOWERS else "Tower limit: %d" % [MAX_TOWERS])
 		return
 	for res in GameSim.TOWER_COST:
 		if SimInventory.count(sim, p, res) < GameSim.TOWER_COST[res]:

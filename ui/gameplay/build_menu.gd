@@ -74,13 +74,14 @@ func build_problem(me) -> Variant:
 	if why != "":
 		return why
 	var existing_towers: int = main.snap.get("tw", []).size() + main.snap.get("construction", []).size()
+	var limit: int = SimTowers.max_towers_for_day(int(main.snap.get("k", 1)))
 	if existing_towers >= GameSim.MAX_TOWERS:
 		return "Tower limit"
+	if existing_towers >= limit:
+		return "Day %d unlocks tower %d" % [limit + 1, limit + 1]
 	for q in main.snap.ps.values():
 		if Vector2(q[2]).distance_to(spot) < 1.1 * T:
 			return "Spot occupied"
-	if existing_towers > 0 and 2 > main.snap.get("unlock", 0):
-		return "Defeat first boss"
 	var cost = GameSim.TOWER_COST
 	for res in cost:
 		if InventoryUi.carried(me, res) < cost[res]:
@@ -108,16 +109,16 @@ func draw_build_menu(c, vs, me) -> void:
 		return
 	var box_: Rect2 = Rect2(vs.x - 330, 126, 320, 112)
 	main.panel(c, box_)
-	main.text(c, box_.position + Vector2(10, 16), "TOWER | T: cancel", 10, GOLD, 0, -1.0, true)
-	var unlock: int = main.snap.get("unlock", 0)
 	var existing_towers: int = main.snap.get("tw", []).size() + main.snap.get("construction", []).size()
+	var limit: int = SimTowers.max_towers_for_day(int(main.snap.get("k", 1)))
+	main.text(c, box_.position + Vector2(10, 16), "TOWER (%d/%d) | T: cancel" % [existing_towers, limit], 10, GOLD, 0, -1.0, true)
 	for i in range(BUILD_OPTIONS.size()):
 		var o = BUILD_OPTIONS[i]
-		var locked: bool = existing_towers > 0 and o[3] > unlock
+		var locked: bool = existing_towers >= limit
 		var cost = o[2]
 		var picked: bool = o[0] == build_kind
 		var col: Color = Color(1, 1, 1, 0.35) if locked else GOLD if picked else Color.WHITE
-		main.text(c, box_.position + Vector2(10, 38 + i * 18), "%d  %s - %s%s" % [i + 1, o[1], cost, "  LOCKED" if locked else ""], 11, col)
+		main.text(c, box_.position + Vector2(10, 38 + i * 18), "%d  %s - %s%s" % [i + 1, o[1], cost, "  DAY %d" % [limit + 1] if (locked and limit < GameSim.MAX_TOWERS) else "  MAX" if locked else ""], 11, col)
 	if build_kind != "":
 		var why = self.build_problem(me)
 		main.text(c, box_.position + Vector2(10, 100), "LMB: place" if why == "" else why, 11, Color(0.4, 1.0, 0.5) if why == "" else NEON_RED)

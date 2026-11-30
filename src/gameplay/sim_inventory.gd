@@ -4,9 +4,11 @@ extends RefCounted
 # Part of GameSim (game_sim.gd); in the C# version this was src/gameplay/GameSim.Inventory.cs.
 # Rules only: the match state lives on GameSim, passed in as `sim`.
 const STACK: int = 20
-# A crafted bow carries its own arrows: a bow slot is [id, 1, arrows loaded], up to QUIVER, so the arrows take
-# no slot of their own. Arrows a player gets go into a bow first; "arrow" counts and takes cover both.
+# A crafted bow carries its own arrows: a bow slot is [id, 1, normal arrows, explosive arrows].
+# Normal arrows auto-load up to QUIVER; explosive arrows are loaded by dragging onto the bow (up to EXPLOSIVE_QUIVER)
+# and always fire first when both types are loaded.
 const QUIVER: int = 30
+const EXPLOSIVE_QUIVER: int = 12
 
 # constants shared with GameSim
 const INV_SLOTS = GameSim.INV_SLOTS
@@ -37,33 +39,64 @@ static func kind_of(id) -> Variant:
 static func is_bow(s) -> bool:
 	return s != null and s[0] == "bow"
 
-# Arrows loaded in the bow of slot S (0 for any other slot).
+# Normal arrows loaded in the bow of slot S (0 for any other slot).
 static func loaded(s) -> int:
 	return int(s[2]) if is_bow(s) and s.size() > 2 else 0
 
-static func bow_slot(arrows_: int) -> Variant:
-	return ["bow", 1, arrows_]
+# Explosive arrows loaded in the bow of slot S (0 for any other slot).
+static func loaded_explosive(s) -> int:
+	return int(s[3]) if is_bow(s) and s.size() > 3 else 0
+
+static func loaded_total(s) -> int:
+	return loaded(s) + loaded_explosive(s)
+
+static func bow_slot(arrows_: int, explosive_: int = 0) -> Variant:
+	return ["bow", 1, maxi(0, arrows_), maxi(0, explosive_)]
+
+# Consumes one arrow for the selected bow, prioritizing loaded explosive arrows before normal arrows.
+static func consume_bow_ammo(p) -> String:
+	var selected = p.inv[int(p.sel)]
+	if is_bow(selected):
+		var exp_n: int = loaded_explosive(selected)
+		var norm_n: int = loaded(selected)
+		if exp_n > 0:
+			p.inv[int(p.sel)] = bow_slot(norm_n, exp_n - 1)
+			return "explosive_arrow"
+		if norm_n > 0:
+			p.inv[int(p.sel)] = bow_slot(norm_n - 1, 0)
+			return "arrow"
+	if take_from(p.inv, "arrow", 1):
+		return "arrow"
+	return ""
 
 static func use_bow_arrow(p) -> bool:
-	var selected = p.inv[int(p.sel)]
-	if is_bow(selected) and loaded(selected) > 0:
-		p.inv[int(p.sel)] = bow_slot(loaded(selected) - 1)
-		return true
-	return take_from(p.inv, "arrow", 1)
+	return consume_bow_ammo(p) != ""
 
-# Loads up to N arrows into the bows of a slot array; returns what did not fit.
+# Loads up to N normal arrows into the bows of a slot array; returns what did not fit.
 static func load_arrows(slots, n: int) -> int:
 	var i: int = 0
 	while i < slots.size() and n > 0:
 		var s = slots[i]
 		if is_bow(s) and loaded(s) < QUIVER:
 			var put: int = mini(n, QUIVER - loaded(s))
-			slots[i] = bow_slot(loaded(s) + put)
+			slots[i] = bow_slot(loaded(s) + put, loaded_explosive(s))
 			n -= put
 		i += 1
 	return n
 
-# Moves loose arrows of a slot array into its bows, emptying the arrow slots first from the back.
+# Loads up to N explosive arrows into the bows of a slot array; returns what did not fit.
+static func load_explosive_arrows(slots, n: int) -> int:
+	var i: int = 0
+	while i < slots.size() and n > 0:
+		var s = slots[i]
+		if is_bow(s) and loaded_explosive(s) < EXPLOSIVE_QUIVER:
+			var put: int = mini(n, EXPLOSIVE_QUIVER - loaded_explosive(s))
+			slots[i] = bow_slot(loaded(s), loaded_explosive(s) + put)
+			n -= put
+		i += 1
+	return n
+
+# Moves loose normal arrows of a slot array into its bows, emptying the arrow slots first from the back.
 static func load_bows(slots) -> void:
 	var room_: int = 0
 	var loose: int = 0
@@ -81,11 +114,14 @@ static func load_bows(slots) -> void:
 static func count_in(slots, id) -> int:
 	var n: int = 0
 	var arrows_: bool = id == "arrow"
+	var exp_arrows_: bool = id == "explosive_arrow"
 	for s in slots:
 		if s != null and s[0] == id:
 			n += int(s[1])
 		elif arrows_:
 			n += loaded(s)
+		elif exp_arrows_:
+			n += loaded_explosive(s)
 	return n
 
 static func room_in(slots, id) -> int:
@@ -186,7 +222,11 @@ static func take_from(slots, id, n: int) -> bool:
 		if id == "arrow" and loaded(s) > 0:
 			var got: int = mini(n, loaded(s))
 			n -= got
-			slots[i] = bow_slot(loaded(s) - got)
+			slots[i] = bow_slot(loaded(s) - got, loaded_explosive(s))
+		elif id == "explosive_arrow" and loaded_explosive(s) > 0:
+			var got: int = mini(n, loaded_explosive(s))
+			n -= got
+			slots[i] = bow_slot(loaded(s), loaded_explosive(s) - got)
 		i -= 1
 	return true
 
@@ -346,22 +386,29 @@ static func move_slot(sim: GameSim, p, arg) -> void:
 			from[a] = null
 			equip_bag(p, sa[0])
 		return
-	# Starter bows never accept ammunition; full crafted bows keep both slots intact.
-	if sb != null and ((sa[0] == "arrow" and sb[0] == "starter_bow") or (sb[0] == "arrow" and sa[0] == "starter_bow")):
+	# Starter bows never accept ammunition; full crafted bows hold both normal and explosive arrows.
+	if sb != null and ((sa[0] in ["arrow", "explosive_arrow"] and sb[0] == "starter_bow") or (sb[0] in ["arrow", "explosive_arrow"] and sa[0] == "starter_bow")):
+		SimPlayers.note(sim, p, "Craft Bow to load arrows")
 		return
-	# arrows dropped on a bow (or a bow on arrows) are loaded into it
+	# normal or explosive arrows dropped on a bow (or a bow on arrows) are loaded into it
 	var bow = sb if is_bow(sb) else sa if is_bow(sa) else null
 	var ammo = sa if is_bow(sb) else sb
-	if bow != null and ammo != null and ammo[0] == "arrow":
-		if loaded(bow) >= QUIVER:
+	if bow != null and ammo != null and ammo[0] in ["arrow", "explosive_arrow"]:
+		var is_exp: bool = ammo[0] == "explosive_arrow"
+		var cur: int = loaded_explosive(bow) if is_exp else loaded(bow)
+		var cap: int = EXPLOSIVE_QUIVER if is_exp else QUIVER
+		if cur >= cap:
+			SimPlayers.note(sim, p, "Bow quiver full")
 			return
-		var put: int = mini(int(ammo[1]), QUIVER - loaded(bow))
-		var rest_ = ["arrow", int(ammo[1]) - put] if int(ammo[1]) - put > 0 else null
-		var full = bow_slot(loaded(bow) + put)
+		var put: int = mini(int(ammo[1]), cap - cur)
+		var rest_ = [ammo[0], int(ammo[1]) - put] if int(ammo[1]) - put > 0 else null
+		var full = bow_slot(loaded(bow), cur + put) if is_exp else bow_slot(cur + put, loaded_explosive(bow))
 		# the bow stays in its slot, what is left of the arrows stays in theirs
 		from[a] = full if is_bow(sa) else rest_
 		to[b] = full if is_bow(sb) else rest_
-		SimPlayers.note(sim, p, "+%d arrows" % [put])
+		_sync_chest_component(sim, from_box)
+		_sync_chest_component(sim, to_box)
+		SimPlayers.note(sim, p, "+%d %s" % [put, "explosive arrows" if is_exp else "arrows"])
 		return
 	if sb != null and sa[0] == sb[0] and stack_of(sa[0]) > 1:
 		var stack: int = stack_of(sa[0])
@@ -375,58 +422,127 @@ static func move_slot(sim: GameSim, p, arg) -> void:
 	_sync_chest_component(sim, to_box)
 	SimSupplies.sync_rescue_components(sim)
 	if component >= 0 and from_box.begins_with("chest:") and to_box == "inv":
-		SimPlayers.say(sim, "%d/3 - %s (bring to radio)" % [SimSupplies.supplies_got(sim), GameSim.SUPPLY_NAMES[component]])
+		SimPlayers.say(sim, "%d/3 - %s" % [SimSupplies.supplies_got(sim), GameSim.SUPPLY_NAMES[component]])
 		sim.msg_t = 3.5
 	load_bows(p.inv)
 
-# G: hand the selected stack to the nearest teammate in reach (1.5 tiles), otherwise drop it (MEC-09).
-static func give_or_drop(sim: GameSim, p) -> void:
-	var sel: int = int(p.sel)
-	var s = p.inv[sel]
-	if s == null or p.state != 0:
+const PICKUP_REACH: float = 1.4 * T
+
+static func _drop_spot(sim: GameSim, origin: Vector2, offset: Vector2) -> Vector2:
+	var pos: Vector2 = origin + offset
+	if SimWorld.inside_base(origin):
+		var hx: float = float(GameSim.HALF.x) - float(GameSim.WALL_IN) - 18.0
+		var hy: float = float(GameSim.HALF.y) - float(GameSim.WALL_IN) - 18.0
+		return Vector2(clampf(pos.x, -hx, hx), clampf(pos.y, -hy, hy))
+	pos = IslandMap.keep(origin, pos, 12.0)
+	var open: bool = sim.phase != "night"
+	pos = SimWorld.collide(pos, 12.0, [open, open, open])
+	return pos
+
+static func _separate_drop_spot(sim: GameSim, origin: Vector2, preferred_offset: Vector2) -> Vector2:
+	var base_pos: Vector2 = _drop_spot(sim, origin, preferred_offset)
+	var overlaps := func(at: Vector2) -> bool:
+		for d in sim.drops:
+			if Vector2(d.pos).distance_to(at) < 22.0:
+				return true
+		return false
+	if not overlaps.call(base_pos):
+		return base_pos
+	for step in range(8):
+		var ang: float = step * (TAU / 8.0)
+		var cand: Vector2 = _drop_spot(sim, origin, preferred_offset + Vector2.from_angle(ang) * 24.0)
+		if not overlaps.call(cand):
+			return cand
+	return base_pos
+
+# Dragging a slot outside the hotbar/bag drops that stack onto the ground.
+# If the dropped item is a Bow with loaded normal and/or explosive arrows, each stack drops at a
+# clearly separated spot around the player so bow and arrows are easy to see and pick up.
+static func drop_slot(sim: GameSim, p, slot_idx: int) -> void:
+	if p.state != 0 or slot_idx < 0 or slot_idx >= p.inv.size():
 		return
-	var best = null
-	var best_d: float = 1.5 * T
-	for q in sim.players.values():
-		if q.id != p.id and q.state == 0 and q.pos.distance_to(p.pos) <= best_d and room_in(q.inv, s[0]) > 0:
-			best_d = q.pos.distance_to(p.pos)
-			best = q
-	p.inv[sel] = null
+	var s = p.inv[slot_idx]
+	if s == null:
+		return
+	p.inv[slot_idx] = null
 	var arrows_: int = loaded(s)
-	if best != null:
-		var left: int = add_to_player(best.inv, s[0], int(s[1]))
-		if left > 0:
-			p.inv[sel] = s if is_bow(s) else [s[0], left]
+	var exp_arrows_: int = loaded_explosive(s)
+	var origin: Vector2 = Vector2(p.pos)
+	if is_bow(s) and (arrows_ > 0 or exp_arrows_ > 0):
+		if arrows_ > 0 and exp_arrows_ > 0:
+			# Three clearly separated spots (triangle, ~40-56px apart, all within PICKUP_REACH).
+			player_drop(sim, _drop_spot(sim, origin, Vector2(0.0, -16.0)), s[0], s[1])
+			player_drop(sim, _drop_spot(sim, origin, Vector2(-28.0, 14.0)), "arrow", arrows_)
+			player_drop(sim, _drop_spot(sim, origin, Vector2(28.0, 14.0)), "explosive_arrow", exp_arrows_)
 		elif arrows_ > 0:
-			# the bow's arrows go with it: into its new owner's bows or bag, the rest at their feet
-			var over: int = add_to_player(best.inv, "arrow", arrows_)
-			if over > 0:
-				player_drop(sim, best.pos, "arrow", over)
-		SimSupplies.sync_rescue_components(sim)
-		SimPlayers.note(sim, p, "%s to %s" % [item_name(s[0]), best.name])
-		SimPlayers.note(sim, best, "%s: +%s" % [p.name, item_name(s[0])])
-		return
-	player_drop(sim, p.pos, s[0], s[1])
-	if arrows_ > 0:
-		player_drop(sim, p.pos, "arrow", arrows_)
+			# Two clearly separated spots (36px apart).
+			player_drop(sim, _drop_spot(sim, origin, Vector2(-18.0, 0.0)), s[0], s[1])
+			player_drop(sim, _drop_spot(sim, origin, Vector2(18.0, 0.0)), "arrow", arrows_)
+		else:
+			player_drop(sim, _drop_spot(sim, origin, Vector2(-18.0, 0.0)), s[0], s[1])
+			player_drop(sim, _drop_spot(sim, origin, Vector2(18.0, 0.0)), "explosive_arrow", exp_arrows_)
+	else:
+		player_drop(sim, _separate_drop_spot(sim, origin, Vector2.ZERO), s[0], s[1])
 	SimSupplies.sync_rescue_components(sim)
 
-# Items dropped by players stay until someone picks them up with E (MEC-09).
+# Items dropped by players stay until someone picks them up with G.
 static func player_drop(sim: GameSim, pos, id, n) -> void:
 	sim.drops.append({"pos": pos, "item": id, "n": int(n), "ttl": -1.0, "player": true})
 	SimAudio.emit(sim, "item_drop", pos)
 
-# E next to a dropped item: picks up as much as fits. Returns true when there was something to pick up.
+static func can_pick_drop(p, d) -> bool:
+	if p.state != 0 or int(d.get("n", 0)) <= 0:
+		return false
+	if not d.get("player", false) and SimWorld.inside_base(p.pos):
+		return false
+	return Vector2(d.pos).distance_to(Vector2(p.pos)) <= PICKUP_REACH
+
+# G next to any dropped item (enemy/boss drop or player/bot drop): picks up as much as fits.
+# Bag-full behavior is preserved ("Bag full" note, item stays on the ground).
 static func pick_up(sim: GameSim, p) -> bool:
+	if p.state != 0:
+		return false
+	var best = null
+	var best_d: float = INF
+	var any_near = null
+	var any_d: float = INF
 	for d in sim.drops:
-		if d.get("player", false) and d.pos.distance_to(p.pos) <= 1.2 * T:
-			var left: int = add_to_player(p.inv, d.item, int(d.n))
-			if left == int(d.n):
-				SimPlayers.note(sim, p, "Bag full")
-				return true
-			d.n = left
-			sim.drops = sim.drops.filter(func(x): return x.n > 0)
-			load_bows(p.inv)
-			SimSupplies.sync_rescue_components(sim)
-			return true
-	return false
+		if not can_pick_drop(p, d):
+			continue
+		var dist: float = Vector2(d.pos).distance_to(Vector2(p.pos))
+		if dist < any_d:
+			any_d = dist
+			any_near = d
+		var k = kind_of(d.item)
+		var fits: bool = k in ["armour", "bag"] or room(sim, p, d.item) > 0
+		if fits and dist < best_d:
+			best_d = dist
+			best = d
+	var target = best if best != null else any_near
+	if target == null:
+		return false
+	var kind = kind_of(target.item)
+	if kind == "bag":
+		equip_bag(p, target.item)
+		SimPlayers.note(sim, p, "+1 %s" % [item_name(target.item)])
+		target.n = 0
+		sim.drops = sim.drops.filter(func(x): return int(x.n) > 0)
+		return true
+	if kind == "armour":
+		p.armour = maxi(int(p.armour), GameSim.ARMOUR_ITEMS.find(target.item))
+		SimPlayers.note(sim, p, "+1 %s" % [item_name(target.item)])
+		target.n = 0
+		sim.drops = sim.drops.filter(func(x): return int(x.n) > 0)
+		return true
+	var left: int = add_to_player(p.inv, target.item, int(target.n))
+	if left == int(target.n):
+		SimPlayers.note(sim, p, "Bag full")
+		return true
+	var got: int = int(target.n) - left
+	target.n = left
+	sim.drops = sim.drops.filter(func(x): return int(x.n) > 0)
+	wear_armour(sim, p)
+	load_bows(p.inv)
+	SimSupplies.sync_rescue_components(sim)
+	SimPlayers.note(sim, p, "+%d %s" % [got, item_name(target.item)])
+	return true

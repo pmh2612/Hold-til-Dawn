@@ -68,6 +68,7 @@ static func spawn_boss(sim: GameSim) -> void:
 	# the boss is the last enemy of the night's quota
 	e.quota = true
 	sim.night_spawned += 1
+	sim.boss_quota_spawned = 1
 	SimPlayers.say(sim, "%s: door %s" % [SimBosses.boss_title(e.kind).to_upper(), GameSim.DOOR_NAMES[door]])
 
 static func boss(sim: GameSim) -> Variant:

@@ -28,16 +28,9 @@ static func add_drop(sim: GameSim, pos, item, n) -> void:
 
 static func tick_drops(sim: GameSim, dt) -> void:
 	for d in sim.drops:
-		# items dropped by players never vanish and are picked up with E (src/gameplay/sim_inventory.gd)
+		# Player-dropped items never vanish; enemy/boss drops expire after DROP_TTL.
+		# All drops (enemy, boss, player, bot) require pressing G to pick up (SimInventory.pick_up).
 		if d.get("player", false):
 			continue
 		d.ttl -= dt
-		for p in sim.players.values():
-			# MEC-23: walk over it with free inventory space, never from inside the base
-			if d.ttl > 0 and p.state == 0 and not SimWorld.inside_base(p.pos) and p.pos.distance_to(d.pos) <= 0.8 * T and SimInventory.room(sim, p, d.item) > 0:
-				var left: int = SimInventory.add_to_player(p.inv, d.item, int(d.n))
-				SimPlayers.note(sim, p, "+%d %s" % [d.n - left, SimInventory.item_name(d.item)])
-				d.n = left
-				if left == 0:
-					d.ttl = 0.0
 	sim.drops = sim.drops.filter(func(d): return d.get("player", false) or d.ttl > 0)
