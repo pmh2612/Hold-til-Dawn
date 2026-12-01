@@ -190,8 +190,6 @@ def originals():
     juggernaut_charge()
     chainwarden()
     boss_skills()
-    effect('bow', [mix((tone(.35, 180+i*13, decay=12, harmonics=(1,.5,.26,.12)), .75, 0),
-                      (sample('rpg','cloth'+str(i+1)), .2, 0), (noise(.12,1500,7500,7), .12, .015)) for i in range(3)])
     effect('dusk_horn', [reverb(mix((tone(2.5, 155, 210, .8, (1,.32,.16)), .5, 0), (tone(2.5, 158, 213, .8), .4, 0)), .3)])
     effect('night_gong', [reverb(mix((sample('impact','impactBell_heavy_000',.4), .7, 0), (tone(2.1, 49, decay=6), .35, 0)), .25)])
     radio = mix((noise(.7, 500, 6500, 3), .2, 0), (tone(.12, 1200, decay=12), .15, .08), (tone(.12, 900, decay=12), .12, .23))
@@ -247,11 +245,6 @@ def foley():
                             (sample('impact','impactMetal_light_00'+str(i)), .2, .01)) for i in range(3)])
     effect('step_water',[mix((sample('impact','footstep_grass_00'+str(i)), .5, 0), (sample('scifi','slime_00'+str(i%2),1.7), .3,0)) for i in range(3)])
     effect('step',[sample('impact','footstep_grass_000')])
-    for cue, source in [('swing','knifeSlice'),('attack_basic','knifeSlice'),('attack_hammer','chop'),
-                        ('attack_stun_maul','chop'),('attack_stone_spear','drawKnife1'),
-                        ('attack_long_spear','drawKnife2'),('attack_titanium_blade','knifeSlice2')]:
-        x = sample('rpg',source,.85 if cue == 'attack_stun_maul' else 1.)
-        effect(cue,[mix((x,.8,0),(noise(.2,400,4500,7),.15,0))])
     effect('chest_open',[mix((sample('rpg','metalLatch'), .8, 0),(sample('rpg','creak1'),.5,.08))])
     effect('chest_close',[mix((sample('rpg','doorClose_1'), .5, 0),(sample('rpg','metalClick'),.3,.12))])
     effect('chest_unlock',[mix((sample('rpg','metalClick'),.5,0),(sample('rpg','metalLatch'),.7,.16))])
@@ -262,6 +255,56 @@ def foley():
           ('radio_loop','scifi','computerNoise_000',.6)]:
         x=sample(pack,source)
         effect(cue,[mix(*[(x,.5,i*interval) for i in range(3)], seconds=max(1.,len(x)/RATE+interval*2))],True)
+
+def weapons():
+    """Short, layered attacks with audible mid-bass, sharp transients and restrained tails.
+
+    All layers are baked offline; combat still plays one pooled voice per event.
+    Body frequencies remain audible on laptop speakers, rather than relying on sub-bass.
+    """
+    versions = {name: [] for name in ['attack_basic', 'swing', 'attack_hammer', 'attack_stun_maul',
+                'attack_stone_spear', 'attack_long_spear', 'attack_titanium_blade', 'bow', 'arrow_hit', 'hit']}
+    for i in range(3):
+        speed = .95 + i * .05
+        cloth = sample('rpg', 'cloth' + str(i+1), 1.5)
+        wood = sample('impact', 'impactWood_medium_00' + str(i), speed)
+        metal = sample('impact', 'impactMetal_medium_00' + str(i), speed)
+        stone = sample('impact', 'impactMining_00' + str(i), speed)
+        punch = sample('impact', 'impactPunch_medium_00' + str(i), speed)
+        # A short forward rush and a crisp strike; not a prolonged explosion on each swing.
+        versions['attack_basic'].append(mix((cloth, .3, 0), (punch, .75, .018),
+            (tone(.18, 175+i*9, 88, 5, (1, .4, .18)), .45, .012), seconds=.24))
+        versions['attack_hammer'].append(mix((noise(.16, 110, 2400, 2.8), .38, 0),
+            (wood, .65, .022), (metal, .7, .022),
+            (tone(.31, 150+i*6, 63, 5, (1, .55, .28, .12)), .85, .02), seconds=.38))
+        versions['attack_stun_maul'].append(mix((noise(.22, 80, 2200, 2.2), .42, 0),
+            (sample('impact', 'impactMetal_heavy_00'+str(i), .88+i*.035), .85, .028),
+            (stone, .5, .028), (tone(.43, 135+i*5, 52, 4.8, (1, .6, .3, .16)), .95, .026),
+            (tone(.25, 430+i*23, 310, 5, (1, .16)), .16, .03), seconds=.52))
+        versions['attack_stone_spear'].append(mix((sample('rpg', 'drawKnife1', 1.4), .45, 0),
+            (noise(.15, 450, 6800, 3.2), .5, .005), (stone, .45, .018),
+            (tone(.18, 235+i*7, 110, 5, (1, .3, .12)), .34, .018), seconds=.25))
+        versions['attack_long_spear'].append(mix((sample('rpg', 'drawKnife2', 1.1), .48, 0),
+            (noise(.24, 260, 5600, 3.4), .6, .004), (wood, .25, .024), (metal, .35, .024),
+            (tone(.22, 205+i*8, 85, 4.5, (1, .4, .16)), .38, .018), seconds=.32))
+        blade = mix((sample('rpg', 'knifeSlice2', 1.05+i*.04), .7, 0),
+            (noise(.21, 800, 9000, 3.8), .45, .004), (metal, .36, .02),
+            (tone(.25, 760+i*36, 390, 6.5, (1, .24, .12)), .3, .018),
+            (tone(.18, 185, 90, 5, (1, .25)), .3, .012), seconds=.32)
+        versions['attack_titanium_blade'].append(blade)
+        versions['swing'].append(blade)
+        versions['bow'].append(mix((tone(.32, 220+i*13, 118, 5.5, (1, .65, .36, .2, .1)), .9, 0),
+            (sample('impact', 'impactWood_light_00'+str(i), 1.8), .65, 0),
+            (noise(.055, 1400, 10000, 5), .55, 0), (cloth, .16, .01),
+            (noise(.19, 1800, 8500, 3.5), .25, .016), seconds=.35))
+        versions['arrow_hit'].append(mix((sample('impact', 'impactWood_light_00'+str(i), 1.2), .8, 0),
+            (punch, .45, 0), (noise(.075, 1200, 8000, 6), .3, 0),
+            (tone(.16, 190+i*11, 85, 5.5, (1, .45, .18)), .48, 0), seconds=.22))
+        versions['hit'].append(mix((punch, .85, 0), (wood, .22, 0),
+            (tone(.18, 145+i*8, 68, 5, (1, .48, .2)), .5, 0), seconds=.24))
+    for cue, variations in versions.items():
+        # Soft saturation thickens the body; finish() leaves >2 dB of sample headroom.
+        effect(cue, [envelope(np.tanh(x * 1.7), .001, .035) for x in variations])
 
 def periodic_noise(sec, high):
     n=int(sec*RATE)
@@ -346,9 +389,18 @@ def main():
     parser.add_argument('--juggernaut-slam',action='store_true',help='rebuild only the ground-slam effect')
     parser.add_argument('--juggernaut-skills',action='store_true',help='rebuild only the slam and charge effects')
     parser.add_argument('--chainwarden',action='store_true',help='rebuild and register only the four chain skill effects')
+    parser.add_argument('--weapons',action='store_true',help='rebuild only weapon attacks and hit effects')
     args=parser.parse_args()
     for sub in ['sfx','ambience','music']: (OUT/sub).mkdir(parents=True,exist_ok=True)
     for pack in ['rpg','impact','interface','scifi']: PACKS[pack]=zipfile.ZipFile(args.sources/(pack+'.zip'))
+    if args.weapons:
+        weapons()
+        path = OUT/'catalog.json'
+        existing = json.loads(path.read_text(encoding='utf-8'))
+        existing['effects'].update(CATALOG['effects'])
+        path.write_text(json.dumps(existing,indent=2)+'\n',encoding='utf-8')
+        print('WEAPON AUDIO OK:', len(CATALOG['effects']), 'cues, 3 variations each')
+        return
     if args.chainwarden:
         chainwarden()
         path = OUT/'catalog.json'
@@ -367,6 +419,8 @@ def main():
     foley()
     print('Building creature, radio and warning cues...', flush=True)
     originals()
+    print('Building weapon attacks and impacts...', flush=True)
+    weapons()
     print('Building island ambience...', flush=True)
     ambience()
     print('Converting the GDD soundtrack...', flush=True)

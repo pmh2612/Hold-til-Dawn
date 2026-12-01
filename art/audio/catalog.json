@@ -195,25 +195,39 @@
       "res://art/audio/sfx/step_01.wav"
     ],
     "swing": [
-      "res://art/audio/sfx/swing_01.wav"
+      "res://art/audio/sfx/swing_01.wav",
+      "res://art/audio/sfx/swing_02.wav",
+      "res://art/audio/sfx/swing_03.wav"
     ],
     "attack_basic": [
-      "res://art/audio/sfx/attack_basic_01.wav"
+      "res://art/audio/sfx/attack_basic_01.wav",
+      "res://art/audio/sfx/attack_basic_02.wav",
+      "res://art/audio/sfx/attack_basic_03.wav"
     ],
     "attack_hammer": [
-      "res://art/audio/sfx/attack_hammer_01.wav"
+      "res://art/audio/sfx/attack_hammer_01.wav",
+      "res://art/audio/sfx/attack_hammer_02.wav",
+      "res://art/audio/sfx/attack_hammer_03.wav"
     ],
     "attack_stun_maul": [
-      "res://art/audio/sfx/attack_stun_maul_01.wav"
+      "res://art/audio/sfx/attack_stun_maul_01.wav",
+      "res://art/audio/sfx/attack_stun_maul_02.wav",
+      "res://art/audio/sfx/attack_stun_maul_03.wav"
     ],
     "attack_stone_spear": [
-      "res://art/audio/sfx/attack_stone_spear_01.wav"
+      "res://art/audio/sfx/attack_stone_spear_01.wav",
+      "res://art/audio/sfx/attack_stone_spear_02.wav",
+      "res://art/audio/sfx/attack_stone_spear_03.wav"
     ],
     "attack_long_spear": [
-      "res://art/audio/sfx/attack_long_spear_01.wav"
+      "res://art/audio/sfx/attack_long_spear_01.wav",
+      "res://art/audio/sfx/attack_long_spear_02.wav",
+      "res://art/audio/sfx/attack_long_spear_03.wav"
     ],
     "attack_titanium_blade": [
-      "res://art/audio/sfx/attack_titanium_blade_01.wav"
+      "res://art/audio/sfx/attack_titanium_blade_01.wav",
+      "res://art/audio/sfx/attack_titanium_blade_02.wav",
+      "res://art/audio/sfx/attack_titanium_blade_03.wav"
     ],
     "chest_open": [
       "res://art/audio/sfx/chest_open_01.wav"

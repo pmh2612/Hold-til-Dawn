@@ -40,3 +40,7 @@ The charge layers original filtered rushing wind and bass with Kenney CC0 mining
 footfalls. Rebuild both skills: `python tools/audio_assets.py --juggernaut-skills`.
 
 Chainwarden ready/sweep/throw/catch cues combine original filtered wind with Kenney CC0 metal impacts. Rebuild: `python tools/audio_assets.py --chainwarden`.
+
+Weapon attacks and arrow/melee hits layer Kenney CC0 wood, metal, mining and punch recordings
+with original short wind, string and mid-bass transients. Each cue has three variations, baked
+offline into one stream per attack. Rebuild: `python tools/audio_assets.py --weapons`.

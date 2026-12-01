@@ -13,6 +13,7 @@ func setup(host: Main) -> void:
 	HudLabels.style_title(%Resume, main)
 	HudLabels.style_title(%Leave, main)
 	setup_audio()
+	setup_display()
 	%Resume.pressed.connect(func(): main.pause_menu.paused = false)
 	%Leave.pressed.connect(func():
 		main.pause_menu.paused = false
@@ -56,6 +57,32 @@ func setup_audio() -> void:
 			percent.text = "%d%%" % roundi(value * 100)
 		)
 
+
+func setup_display() -> void:
+	var row := HBoxContainer.new()
+	row.name = "DisplaySettings"
+	row.position = Vector2(26, 158)
+	row.size = Vector2(388, 24)
+	$Box.add_child(row)
+	var label := Label.new()
+	label.text = "FPS LIMIT"
+	label.custom_minimum_size.x = 80
+	label.add_theme_font_size_override("font_size", 11)
+	HudLabels.style_text(label, main)
+	row.add_child(label)
+	var choice := OptionButton.new()
+	choice.name = "FpsLimit"
+	choice.focus_mode = Control.FOCUS_NONE
+	choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	choice.add_theme_font_size_override("font_size", 11)
+	HudLabels.style_text(choice, main)
+	var settings: DisplaySettings = DisplaySettings.get_current()
+	for fps in DisplaySettings.FPS_LIMITS:
+		choice.add_item("Unlimited" if fps == 0 else "%d FPS" % fps, fps)
+		if fps == settings.max_fps:
+			choice.select(choice.item_count - 1)
+	row.add_child(choice)
+	choice.item_selected.connect(func(index: int): settings.set_fps_limit(choice.get_item_id(index)))
 
 func _process(_delta: float) -> void:
 	if main != null:

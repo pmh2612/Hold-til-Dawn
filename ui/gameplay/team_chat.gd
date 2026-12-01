@@ -1,7 +1,7 @@
 class_name TeamChatUi
 extends Control
 
-## Native text input handles Unicode/IME; gameplay polls are gated separately in Main.move().
+## Native input handles Unicode/IME. Chat blocks actions, while WASD movement stays available.
 const RECENT_SECONDS: float = 12.0
 const PAPER := Color("F2F4F7")
 const MUTED := Color("B9C1CC")
@@ -147,7 +147,7 @@ func blocks_gameplay() -> bool:
 		return true
 	if release_pending:
 		var held: bool = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
-		for code in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_E, KEY_F]:
+		for code in [KEY_E, KEY_F]:
 			held = held or Input.is_physical_key_pressed(code)
 		release_pending = held
 	return release_pending
@@ -257,6 +257,9 @@ func handle_input(event: InputEvent) -> bool:
 			if code in [KEY_ENTER, KEY_KP_ENTER]:
 				if composing:
 					submit()
+					# Enter always toggles the panel off, including during the send cooldown.
+					if composing:
+						close_chat()
 				else:
 					open_chat()
 				return true

@@ -136,7 +136,13 @@ func _ready() -> void:
 	game._unhandled_input(key_event(KEY_T))
 	game._unhandled_input(key_event(KEY_ESCAPE))
 	check(s.players[1].sel == selected and not game.build_menu.build_open and not game.pause_menu.paused, "unhandled chat keys cannot select a weapon, place a tower or open pause")
-	check(game.inventory.ui_captures_mouse() and chat.blocks_gameplay(), "poll-based movement, attacks and held interactions are gated during chat")
+	check(game.inventory.ui_captures_mouse() and chat.blocks_gameplay(), "chat still gates attacks, interactions and game shortcuts")
+	# Keep client and authority on the same clear base lane; the fixture does not tick physics.
+	game.local_pos = Vector2(0, 2.0 * GameSim.T)
+	s.players[1].pos = game.local_pos
+	s.players[1].move_credit = GameSim.SPEED * 0.2
+	game.send_acc = 0
+	refresh()
 	var before_pos: Vector2 = game.local_pos
 	Input.parse_input_event(key_event(KEY_W, 119))
 	Input.parse_input_event(key_event(KEY_E, 101))
@@ -148,7 +154,8 @@ func _ready() -> void:
 	Input.parse_input_event(held_mouse)
 	await get_tree().process_frame
 	game.move(0.05)
-	check(game.local_pos.distance_to(before_pos) < 0.01 and not s.players[1].atk and not s.players[1].inter and not s.players[1].ent, "real held movement, mouse attack, E and F stay inactive while typing")
+	check(game.local_pos.distance_to(before_pos) > 0.1 and not s.players[1].atk and not s.players[1].inter and not s.players[1].ent, "WASD moves while typing without leaking mouse attacks, E or F")
+	check(Vector2(s.players[1].pos).distance_to(game.local_pos) < 0.1, "movement during chat reaches the authoritative simulation")
 	chat.entry.text = "Meet at the cave."
 	await capture("chat-text-preview")
 	check(not chat.panel.get_rect().intersects(Rect2(8, 144, 150, 184)), "compact chat does not cover any of the five teammate health bars")
@@ -158,7 +165,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	refresh()
 	check(not chat.composing and s.chat.messages[-1].text == "Meet at the cave.", "Enter sends once and closes chat")
-	check(chat.blocks_gameplay(), "closing chat waits for held attack and movement keys to be released")
+	check(chat.blocks_gameplay(), "closing chat waits for held attack and interaction keys to be released")
 	game.move(0.05)
 	check(not s.players[1].atk and not s.players[1].inter and not s.players[1].ent, "the send key cannot leak a held attack or interaction into gameplay")
 	for code in [KEY_W, KEY_E, KEY_F]:
@@ -167,6 +174,17 @@ func _ready() -> void:
 	Input.parse_input_event(held_mouse)
 	await get_tree().process_frame
 	check(not chat.blocks_gameplay(), "gameplay resumes once chat keys and mouse buttons are released")
+	chat.open_chat()
+	Input.parse_input_event(key_event(KEY_ENTER))
+	Input.parse_input_event(key_event(KEY_ENTER, 0, false))
+	await get_tree().process_frame
+	check(not chat.composing, "Enter toggles an empty text panel closed")
+	chat.open_chat()
+	chat.entry.text = "cooldown draft"
+	chat.local_sent_at = chat.now()
+	before = s.chat.messages.size()
+	chat.handle_input(key_event(KEY_ENTER))
+	check(not chat.composing and s.chat.messages.size() == before, "Enter still closes the text panel during send cooldown")
 
 	chat.open_chat()
 	chat.entry.text = "discard this"
@@ -178,6 +196,18 @@ func _ready() -> void:
 	Input.parse_input_event(key_event(KEY_Z, 0, false))
 	await get_tree().process_frame
 	check(chat.quick_open and chat.quick_buttons.size() == 8, "Z opens eight quick-chat options")
+	Input.parse_input_event(key_event(KEY_W, 119))
+	await get_tree().process_frame
+	before_pos = game.local_pos
+	game.move(0.05)
+	check(game.local_pos.distance_to(before_pos) > 0.1 and chat.quick_open, "WASD moves with the quick-chat panel open")
+	Input.parse_input_event(key_event(KEY_Z))
+	Input.parse_input_event(key_event(KEY_Z, 0, false))
+	await get_tree().process_frame
+	check(not chat.quick_open and not chat.blocks_gameplay(), "a second Z closes quick chat even while W is held")
+	Input.parse_input_event(key_event(KEY_W, 0, false))
+	await get_tree().process_frame
+	chat.open_chat(true)
 	await capture("chat-quick-preview")
 	check(chat.quick_panel.size.y <= 106 and not chat.quick_panel.get_rect().intersects(Rect2(8, 144, 150, 184)), "compact quick chat fits below all five teammate health bars")
 	Input.parse_input_event(key_event(KEY_5))

@@ -156,7 +156,7 @@ var dev := DevArgs.new(self)
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
-	Engine.max_fps = DisplaySettings.get_current().max_fps
+	DisplaySettings.get_current().apply_fps_limit()
 	add_child(sound)
 	sound.setup(self)
 	self.build_scene()
@@ -265,7 +265,7 @@ func move(dt) -> void:
 		else:
 			local_pos = Vector2(local_pos).lerp(Vector2(me[2]), minf(1.0, dt * 20.0))
 		pending_inputs.clear()
-	elif playing and me[5] == 0 and not inventory.drop_prompt_open and not input_blocked:
+	elif playing and me[5] == 0 and not inventory.drop_prompt_open:
 		var dir = Vector2(self.key(68) - self.key(65), self.key(83) - self.key(87))
 		var slow_mul: float = 0.7 if snap.get("slowed", {}).has(my_id) else 1.0
 		var destination = local_pos + dir.normalized() * GameSim.SPEED * (1.2 if me[1] == 0 else 1.0) * (1.2 if me.size() > 30 and me[30] else 1.0) * slow_mul * dt

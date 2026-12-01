@@ -371,7 +371,9 @@ func consume_events(d: Dictionary) -> void:
 		last_event_sequence = int(event[0])
 		var cue: String = "attack_basic" if event[1] == "attack_fists" else event[1]
 		var mine: bool = int(event[3]) == m.my_id and int(event[3]) > 0
-		var db: float = {"drop_spawn": -18., "arrow_hit": -12., "growl": -9., "empty_bow": -15.,
+		var db: float = {"drop_spawn": -18., "arrow_hit": -6., "growl": -9., "empty_bow": -15.,
+			"bow": -3., "attack_hammer": -2.5, "attack_stun_maul": -3., "attack_basic": -5.,
+			"attack_stone_spear": -4., "attack_long_spear": -3.5, "attack_titanium_blade": -3.5,
 			"boss_slam": -1., "boss_charge": -2., "chain_throw": -3., "chain_catch": -3., "chain_sweep": -3.,
 			"boss_acid_charge": -5., "boss_acid_lob": -3., "boss_acid_splash": -2.,
 			"boss_spine_erupt": -2., "boss_quake_fissure": -2., "boss_tremor_ring": -2.,
@@ -381,7 +383,8 @@ func consume_events(d: Dictionary) -> void:
 			"boss_acid_lob", "boss_acid_splash", "boss_spine_erupt", "boss_quake_fissure", "boss_tremor_ring",
 			"boss_phantom_slash", "boss_mirage_dash", "boss_lightning_strike", "boss_arc_beam",
 			"boss_burrow", "boss_surface", "boss_barrage", "boss_cloak", "boss_ambush"]
-		sfx(cue, null if mine else event[2], db, .015 if cue in ["boss_slam", "boss_charge", "boss_lightning_strike"] else .035, 2 if boss_crit else 0, int(event[3]))
+		var weapon: bool = cue == "bow" or cue == "arrow_hit" or cue.begins_with("attack_")
+		sfx(cue, null if mine else event[2], db, .015 if cue in ["boss_slam", "boss_charge", "boss_lightning_strike"] else .035, 2 if boss_crit else 1 if weapon else 0, int(event[3]))
 
 func boss_arrival(e) -> void:
 	sfx("boss_arrival", null, -4., 0., 3)

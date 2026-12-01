@@ -13,7 +13,7 @@ const ENGINEER = Color("E9A373")
 const MENU = Color("9DAFE4")
 
 const ACTIONS = {
-	"Enter": ["Chat", MENU, "TEAM CHAT", "Enter: type / send\nEsc: close"],
+	"Enter": ["Chat", MENU, "TEAM CHAT", "Enter: open / send & close\nWASD: move | Esc: cancel"],
 	"Z": ["Quick chat", MENU, "QUICK CHAT", "Z: open / close\n1-8 / click: send"],
 	"Esc": ["Pause", MENU, "PAUSE / CLOSE", "Close panel / pause."],
 	"Tab": ["Bag", MENU, "BAG / STORAGE", "Bag / nearby chest.\nDrag outside: drop item."],
