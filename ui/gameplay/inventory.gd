@@ -214,7 +214,7 @@ func keep_panels_in_reach(me) -> void:
 		drag_from = null
 
 func ui_captures_mouse() -> bool:
-	return bag_open or drop_prompt_open or main.craft_open or main.build_menu.build_open or main.pause_menu.paused or main.gameplay_hud.help_open
+	return bag_open or drop_prompt_open or main.craft_open or main.build_menu.build_open or main.pause_menu.paused or main.gameplay_hud.help_open or main.chat_ui.blocks_gameplay()
 
 func draw_slot(c, r: Rect2, s, selected: bool, key_) -> void:
 	var radio_part: bool = s != null and GameSim.COMPONENT_IDS.has(Cs.s(s[0]))

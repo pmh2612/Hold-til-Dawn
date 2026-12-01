@@ -266,7 +266,7 @@ func tick(dt: float) -> void:
 			sfx("step_" + surface_at(here), null, -16., .08)
 	elif moved >= GameSim.T or not playing:
 		step_acc = 0.
-	var flags := [m.inventory.bag_open, m.craft_open, m.build_menu.build_open, m.minimap.map_big, paused, m.gameplay_hud.help_open]
+	var flags := [m.inventory.bag_open, m.craft_open, m.build_menu.build_open, m.minimap.map_big, paused, m.gameplay_hud.help_open, m.chat_ui.captures_input()]
 	var panels := str(flags)
 	if panels_were != "" and panels != panels_were:
 		sfx("ui_open" if flags.any(func(v): return v) else "ui_close", null, -13.)

@@ -149,6 +149,7 @@ var team_markers := TeamMarkersUi.new(self)
 var pause_menu := PauseMenuUi.new(self)
 var front_end := FrontEndUi.new(self)
 var hud_ui := HudUi.new(self)
+var chat_ui := TeamChatUi.new(self)
 var player_view := PlayerView.new(self)
 var dev := DevArgs.new(self)
 
@@ -160,6 +161,8 @@ func _ready() -> void:
 	sound.setup(self)
 	self.build_scene()
 	front_end.build_ui()
+	hud.add_child(chat_ui)
+	hud.move_child(chat_ui, hud.get_node("ResultScreen").get_index())
 	var args = OS.get_cmdline_user_args()
 	for a_ in args:
 		if a_.begins_with("--shot="):
@@ -189,11 +192,13 @@ func _ready() -> void:
 
 # --- local match (multiplayer removed for now; GameSim keeps the same API for adding it back) ---------
 func start_local() -> void:
+	chat_ui.reset()
 	sim = GameSim.new()
 	my_id = 1
 	sim.add_player(1, front_end.get_player_name(), role_opt.selected)
 
 func back_to_menu(why) -> void:
+	chat_ui.reset()
 	sim = null
 	snap = {}
 	my_id = 0
@@ -246,6 +251,7 @@ func move(dt) -> void:
 		local_sim_curr = Vector2(me[2])
 		pending_inputs.clear()
 	var playing: bool = snap.ph in ["day", "dusk", "night"]
+	var input_blocked: bool = chat_ui.blocks_gameplay()
 	var sim_me = sim.players.get(my_id) if sim != null else null
 	var sim_reacting: bool = sim_me != null and SimPlayers.is_reacting(sim_me)
 	var reacting: bool = me[5] == 0 and (snap.get("hit_reactions", {}).has(my_id) or sim_reacting)
@@ -259,7 +265,7 @@ func move(dt) -> void:
 		else:
 			local_pos = Vector2(local_pos).lerp(Vector2(me[2]), minf(1.0, dt * 20.0))
 		pending_inputs.clear()
-	elif playing and me[5] == 0 and not inventory.drop_prompt_open:
+	elif playing and me[5] == 0 and not inventory.drop_prompt_open and not input_blocked:
 		var dir = Vector2(self.key(68) - self.key(65), self.key(83) - self.key(87))
 		var slow_mul: float = 0.7 if snap.get("slowed", {}).has(my_id) else 1.0
 		var destination = local_pos + dir.normalized() * GameSim.SPEED * (1.2 if me[1] == 0 else 1.0) * (1.2 if me.size() > 30 and me[30] else 1.0) * slow_mul * dt
@@ -275,12 +281,12 @@ func move(dt) -> void:
 		# from the body, not the feet
 		var aim = (get_global_mouse_position() - (local_pos - Vector2(0, LIFT))).angle()
 		var primary_attack: bool = inventory.filter_primary_attack(build_menu.filter_primary_attack(Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)))
-		var atk = playing and not reacting and not inventory.ui_captures_mouse() and primary_attack
+		var atk = playing and not reacting and not input_blocked and not inventory.ui_captures_mouse() and primary_attack
 		var hand_item = me[7][int(me[25])]
 		if hand_item != null and SimTacticalItems.is_tactical_use(Cs.s(hand_item[0])):
 			atk = false
-		var inter = playing and not reacting and not inventory.ui_captures_mouse() and Input.is_physical_key_pressed(69)
-		var ent = playing and not reacting and Input.is_physical_key_pressed(70)
+		var inter = playing and not reacting and not input_blocked and not inventory.ui_captures_mouse() and Input.is_physical_key_pressed(69)
+		var ent = playing and not reacting and not input_blocked and Input.is_physical_key_pressed(70)
 		input_sequence += 1
 		pending_inputs[input_sequence] = local_pos
 		if pending_inputs.size() > 128:
@@ -289,6 +295,10 @@ func move(dt) -> void:
 			sim.input(my_id, local_pos, aim, atk, inter, ent, local_tp, input_sequence)
 
 func _unhandled_input(input_event) -> void:
+	# Text editing reaches the LineEdit first. No remaining chat input may trigger game shortcuts.
+	if chat_ui.blocks_gameplay():
+		get_viewport().set_input_as_handled()
+		return
 	var ev = input_event
 	if ev is InputEventKey and ev.pressed and not ev.echo and ev.keycode == 4194334:
 		debug_geometry = not debug_geometry
@@ -398,6 +408,7 @@ func on_snap(d) -> void:
 					pending_inputs[sequence] += correction
 	hit_snapshot_at = float(clock)
 	snap = d
+	chat_ui.ingest(d.get("chat", []))
 	exploration_chests.sync_chest_panel(mine, old_me)
 
 func popup(pos, text_, col, size) -> void:
