@@ -895,8 +895,9 @@ static func _bot_load_explosive_into_bow(sim, p) -> void:
 		var s = p.inv[i]
 		if s == null:
 			continue
-		if SimInventory.is_bow(s) and SimInventory.loaded_explosive(s) < SimInventory.EXPLOSIVE_QUIVER:
-			bow_i = i
+		if SimInventory.is_any_bow(s):
+			if bow_i < 0 or SimInventory.is_bow(s):
+				bow_i = i
 		elif s[0] == "explosive_arrow":
 			exp_i = i
 	if bow_i >= 0 and exp_i >= 0:

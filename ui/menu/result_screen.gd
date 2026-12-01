@@ -6,7 +6,7 @@ extends Control
 
 const COLUMNS = [["PLAYER", 0.0], ["ROLE", 190.0], ["KILLS", 290.0], ["REVIVES", 360.0], ["DAMAGE", 440.0], ["TAKEN", 515.0]]
 const ROW_H = 22.0
-const INTRO_DURATION: float = 3.0
+const INTRO_DURATION: float = 4.0
 const STATS_FADE_TIME: float = 0.45
 const SKIP_UNLOCK_TIME: float = 0.6
 

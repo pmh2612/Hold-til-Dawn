@@ -396,7 +396,13 @@ func action(id, kind, arg) -> void:
 	elif kind == "pickup":
 		SimInventory.pick_up(self, p)
 	elif kind == "drop_slot":
-		SimInventory.drop_slot(self, p, int(arg))
+		if arg is Array and arg.size() >= 2:
+			SimInventory.drop_slot(self, p, int(arg[0]), int(arg[1]))
+		else:
+			SimInventory.drop_slot(self, p, int(arg))
+	elif kind == "toggle_bow_ammo":
+		var bow_idx: int = -1 if arg == null else int(arg)
+		SimInventory.toggle_bow_ammo(self, p, bow_idx)
 	elif kind == "interact_tap":
 		SimPlayers.interact_tap(self, p)
 	elif kind == "cancel_craft":

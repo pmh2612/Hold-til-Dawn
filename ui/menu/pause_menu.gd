@@ -14,6 +14,9 @@ func _init(host: Main) -> void:
 
 # Esc closes an open panel first, then toggles the pause overlay.
 func escape_key() -> void:
+	if main.inventory.drop_prompt_open:
+		main.inventory.close_drop_prompt()
+		return
 	if main.gameplay_hud.help_open:
 		main.gameplay_hud.help_open = false
 		return

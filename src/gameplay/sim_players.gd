@@ -429,7 +429,7 @@ static func attack(sim: GameSim, p) -> void:
 		return
 	var st = GameSim.WEAPON_STATS[w]
 	var ammo_kind: String = "arrow"
-	if st[4]:
+	if st[4] or (w == "starter_bow" and SimInventory.bow_uses_explosive(p.inv[int(p.sel)])):
 		ammo_kind = SimInventory.consume_bow_ammo(p)
 		if ammo_kind == "":
 			note(sim, p, "No arrows")

@@ -259,7 +259,7 @@ func move(dt) -> void:
 		else:
 			local_pos = Vector2(local_pos).lerp(Vector2(me[2]), minf(1.0, dt * 20.0))
 		pending_inputs.clear()
-	elif playing and me[5] == 0:
+	elif playing and me[5] == 0 and not inventory.drop_prompt_open:
 		var dir = Vector2(self.key(68) - self.key(65), self.key(83) - self.key(87))
 		var slow_mul: float = 0.7 if snap.get("slowed", {}).has(my_id) else 1.0
 		var destination = local_pos + dir.normalized() * GameSim.SPEED * (1.2 if me[1] == 0 else 1.0) * (1.2 if me.size() > 30 and me[30] else 1.0) * slow_mul * dt
@@ -295,6 +295,8 @@ func _unhandled_input(input_event) -> void:
 	if my_id == 0 or not snap.has("ph"):
 		return
 	if ev is InputEventKey and ev.pressed and not ev.echo:
+		if inventory.drop_prompt_key(ev):
+			return
 		if ev.physical_keycode == 4194305:
 			pause_menu.escape_key()
 		elif pause_menu.paused:
@@ -305,14 +307,16 @@ func _unhandled_input(input_event) -> void:
 			gameplay_hud.gameplay_key(ev.physical_keycode)
 	elif ev is InputEventMouseButton and ev.pressed and ev.button_index in [4, 5]:
 		# the wheel picks the hotbar slot; Ctrl + wheel zooms
+		if inventory.drop_prompt_open:
+			return
 		if ev.ctrl_pressed:
 			zoom_i = clampi(zoom_i + (1 if ev.button_index == 4 else -1), 0, ZOOMS.size() - 1)
 		elif not pause_menu.paused:
 			gameplay_hud.hotbar_wheel(-1 if ev.button_index == 4 else 1)
 	elif ev is InputEventMouseButton:
 		# the pause and result screens are Controls and take their clicks first (ui/menu/pause_screen.tscn,
-		# ui/menu/result_screen.tscn); then the panels, then the world (right mouse = flask)
-		if gameplay_hud.keyboard_help.help_mouse(ev) or minimap.map_mouse(ev) or inventory.hotbar_mouse(ev) or build_menu.build_mouse(ev) or inventory.inventory_mouse(ev) or craft_panel.craft_mouse(ev):
+		# ui/menu/result_screen.tscn); then the panels, then the world (right mouse = bow arrow switch / flask)
+		if inventory.drop_prompt_mouse(ev) or gameplay_hud.keyboard_help.help_mouse(ev) or minimap.map_mouse(ev) or inventory.hotbar_mouse(ev) or build_menu.build_mouse(ev) or inventory.inventory_mouse(ev) or craft_panel.craft_mouse(ev):
 			return
 		if ev.pressed and ev.button_index == 1 and not inventory.ui_captures_mouse():
 			var me = snap.ps.get(my_id)

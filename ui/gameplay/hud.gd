@@ -75,6 +75,7 @@ func draw_layer(c: Control, layer: String) -> void:
 				main.build_menu.draw_build_menu(c, vs, me)
 			elif layer == "bag":
 				main.inventory.draw_bag(c, vs, me)
+				main.inventory.draw_drop_prompt(c, Vector2(vs), me)
 
 # The arrow home and the damage numbers, under every panel.
 func draw_overlay(c, ph) -> void:

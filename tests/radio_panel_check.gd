@@ -124,8 +124,8 @@ func _ready() -> void:
 			for other in choices:
 				check(other == i or not rect.intersects(panel.craft_card(vs, other)), "recipe %d does not overlap recipe %d" % [i, other])
 	check(seen.size() == GameSim.RECIPES.size() and seen.size() == 17, "all 17 recipes are visible across Weapons, Equipment and Armor, independent of unlock level")
-	check(game.inventory.item_label(["starter_bow", 1]).contains("Infinite") and game.inventory.item_label(["bow", 1, 7]).contains("7 / 30"), "starter and crafted bow show distinct ammunition information")
-	check(game.inventory.item_label(["explosive_arrow", 3]).contains("Drag onto Bow") and panel.craft_desc("explosive_arrow").size() >= 2, "explosive ammo explains bow requirement and loading control")
+	check(game.inventory.item_label(["starter_bow", 1]).contains("INF") and game.inventory.item_label(["starter_bow", 1]).contains("Explosive: 0") and game.inventory.item_label(["bow", 1, 7, 3, 1]).contains("Explosive: 3") and game.inventory.item_label(["bow", 1, 7, 3, 1]).contains("Normal: 7"), "starter and crafted bow both display normal and explosive arrow counts")
+	check(game.inventory.item_label(["explosive_arrow", 3]).contains("Drag onto any Bow") and panel.craft_desc("explosive_arrow").size() >= 2, "explosive ammo explains bow loading and RMB switching")
 	panel.select_craft_category(0)
 	p.inv = SimInventory.empty_slots(8)
 	p.note = ""
@@ -286,24 +286,55 @@ func check_inventory_upgrades(game: Main, p) -> void:
 	s.move_slot(p, ["inv", 11, "inv", 10])
 	check(p.inv[10] == ["herb", 1] and p.inv[11] == null, "the last expanded slot supports actual transfers")
 	p.inv = SimInventory.empty_slots(12)
-	p.inv[0] = ["bow", 1, 12, 0]
+	p.inv[0] = ["bow", 1, 12, 0, 0]
 	p.inv[1] = ["arrow", 20]
 	s.move_slot(p, ["inv", 1, "inv", 0])
-	check(SimInventory.loaded(p.inv[0]) == 30 and p.inv[1] == ["arrow", 2], "dragging arrows onto a bow fills it to 30 and keeps the remainder")
+	check(SimInventory.loaded(p.inv[0]) == 32 and p.inv[1] == null, "crafted bow loads unlimited normal arrows without a 30 cap")
+	p.inv[1] = ["explosive_arrow", 12]
 	s.move_slot(p, ["inv", 1, "inv", 0])
-	check(SimInventory.loaded(p.inv[0]) == 30 and p.inv[1] == ["arrow", 2], "a full bow never swaps with its ammo stack")
+	p.inv[1] = ["explosive_arrow", 8]
+	s.move_slot(p, ["inv", 1, "inv", 0])
+	check(SimInventory.loaded_explosive(p.inv[0]) == 20 and p.inv[1] == null, "crafted bow loads unlimited explosive arrows beyond old 12 cap")
 	p.sel = 0
 	p.weapon = "bow"
 	p.atk_cd = 0
+	s.action(1, "toggle_bow_ammo", 0)
+	check(SimInventory.bow_mode(p.inv[0]) == 0, "RMB toggles crafted bow to normal arrows")
 	s.attack(p)
-	check(SimInventory.loaded(p.inv[0]) == 29 and p.inv[1] == ["arrow", 2], "shooting decrements the selected bow counter before loose ammo")
+	check(SimInventory.loaded(p.inv[0]) == 31 and SimInventory.loaded_explosive(p.inv[0]) == 20, "shooting in normal mode decrements normal arrows only")
 	p.inv[0] = ["starter_bow", 1]
+	p.inv[1] = ["arrow", 2]
 	s.move_slot(p, ["inv", 1, "inv", 0])
 	check(p.inv[0] == ["starter_bow", 1] and p.inv[1] == ["arrow", 2], "Scout starter bow never accepts or swaps with normal arrows")
 	p.weapon = "starter_bow"
 	p.atk_cd = 0
 	s.attack(p)
 	check(p.inv[1] == ["arrow", 2], "Scout infinite bow does not consume normal arrows")
+	# Drop quantity prompt: opens for stacks > 1, drops exact typed quantity, skips bows with loaded arrows
+	p.inv[2] = ["wood", 20]
+	p.inv[3] = SimInventory.bow_slot(10, 5, 1, "bow")
+	s.drops.clear()
+	refresh(game, p)
+	game.inventory.request_drop_slot(2)
+	check(game.inventory.drop_prompt_open and game.inventory.drop_prompt_max == 20, "dropping a stack of 20 wood opens the quantity prompt")
+	var k1 := InputEventKey.new()
+	k1.pressed = true
+	k1.keycode = KEY_1
+	game.inventory.drop_prompt_key(k1)
+	var k0 := InputEventKey.new()
+	k0.pressed = true
+	k0.keycode = KEY_0
+	game.inventory.drop_prompt_key(k0)
+	var kent := InputEventKey.new()
+	kent.pressed = true
+	kent.keycode = KEY_ENTER
+	game.inventory.drop_prompt_key(kent)
+	check(not game.inventory.drop_prompt_open and p.inv[2] == ["wood", 10] and s.drops.any(func(d): return d.item == "wood" and int(d.n) == 10), "typing 10 + Enter drops exactly 10 wood and keeps 10 in bag")
+	s.drops.clear()
+	refresh(game, p)
+	game.inventory.request_drop_slot(3)
+	check(not game.inventory.drop_prompt_open and p.inv[3] == null and s.drops.size() == 3, "dropping a loaded bow bypasses quantity prompt and drops whole bow + all arrows")
+	check(is_equal_approx(ResultScreen.INTRO_DURATION, 4.0), "Victory/Defeat intro animation is extended by +1s to 4.0s")
 	game.craft_open = false
 	refresh(game, p)
 	for slot in range(4):

@@ -69,6 +69,12 @@ var hotbar_click_held: bool = false
 var hotbar_drag_slot: int = -1
 var hotbar_drag_start: Vector2 = Vector2.ZERO
 var hotbar_dragging: bool = false
+var drop_prompt_open: bool = false
+var drop_prompt_slot: int = -1
+var drop_prompt_item: String = ""
+var drop_prompt_max: int = 1
+var drop_prompt_text: String = ""
+var drop_prompt_replace: bool = true
 static var ARMOUR_SHORT = ["No armour", "Light", "Stone", "Titanium"]
 
 static func draw_close_button(c, r: Rect2, hover: bool) -> void:
@@ -84,6 +90,45 @@ func close_bag() -> void:
 	bag_at_chest = false
 	main.exploration_chests.bag_exploration_chest = -1
 	drag_from = null
+
+func close_drop_prompt() -> void:
+	drop_prompt_open = false
+	drop_prompt_slot = -1
+	drop_prompt_item = ""
+	drop_prompt_max = 1
+	drop_prompt_text = ""
+	drop_prompt_replace = true
+
+func request_drop_slot(slot_idx: int) -> void:
+	var me = main.snap.get("ps", {}).get(main.my_id)
+	if me == null or slot_idx < 0 or slot_idx >= me[7].size():
+		return
+	var item = me[7][slot_idx]
+	if item == null:
+		return
+	# Bows (with any attached arrows) and single items drop directly without a split prompt.
+	if SimInventory.is_any_bow(item) or int(item[1]) <= 1:
+		main.act("drop_slot", slot_idx)
+		return
+	drop_prompt_open = true
+	drop_prompt_slot = slot_idx
+	drop_prompt_item = Cs.s(item[0])
+	drop_prompt_max = int(item[1])
+	drop_prompt_text = str(drop_prompt_max)
+	drop_prompt_replace = true
+
+func drop_prompt_value() -> int:
+	if drop_prompt_text.is_valid_int():
+		return clampi(int(drop_prompt_text), 1, maxi(1, drop_prompt_max))
+	return 1
+
+func confirm_drop_prompt() -> void:
+	if not drop_prompt_open:
+		return
+	var slot_i: int = drop_prompt_slot
+	var amt: int = drop_prompt_value()
+	close_drop_prompt()
+	main.act("drop_slot", [slot_i, amt])
 
 func cancel_hotbar_drag() -> void:
 	hotbar_click_held = false
@@ -169,12 +214,14 @@ func keep_panels_in_reach(me) -> void:
 		drag_from = null
 
 func ui_captures_mouse() -> bool:
-	return bag_open or main.craft_open or main.build_menu.build_open or main.pause_menu.paused or main.gameplay_hud.help_open
+	return bag_open or drop_prompt_open or main.craft_open or main.build_menu.build_open or main.pause_menu.paused or main.gameplay_hud.help_open
 
 func draw_slot(c, r: Rect2, s, selected: bool, key_) -> void:
 	var radio_part: bool = s != null and GameSim.COMPONENT_IDS.has(Cs.s(s[0]))
-	c.draw_rect(r, Color("351E26") if radio_part else Color(0.05, 0.06, 0.09, 0.85))
-	c.draw_rect(r, RADIO_PART_EDGE if radio_part else GOLD if selected else Color(1, 1, 1, 0.18), false, 3.0 if radio_part else 2.0 if selected else 1.0)
+	var is_bow_slot: bool = SimInventory.is_any_bow(s)
+	var exp_active: bool = is_bow_slot and SimInventory.bow_uses_explosive(s)
+	c.draw_rect(r, Color("351E26") if radio_part else Color("241712") if exp_active else Color(0.05, 0.06, 0.09, 0.85))
+	c.draw_rect(r, RADIO_PART_EDGE if radio_part else Color("FF8C3B") if (exp_active and selected) else GOLD if selected else Color("C86832") if exp_active else Color(1, 1, 1, 0.18), false, 3.0 if radio_part else 2.0 if selected else 1.0)
 	if radio_part:
 		c.draw_rect(r.grow(-4), Color(RADIO_PART_EDGE, 0.3), false, 1)
 	if key_ != "":
@@ -184,39 +231,40 @@ func draw_slot(c, r: Rect2, s, selected: bool, key_) -> void:
 	self.draw_item_icon(c, s[0], r.get_center(), 2.0)
 	if s[1] > 1:
 		main.text(c, Vector2(r.position.x, r.end.y - 3), Cs.s(s[1]), 11, Color.WHITE, 2, r.size.x - 3, true)
-	if SimInventory.is_bow(s):
-		# Loaded arrows in the bow: explosive arrows are prioritized first (orange) ahead of normal arrows (gold).
+	if is_bow_slot:
+		# Show BOTH explosive arrow count (top-right, fiery orange) and normal arrow count (bottom-right, gold/INF).
+		# The active arrow mode gets a crisp highlight pill so the player sees at a glance which type will fire.
 		var exp_n: int = SimInventory.loaded_explosive(s)
 		var norm_n: int = SimInventory.loaded(s)
-		var exp_col := Color("FF9B45")
-		if exp_n > 0 and norm_n > 0:
-			# Explosive count first (top-right icon + left-bottom count), normal arrows second (right-bottom count)
-			self.draw_item_icon(c, "explosive_arrow", Vector2(r.end.x - 9, r.position.y + 9), 0.75)
-			main.text(c, Vector2(r.position.x + 3, r.end.y - 3), Cs.s(exp_n), 10, exp_col, 0, r.size.x * 0.5, true)
-			main.text(c, Vector2(r.position.x, r.end.y - 3), Cs.s(norm_n), 10, GOLD, 2, r.size.x - 3, true)
-		elif exp_n > 0:
-			self.draw_item_icon(c, "explosive_arrow", r.end - Vector2(30, 8), 1.0)
-			main.text(c, Vector2(r.position.x, r.end.y - 3), Cs.s(exp_n), 11, exp_col, 2, r.size.x - 3, true)
-		else:
-			self.draw_item_icon(c, "arrow", r.end - Vector2(30, 8), 1.0)
-			main.text(c, Vector2(r.position.x, r.end.y - 3), Cs.s(norm_n), 11, GOLD if norm_n > 0 else NEON_RED, 2, r.size.x - 3, true)
-	elif s[0] == "starter_bow":
-		main.text(c, Vector2(r.position.x, r.end.y - 3), "INF", 9, GOLD, 2, r.size.x - 3, true)
+		var is_starter: bool = SimInventory.is_starter_bow(s)
+		var mode_: int = SimInventory.bow_mode(s)
+		var exp_col := Color("FF9B45") if exp_n > 0 else Color(0.62, 0.48, 0.38, 0.7)
+		var norm_col := GOLD if (is_starter or norm_n > 0) else NEON_RED
+		var exp_pill := Rect2(r.end.x - 24.0, r.position.y + 2.0, 22.0, 12.0)
+		var norm_pill := Rect2(r.end.x - 24.0, r.end.y - 14.0, 22.0, 12.0)
+		c.draw_rect(exp_pill, Color(0.85, 0.32, 0.08, 0.52) if mode_ == 1 else Color(0.05, 0.06, 0.09, 0.68))
+		if mode_ == 1:
+			c.draw_rect(exp_pill, Color("FF9B45"), false, 1.0)
+		# Tiny flame diamond marker on the explosive count badge
+		var fc := Vector2(exp_pill.position.x + 3.5, exp_pill.position.y + 6.0)
+		c.draw_colored_polygon(PackedVector2Array([fc + Vector2(0, -3), fc + Vector2(2.5, 0), fc + Vector2(0, 2.5), fc + Vector2(-2.5, 0)]), Color("FF6422") if exp_n > 0 else Color(0.45, 0.35, 0.3, 0.65))
+		main.text(c, Vector2(exp_pill.position.x + 1.0, exp_pill.end.y - 2.0), Cs.s(exp_n), 9, Color("FFF2C2") if mode_ == 1 else exp_col, 2, exp_pill.size.x - 2.5, true)
+		c.draw_rect(norm_pill, Color(0.85, 0.66, 0.29, 0.34) if mode_ == 0 else Color(0.05, 0.06, 0.09, 0.68))
+		if mode_ == 0:
+			c.draw_rect(norm_pill, GOLD, false, 1.0)
+		var norm_txt: String = "INF" if is_starter else Cs.s(norm_n)
+		main.text(c, Vector2(norm_pill.position.x, norm_pill.end.y - 2.0), norm_txt, 9, Color.WHITE if (mode_ == 0 and (is_starter or norm_n > 0)) else norm_col, 2, norm_pill.size.x - 2.0, true)
 
 func item_label(s) -> String:
 	var name_: String = SimInventory.item_name(s[0])
-	if s[0] == "starter_bow":
-		return name_ + " | Infinite arrows"
-	if s[0] == "bow":
+	if SimInventory.is_any_bow(s):
+		var norm_txt: String = "INF" if SimInventory.is_starter_bow(s) else Cs.s(SimInventory.loaded(s))
 		var exp_n: int = SimInventory.loaded_explosive(s)
-		var norm_n: int = SimInventory.loaded(s)
-		if exp_n > 0 and norm_n > 0:
-			return "%s | %d/%d explosive + %d/%d arrows" % [name_, exp_n, SimInventory.EXPLOSIVE_QUIVER, norm_n, SimInventory.QUIVER]
-		if exp_n > 0:
-			return "%s | %d / %d explosive arrows" % [name_, exp_n, SimInventory.EXPLOSIVE_QUIVER]
-		return "%s | %d / %d arrows" % [name_, norm_n, SimInventory.QUIVER]
+		if SimInventory.bow_mode(s) == 1:
+			return "%s | [Explosive: %d] | Normal: %s | RMB: switch" % [name_, exp_n, norm_txt]
+		return "%s | [Normal: %s] | Explosive: %d | RMB: switch" % [name_, norm_txt, exp_n]
 	if s[0] == "explosive_arrow":
-		return name_ + " | Drag onto Bow to load"
+		return name_ + " | Drag onto any Bow to load"
 	return name_
 
 func hotbar_rect(vs: Vector2) -> Rect2:
@@ -269,6 +317,17 @@ func hotbar_slot_at(vs: Vector2, at: Vector2) -> int:
 	return -1
 
 func hotbar_mouse(ev) -> bool:
+	if ev.button_index == MOUSE_BUTTON_RIGHT:
+		if not ev.pressed or ui_captures_mouse() or main.build_menu.build_open or main.minimap.map_big:
+			return false
+		var rslot: int = hotbar_slot_at(Vector2(main.hud.size), Vector2(main.hud.get_local_mouse_position()))
+		if rslot < 0:
+			return false
+		var me = main.snap.get("ps", {}).get(main.my_id)
+		if me != null and rslot < me[7].size() and SimInventory.is_any_bow(me[7][rslot]):
+			main.act("toggle_bow_ammo", rslot)
+			return true
+		return false
 	if ev.button_index != MOUSE_BUTTON_LEFT:
 		return false
 	if not ev.pressed:
@@ -282,7 +341,7 @@ func hotbar_mouse(ev) -> bool:
 				if hit_slot >= 0 and hit_slot != from_slot:
 					main.act("move_item", ["inv", from_slot, "inv", hit_slot])
 				elif hit_slot < 0 and not hotbar_rect(vs).grow(4.0).has_point(mouse):
-					main.act("drop_slot", from_slot)
+					request_drop_slot(from_slot)
 			return true
 		return false
 	if ui_captures_mouse() or main.build_menu.build_open or main.minimap.map_big:
@@ -393,14 +452,26 @@ func slot_at(vs, me, at: Vector2) -> Variant:
 	return null
 
 # Left mouse in the bag panel: press picks a slot up, release drops it on another slot (or outside panel to drop on ground).
+# Right mouse on a bow slot toggles normal / explosive arrow mode.
 func inventory_mouse(ev) -> bool:
-	if not bag_open or ev.button_index != 1:
+	if not bag_open:
 		return false
 	var me = main.snap.ps.get(main.my_id)
 	if me == null:
 		return false
 	var vs = main.hud.size
 	var mouse: Vector2 = Vector2(main.hud.get_local_mouse_position())
+	if ev.button_index == MOUSE_BUTTON_RIGHT:
+		if ev.pressed:
+			var rhit = self.slot_at(vs, me, mouse)
+			if rhit != null and rhit[0] == "inv":
+				var ridx: int = int(rhit[1])
+				if ridx >= 0 and ridx < me[7].size() and SimInventory.is_any_bow(me[7][ridx]):
+					main.act("toggle_bow_ammo", ridx)
+					return true
+		return false
+	if ev.button_index != 1:
+		return false
 	if ev.pressed and bag_close_button(vs, me).has_point(mouse):
 		close_bag()
 		return true
@@ -417,6 +488,134 @@ func inventory_mouse(ev) -> bool:
 		if hit != null:
 			main.act("move_item", [drag_from[0], drag_from[1], hit[0], hit[1]])
 		elif drag_from[0] == "inv" and not bag_frame_rect(vs, me).has_point(mouse):
-			main.act("drop_slot", int(drag_from[1]))
+			request_drop_slot(int(drag_from[1]))
 	drag_from = null
+	return true
+
+func drop_prompt_layout(vs: Vector2) -> Dictionary:
+	var p := Rect2(floorf((vs.x - 264.0) * 0.5), floorf((vs.y - 162.0) * 0.5), 264.0, 162.0)
+	return {
+		"panel": p,
+		"close": Rect2(p.end.x - 26.0, p.position.y + 5.0, 20.0, 20.0),
+		"minus": Rect2(p.position.x + 28.0, p.position.y + 62.0, 34.0, 28.0),
+		"input": Rect2(p.position.x + 68.0, p.position.y + 62.0, 128.0, 28.0),
+		"plus": Rect2(p.position.x + 202.0, p.position.y + 62.0, 34.0, 28.0),
+		"one": Rect2(p.position.x + 28.0, p.position.y + 96.0, 64.0, 22.0),
+		"half": Rect2(p.position.x + 100.0, p.position.y + 96.0, 64.0, 22.0),
+		"all": Rect2(p.position.x + 172.0, p.position.y + 96.0, 64.0, 22.0),
+		"ok": Rect2(p.position.x + 28.0, p.position.y + 126.0, 100.0, 26.0),
+		"cancel": Rect2(p.position.x + 136.0, p.position.y + 126.0, 100.0, 26.0),
+	}
+
+func draw_drop_prompt(c, vs: Vector2, me) -> void:
+	if not drop_prompt_open:
+		return
+	if me == null or int(me[5]) != 0 or drop_prompt_slot < 0 or drop_prompt_slot >= me[7].size() or me[7][drop_prompt_slot] == null or Cs.s(me[7][drop_prompt_slot][0]) != drop_prompt_item:
+		close_drop_prompt()
+		return
+	drop_prompt_max = maxi(1, int(me[7][drop_prompt_slot][1]))
+	if drop_prompt_text.is_valid_int() and int(drop_prompt_text) > drop_prompt_max:
+		drop_prompt_text = str(drop_prompt_max)
+	var L: Dictionary = drop_prompt_layout(vs)
+	var p: Rect2 = L.panel
+	var mouse: Vector2 = Vector2(main.hud.get_local_mouse_position())
+	c.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.45))
+	c.draw_rect(p, Color("10151C"))
+	c.draw_rect(p, GOLD, false, 1.5)
+	main.text(c, p.position + Vector2(12, 20), "DROP QUANTITY", 11, GOLD, 0, -1.0, true)
+	draw_close_button(c, L.close, L.close.has_point(mouse))
+	self.draw_item_icon(c, drop_prompt_item, p.position + Vector2(26, 44), 1.4)
+	main.text(c, p.position + Vector2(44, 48), "%s  (Max: %d)" % [SimInventory.item_name(drop_prompt_item), drop_prompt_max], 11, Color.WHITE)
+	for entry in [[L.minus, "-"], [L.plus, "+"], [L.one, "1"], [L.half, "1/2"], [L.all, "ALL"]]:
+		var br: Rect2 = entry[0]
+		var hov: bool = br.has_point(mouse)
+		c.draw_rect(br, Color("263242") if hov else Color("171E28"))
+		c.draw_rect(br, GOLD if hov else Color(1, 1, 1, 0.28), false, 1.0)
+		main.text(c, Vector2(br.position.x, br.position.y + br.size.y * 0.5 + 4.0), entry[1], 11, Color.WHITE, 1, br.size.x, true)
+	var ir: Rect2 = L.input
+	c.draw_rect(ir, Color("090D12"))
+	c.draw_rect(ir, GOLD, false, 1.5)
+	if drop_prompt_replace and drop_prompt_text != "":
+		c.draw_rect(ir.grow(-4.0), Color(GOLD.r, GOLD.g, GOLD.b, 0.18))
+	var caret: String = "|" if (not drop_prompt_replace and int(Time.get_ticks_msec() / 420) % 2 == 0) else ""
+	main.text(c, Vector2(ir.position.x, ir.position.y + 19.0), drop_prompt_text + caret, 14, Color.WHITE, 1, ir.size.x, true)
+	var ok_r: Rect2 = L.ok
+	var ok_hov: bool = ok_r.has_point(mouse)
+	c.draw_rect(ok_r, Color("4A3918") if ok_hov else Color("332711"))
+	c.draw_rect(ok_r, GOLD, false, 1.5)
+	main.text(c, Vector2(ok_r.position.x, ok_r.position.y + 17.0), "DROP (%d)" % [drop_prompt_value()], 11, Color("FFF4D2"), 1, ok_r.size.x, true)
+	var can_r: Rect2 = L.cancel
+	var can_hov: bool = can_r.has_point(mouse)
+	c.draw_rect(can_r, Color("3A1D22") if can_hov else Color("1A2029"))
+	c.draw_rect(can_r, Color("FF6B61") if can_hov else Color(1, 1, 1, 0.3), false, 1.0)
+	main.text(c, Vector2(can_r.position.x, can_r.position.y + 17.0), "CANCEL", 11, Color.WHITE, 1, can_r.size.x, true)
+
+func drop_prompt_mouse(ev) -> bool:
+	if not drop_prompt_open:
+		return false
+	if not ev.pressed or ev.button_index != MOUSE_BUTTON_LEFT:
+		return true
+	var L: Dictionary = drop_prompt_layout(Vector2(main.hud.size))
+	var mouse: Vector2 = Vector2(main.hud.get_local_mouse_position())
+	if L.close.has_point(mouse) or L.cancel.has_point(mouse) or not L.panel.has_point(mouse):
+		close_drop_prompt()
+	elif L.minus.has_point(mouse):
+		drop_prompt_text = str(maxi(1, drop_prompt_value() - 1))
+		drop_prompt_replace = false
+	elif L.plus.has_point(mouse):
+		drop_prompt_text = str(mini(drop_prompt_max, drop_prompt_value() + 1))
+		drop_prompt_replace = false
+	elif L.one.has_point(mouse):
+		drop_prompt_text = "1"
+		drop_prompt_replace = false
+	elif L.half.has_point(mouse):
+		drop_prompt_text = str(maxi(1, drop_prompt_max / 2))
+		drop_prompt_replace = false
+	elif L.all.has_point(mouse):
+		drop_prompt_text = str(drop_prompt_max)
+		drop_prompt_replace = false
+	elif L.ok.has_point(mouse):
+		confirm_drop_prompt()
+	return true
+
+func drop_prompt_key(ev) -> bool:
+	if not drop_prompt_open:
+		return false
+	var code: int = int(ev.keycode)
+	var pcode: int = int(ev.physical_keycode)
+	if code == KEY_ESCAPE or pcode == KEY_ESCAPE:
+		close_drop_prompt()
+		return true
+	if code in [KEY_ENTER, KEY_KP_ENTER] or pcode in [KEY_ENTER, KEY_KP_ENTER]:
+		confirm_drop_prompt()
+		return true
+	if code == KEY_BACKSPACE or pcode == KEY_BACKSPACE:
+		if drop_prompt_replace:
+			drop_prompt_text = ""
+			drop_prompt_replace = false
+		elif drop_prompt_text.length() > 0:
+			drop_prompt_text = drop_prompt_text.substr(0, drop_prompt_text.length() - 1)
+		return true
+	if code in [KEY_LEFT, KEY_DOWN, KEY_MINUS, KEY_KP_SUBTRACT]:
+		drop_prompt_text = str(maxi(1, drop_prompt_value() - 1))
+		drop_prompt_replace = false
+		return true
+	if code in [KEY_RIGHT, KEY_UP, KEY_PLUS, KEY_EQUAL, KEY_KP_ADD]:
+		drop_prompt_text = str(mini(drop_prompt_max, drop_prompt_value() + 1))
+		drop_prompt_replace = false
+		return true
+	var digit: int = -1
+	if code >= KEY_0 and code <= KEY_9:
+		digit = code - KEY_0
+	elif code >= KEY_KP_0 and code <= KEY_KP_9:
+		digit = code - KEY_KP_0
+	if digit >= 0:
+		var ch: String = str(digit)
+		if drop_prompt_replace:
+			drop_prompt_text = ch
+			drop_prompt_replace = false
+		elif drop_prompt_text.length() < 4:
+			drop_prompt_text += ch
+		if drop_prompt_text.is_valid_int() and int(drop_prompt_text) > drop_prompt_max:
+			drop_prompt_text = str(drop_prompt_max)
 	return true

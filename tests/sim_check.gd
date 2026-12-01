@@ -278,13 +278,30 @@ func check_mechanics() -> void:
 	self.check(absf(s.drops.size() - want) <= 0.1 * want, "Grunt drop rate %d%% +-10%% (%d / 10000)" % [want / 100, s.drops.size()])
 	self.check(s.drops.all(func(d): return d.item in ["wood", "stone", "herb"] and d.n >= 1 and d.n <= 2), "Grunt drops 1-2 wood/stone/herb")
 	s.drops.clear()
+	for ty in [0, 1, 2]:
+		for i in 500:
+			s.drop({"type": ty, "pos": Vector2.ZERO})
+	self.check(s.drops.size() > 0 and s.drops.all(func(d): return d.item in ["wood", "stone", "herb", "titanium"]), "all regular enemies only drop wood, stone, herb or titanium (never bandage)")
+	s.drops.clear()
 	s.drop({"type": GameSim.BOSS, "pos": Vector2(0, 30 * 32)})
+	self.check(s.drops.size() == 1 and s.drops[0].item == "titanium" and int(s.drops[0].n) == 10, "boss drops titanium only and no bandage")
 	var pick = s.players[2]
 	pick.pos = Vector2(0, 30 * 32)
 	self.run(s, 0.1)
 	self.check(s.count(pick, "titanium") == 0, "boss drop is not auto-collected by walking over it")
 	s.action(2, "pickup", 0)
 	self.check(s.count(pick, "titanium") == 10, "pressing G collects boss drop (+10 titanium)")
+	s.drops.clear()
+	var saved_ph: String = s.phase
+	var saved_k: int = s.k
+	s.phase = "night"
+	s.k = 5
+	for ty in [0, 1, 2, GameSim.BOSS]:
+		for i in 200:
+			s.drop({"type": ty, "pos": Vector2.ZERO})
+	self.check(s.drops.is_empty(), "enemies and bosses drop nothing on night 5")
+	s.phase = saved_ph
+	s.k = saved_k
 	s.drops.clear()
 	s.add_drop(Vector2(0, 30 * 32 + 300), "wood", 2)
 	self.run(s, 31)
@@ -875,31 +892,41 @@ func check_items() -> void:
 	self.run(s, 1.0)
 	eng.atk = false
 	self.check(s.arrows.is_empty(), "the crafted bow cannot fire without arrows")
-	# loose arrows dragged onto the bow load into it, up to 30; the rest stays in its slot
+	# loose arrows dragged onto the bow load unlimited arrows without a 30 cap
 	var q1: int = eng.inv.find(null)
 	eng.inv[q1] = ["arrow", 20]
 	var q2: int = eng.inv.find(null)
 	eng.inv[q2] = ["arrow", 20]
 	s.action(1, "move_item", ["inv", q1, "inv", 2])
 	s.action(1, "move_item", ["inv", q2, "inv", 2])
-	self.check(SimInventory.loaded(eng.inv[2]) == 30 and eng.inv[q1] == null and int(eng.inv[q2][1]) == 10, "arrows dragged onto the bow load it up to 30, the rest stays in its slot")
-	# explosive arrows dragged onto the bow load alongside normal arrows and drop with the bow
+	self.check(SimInventory.loaded(eng.inv[2]) == 40 and eng.inv[q1] == null and eng.inv[q2] == null, "arrows dragged onto the bow load unlimited normal arrows (40)")
+	# explosive arrows dragged onto the bow load unlimited alongside normal arrows and drop with the bow
 	var qe: int = eng.inv.find(null)
-	eng.inv[qe] = ["explosive_arrow", 4]
+	eng.inv[qe] = ["explosive_arrow", 12]
 	s.action(1, "move_item", ["inv", qe, "inv", 2])
-	self.check(SimInventory.loaded_explosive(eng.inv[2]) == 4 and SimInventory.loaded(eng.inv[2]) == 30 and eng.inv[qe] == null, "explosive arrows dragged onto the bow load without clearing normal arrows")
+	eng.inv[qe] = ["explosive_arrow", 6]
+	s.action(1, "move_item", ["inv", qe, "inv", 2])
+	self.check(SimInventory.loaded_explosive(eng.inv[2]) == 18 and SimInventory.loaded(eng.inv[2]) == 40 and eng.inv[qe] == null, "explosive arrows dragged onto the bow load unlimited (18) without clearing normal arrows")
+	# partial drop quantity works on stackable items (e.g. 10 of 20 wood), while bow always drops whole with all arrows
+	var qw: int = eng.inv.find(null)
+	eng.inv[qw] = ["wood", 20]
+	s.drops.clear()
+	s.action(1, "drop_slot", [qw, 10])
+	self.check(eng.inv[qw] == ["wood", 10] and s.drops.any(func(d): return d.item == "wood" and int(d.n) == 10 and d.player), "dropping a partial quantity (10 of 20 wood) leaves 10 in bag and drops 10 on ground")
+	eng.inv[qw] = null
+	s.drops.clear()
 	# a dropped bow drops its normal and explosive arrows at clearly separated spots; G picks them back up
-	s.action(1, "drop_slot", 2)
+	s.action(1, "drop_slot", [2, 1])
 	var bow_d = s.drops.filter(func(d): return d.item == "bow")
-	var arr_d = s.drops.filter(func(d): return d.item == "arrow" and d.n == 30)
-	var exp_d = s.drops.filter(func(d): return d.item == "explosive_arrow" and d.n == 4)
+	var arr_d = s.drops.filter(func(d): return d.item == "arrow" and d.n == 40)
+	var exp_d = s.drops.filter(func(d): return d.item == "explosive_arrow" and d.n == 18)
 	var separated: bool = bow_d.size() == 1 and arr_d.size() == 1 and exp_d.size() == 1 and Vector2(bow_d[0].pos).distance_to(Vector2(arr_d[0].pos)) >= 28.0 and Vector2(bow_d[0].pos).distance_to(Vector2(exp_d[0].pos)) >= 28.0 and Vector2(arr_d[0].pos).distance_to(Vector2(exp_d[0].pos)) >= 28.0
-	self.check(s.count(eng, "bow") == 0 and s.count(eng, "arrow") == 10 and separated, "dropping the bow separates bow, 30 normal arrows and 4 explosive arrows clearly on the ground")
+	self.check(s.count(eng, "bow") == 0 and s.count(eng, "arrow") == 0 and separated, "dropping the bow separates bow, 40 normal arrows and 18 explosive arrows clearly on the ground")
 	s.action(1, "pickup", 0)
 	s.action(1, "pickup", 0)
 	s.action(1, "pickup", 0)
 	var again = eng.inv.filter(func(x): return SimInventory.is_bow(x))[0]
-	self.check(again != null and SimInventory.loaded(again) == 30 and s.count(eng, "arrow") == 40 and s.count(eng, "explosive_arrow") == 4, "picked up again with G, the bow refills normal arrows while explosive arrows stay ready to load")
+	self.check(again != null and SimInventory.loaded(again) == 40 and s.count(eng, "arrow") == 40 and s.count(eng, "explosive_arrow") == 18, "picked up again with G, the bow refills all 40 normal arrows while explosive arrows stay ready to load")
 	s.set_count(eng, "arrow", 0)
 	sc.pos = target.pos - Vector2(7.5 * 32, 0)
 	s.action(2, "select", 0)

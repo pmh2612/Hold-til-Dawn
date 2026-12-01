@@ -36,6 +36,16 @@ static func held_item(p: Array) -> String:
 	var stack = slots[selected]
 	return Cs.s(stack[0]) if stack != null and int(stack[1]) > 0 else ""
 
+# True when the player is holding a bow (crafted or Scout starter) armed with explosive arrows.
+static func held_explosive_bow(p: Array) -> bool:
+	if p.size() <= 25 or int(p[5]) != 0:
+		return false
+	var slots: Array = p[7]
+	var selected: int = int(p[25])
+	if selected < 0 or selected >= slots.size():
+		return false
+	return SimInventory.bow_uses_explosive(slots[selected])
+
 func draw_player(id, p, foot) -> void:
 	var r = T * 0.42
 	var aim: float = float(p[12])
@@ -134,6 +144,15 @@ func draw_player(id, p, foot) -> void:
 		var weapon: String = Cs.s(attack[0]).trim_prefix("combat_")
 		main.tactical_items.draw_attack_range(Vector2(foot), aim, weapon, float(attack[1]) / main.anim.anim_length(skin, attack[0]))
 	self.char_(id, skin, foot, aim, 1.0, tint, fighting or activity != "idle", activity, _v1 if _v1 != null else gather, _v2 if _v2 != null else 0.0, gather != null, held_item(p))
+	var firing_explosive: bool = attack != null and Cs.s(attack[0]) == "combat_explosive_arrow"
+	var show_flame_arrow: bool = firing_explosive or (held_explosive_bow(p) and gather == null and activity in ["idle", "attack"])
+	if show_flame_arrow:
+		var m_info = main.cmove.get(id)
+		var moving_now: bool = m_info != null and main.clock - float(m_info[1]) < 0.15
+		var arrow_ang: float = aim
+		if not firing_explosive and m_info != null and int(m_info[3]) >= 0:
+			arrow_ang = float(m_info[3]) * (PI / 4.0)
+		draw_flaming_bow_arrow(id, Vector2(foot), arrow_ang, firing_explosive, moving_now)
 	if poison_left > 0.0:
 		draw_poison_bubbles(id, Vector2(foot))
 	else:
@@ -141,6 +160,42 @@ func draw_player(id, p, foot) -> void:
 	if slow_left > 0.0:
 		draw_frost_shards(id, Vector2(foot))
 	self.draw_activity(foot, aim, activity)
+
+# Animated flaming arrow rendered nocked on the player's bow whenever explosive arrow mode is armed.
+func draw_flaming_bow_arrow(id, foot: Vector2, ang: float, attacking: bool, moving: bool) -> void:
+	var dir: Vector2 = Vector2.from_angle(ang)
+	var side: Vector2 = dir.orthogonal()
+	var now: float = float(main.clock)
+	var seed_v: float = float(int(id)) * 1.31
+	var bob: float = sin(now * (10.0 if moving else 3.2) + seed_v) * (1.1 if moving else 0.5)
+	var grip: Vector2 = foot + Vector2(0.0, (-13.5 if attacking else -11.5) + bob) + dir * (6.0 if attacking else 3.0) + side * (0.0 if attacking else 3.5)
+	if dir.y < -0.5:
+		grip += side * 4.5 + Vector2(0.0, -3.0)
+	var nock: Vector2 = grip - dir * 5.0
+	var tip: Vector2 = grip + dir * 9.5
+	# Crisp dark-outlined wooden arrow shaft + crimson fletching
+	main.draw_line(nock, tip, INK, 3.0)
+	main.draw_line(nock, tip - dir * 1.5, Color("D0A371"), 1.5)
+	main.draw_line(nock + dir * 1.5, nock - side * 2.2, Color("D94E34"), 1.3)
+	main.draw_line(nock + dir * 1.5, nock + side * 2.2, Color("D94E34"), 1.3)
+	# Animated blazing flame head + warm halo
+	var flk: float = 0.78 + 0.22 * sin(now * 22.0 + seed_v)
+	var sway: float = sin(now * 16.0 + seed_v) * 1.1
+	main.draw_circle(tip + dir * 1.0, 5.8 * flk, Color(1.0, 0.42, 0.08, 0.30))
+	main.draw_circle(tip + dir * 1.0, 3.4 * flk, Color(1.0, 0.72, 0.20, 0.48))
+	var flame_tip: Vector2 = tip + dir * (4.5 + 1.8 * flk) + Vector2(sway * 0.6, -1.8 * flk)
+	main.draw_colored_polygon(PackedVector2Array([tip - dir * 2.0 - side * 2.6, flame_tip, tip - dir * 2.0 + side * 2.6]), Color("FF4B1A"))
+	var mid_tip: Vector2 = tip + dir * (3.0 + 1.2 * flk) + Vector2(sway * 0.4, -1.0 * flk)
+	main.draw_colored_polygon(PackedVector2Array([tip - dir * 1.2 - side * 1.8, mid_tip, tip - dir * 1.2 + side * 1.8]), Color("FFA928"))
+	main.draw_circle(tip + dir * 0.5, 1.5, Color("FFF6BF"))
+	# 3 rising embers drifting up from the burning arrowhead
+	for i in range(3):
+		var life: float = fposmod(now * 2.6 + float(i) * 0.33 + seed_v * 0.17, 1.0)
+		var spark: Vector2 = tip + Vector2(sin(now * 9.0 + float(i) * 2.4 + seed_v) * 2.4, -2.0 - life * 10.0) - dir * (life * 2.5)
+		var sz: float = 2.2 if life < 0.5 else 1.5
+		var scol: Color = Color("FFF3B0") if i == 0 else Color("FF9B30") if i == 1 else Color("FF4D1A")
+		scol.a = sin(life * PI) * 0.95
+		main.draw_rect(Rect2((spark - Vector2.ONE * (sz * 0.5)).round(), Vector2(sz, sz)), scol)
 
 func draw_frost_shards(id, foot: Vector2) -> void:
 	var now: float = float(main.clock)

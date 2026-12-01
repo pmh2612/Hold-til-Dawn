@@ -297,7 +297,19 @@ func run() -> void:
 	check(sim.arrows.is_empty() and sim.count(p, "explosive_arrow") == 3, "selecting explosive arrows without a bow cannot shoot them")
 	p.inv[1] = ["starter_bow", 1]
 	sim.move_slot(p, ["inv", 0, "inv", 1])
-	check(p.inv[0] != null and p.inv[0][0] == "explosive_arrow" and int(p.inv[0][1]) == 3, "starter bow refuses explosive arrows; crafted Bow is required")
+	check(SimInventory.loaded_explosive(p.inv[1]) == 3 and p.inv[0] == null and SimInventory.bow_uses_explosive(p.inv[1]), "Scout starter bow loads explosive arrows and arms explosive mode")
+	p.sel = 1
+	p.weapon = sim.weapon_of(p)
+	sim.attack(p)
+	check(sim.arrows.size() == 1 and bool(sim.arrows[0].get("explosive", false)) and SimInventory.loaded_explosive(p.inv[1]) == 2, "starter bow fires loaded explosive arrow when explosive mode is selected")
+	sim.arrows.clear()
+	sim.action(p.id, "toggle_bow_ammo", 1)
+	check(SimInventory.bow_mode(p.inv[1]) == 0 and not SimInventory.bow_uses_explosive(p.inv[1]), "RMB toggle switches starter bow back to infinite normal arrows")
+	p.atk_cd = 0.0
+	sim.attack(p)
+	check(sim.arrows.size() == 1 and not bool(sim.arrows[0].get("explosive", false)) and SimInventory.loaded_explosive(p.inv[1]) == 2, "starter bow fires infinite normal arrows without spending explosive arrows when switched")
+	sim.arrows.clear()
+	p.inv[0] = ["explosive_arrow", 3]
 	p.inv[1] = ["bow", 1]
 	p.inv[2] = ["arrow", 5]
 	sim.move_slot(p, ["inv", 2, "inv", 1])
@@ -305,6 +317,7 @@ func run() -> void:
 	check(SimInventory.loaded_explosive(p.inv[1]) == 3 and SimInventory.loaded(p.inv[1]) == 5 and p.inv[0] == null, "crafted Bow holds both explosive (3) and normal (5) arrows")
 	p.sel = 1
 	p.weapon = sim.weapon_of(p)
+	p.atk_cd = 0.0
 	grunt = enemy(field + Vector2(70, 0))
 	b = enemy(field + Vector2(76, 42))
 	sim.attack(p)

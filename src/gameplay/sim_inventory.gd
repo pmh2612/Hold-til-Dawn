@@ -4,11 +4,10 @@ extends RefCounted
 # Part of GameSim (game_sim.gd); in the C# version this was src/gameplay/GameSim.Inventory.cs.
 # Rules only: the match state lives on GameSim, passed in as `sim`.
 const STACK: int = 20
-# A crafted bow carries its own arrows: a bow slot is [id, 1, normal arrows, explosive arrows].
-# Normal arrows auto-load up to QUIVER; explosive arrows are loaded by dragging onto the bow (up to EXPLOSIVE_QUIVER)
-# and always fire first when both types are loaded.
-const QUIVER: int = 30
-const EXPLOSIVE_QUIVER: int = 12
+# Bows hold unlimited arrows: slot layout is [id, 1, normal_arrows, explosive_arrows, mode]
+# where mode is 0 (normal arrows) or 1 (explosive arrows). Both crafted Bow and Scout's Starter bow
+# accept unlimited explosive arrows; crafted Bow also auto-loads unlimited normal arrows.
+const UNLIMITED_QUIVER: int = 999999
 
 # constants shared with GameSim
 const INV_SLOTS = GameSim.INV_SLOTS
@@ -39,32 +38,97 @@ static func kind_of(id) -> Variant:
 static func is_bow(s) -> bool:
 	return s != null and s[0] == "bow"
 
-# Normal arrows loaded in the bow of slot S (0 for any other slot).
+static func is_starter_bow(s) -> bool:
+	return s != null and s[0] == "starter_bow"
+
+static func is_any_bow(s) -> bool:
+	return s != null and s[0] in ["bow", "starter_bow"]
+
+# Normal arrows loaded in the crafted bow of slot S (0 for any other slot; starter_bow has infinite normal arrows).
 static func loaded(s) -> int:
 	return int(s[2]) if is_bow(s) and s.size() > 2 else 0
 
-# Explosive arrows loaded in the bow of slot S (0 for any other slot).
+# Explosive arrows loaded in any bow (crafted bow or Scout's starter bow).
 static func loaded_explosive(s) -> int:
-	return int(s[3]) if is_bow(s) and s.size() > 3 else 0
+	return int(s[3]) if is_any_bow(s) and s.size() > 3 else 0
 
 static func loaded_total(s) -> int:
 	return loaded(s) + loaded_explosive(s)
 
-static func bow_slot(arrows_: int, explosive_: int = 0) -> Variant:
-	return ["bow", 1, maxi(0, arrows_), maxi(0, explosive_)]
+# Active arrow mode for a bow slot: 0 = normal, 1 = explosive.
+static func bow_mode(s) -> int:
+	if not is_any_bow(s):
+		return 0
+	var exp_n: int = loaded_explosive(s)
+	if s.size() > 4:
+		var m: int = 1 if int(s[4]) == 1 else 0
+		return 1 if m == 1 and exp_n > 0 else 0
+	return 1 if exp_n > 0 else 0
 
-# Consumes one arrow for the selected bow, prioritizing loaded explosive arrows before normal arrows.
+static func bow_uses_explosive(s) -> bool:
+	return is_any_bow(s) and bow_mode(s) == 1 and loaded_explosive(s) > 0
+
+static func bow_slot(arrows_: int, explosive_: int = 0, mode_: int = -1, id_: String = "bow") -> Variant:
+	var exp_n: int = maxi(0, explosive_)
+	var norm_n: int = 0 if id_ == "starter_bow" else maxi(0, arrows_)
+	var m: int = (1 if exp_n > 0 else 0) if mode_ < 0 else (1 if mode_ == 1 and exp_n > 0 else 0)
+	return [id_, 1, norm_n, exp_n, m]
+
+# Right-click toggles between normal and explosive arrows on a bow slot.
+static func toggle_bow_ammo(sim: GameSim, p, slot_idx: int = -1) -> bool:
+	if p.state != 0:
+		return false
+	var idx: int = int(p.sel) if slot_idx < 0 else slot_idx
+	if idx < 0 or idx >= p.inv.size():
+		return false
+	var s = p.inv[idx]
+	if not is_any_bow(s):
+		return false
+	var id_: String = Cs.s(s[0])
+	var cur: int = bow_mode(s)
+	var exp_n: int = loaded_explosive(s)
+	var norm_n: int = loaded(s)
+	if cur == 0:
+		if exp_n <= 0:
+			SimPlayers.note(sim, p, "No explosive arrows")
+			return false
+		p.inv[idx] = bow_slot(norm_n, exp_n, 1, id_)
+		SimPlayers.note(sim, p, "Explosive arrows (%d)" % [exp_n])
+		return true
+	if is_bow(s) and norm_n <= 0 and count_in(p.inv, "arrow") <= 0:
+		SimPlayers.note(sim, p, "No normal arrows")
+		return false
+	p.inv[idx] = bow_slot(norm_n, exp_n, 0, id_)
+	SimPlayers.note(sim, p, "Normal arrows (%s)" % ["INF" if is_starter_bow(s) else str(norm_n)])
+	return true
+
+# Consumes one arrow for the selected bow according to its active arrow mode.
 static func consume_bow_ammo(p) -> String:
 	var selected = p.inv[int(p.sel)]
-	if is_bow(selected):
+	if is_any_bow(selected):
+		var id_: String = Cs.s(selected[0])
 		var exp_n: int = loaded_explosive(selected)
 		var norm_n: int = loaded(selected)
-		if exp_n > 0:
-			p.inv[int(p.sel)] = bow_slot(norm_n, exp_n - 1)
+		var mode_: int = bow_mode(selected)
+		if mode_ == 1 and exp_n > 0:
+			var next_exp: int = exp_n - 1
+			var next_mode: int = 1 if next_exp > 0 else 0
+			p.inv[int(p.sel)] = bow_slot(norm_n, next_exp, next_mode, id_)
 			return "explosive_arrow"
-		if norm_n > 0:
-			p.inv[int(p.sel)] = bow_slot(norm_n - 1, 0)
+		if is_starter_bow(selected):
 			return "arrow"
+		if norm_n > 0:
+			var next_norm: int = norm_n - 1
+			var next_mode: int = 0 if (next_norm > 0 or count_in(p.inv, "arrow") > 0 or exp_n <= 0) else 1
+			p.inv[int(p.sel)] = bow_slot(next_norm, exp_n, next_mode, id_)
+			return "arrow"
+		if take_from(p.inv, "arrow", 1):
+			return "arrow"
+		if exp_n > 0:
+			var next_exp: int = exp_n - 1
+			p.inv[int(p.sel)] = bow_slot(0, next_exp, 1 if next_exp > 0 else 0, id_)
+			return "explosive_arrow"
+		return ""
 	if take_from(p.inv, "arrow", 1):
 		return "arrow"
 	return ""
@@ -72,43 +136,42 @@ static func consume_bow_ammo(p) -> String:
 static func use_bow_arrow(p) -> bool:
 	return consume_bow_ammo(p) != ""
 
-# Loads up to N normal arrows into the bows of a slot array; returns what did not fit.
+# Loads unlimited normal arrows into the first crafted bow of a slot array; returns what did not fit.
 static func load_arrows(slots, n: int) -> int:
 	var i: int = 0
 	while i < slots.size() and n > 0:
 		var s = slots[i]
-		if is_bow(s) and loaded(s) < QUIVER:
-			var put: int = mini(n, QUIVER - loaded(s))
-			slots[i] = bow_slot(loaded(s) + put, loaded_explosive(s))
-			n -= put
+		if is_bow(s):
+			slots[i] = bow_slot(loaded(s) + n, loaded_explosive(s), bow_mode(s), "bow")
+			return 0
 		i += 1
 	return n
 
-# Loads up to N explosive arrows into the bows of a slot array; returns what did not fit.
+# Loads unlimited explosive arrows into the first bow (crafted or starter) of a slot array; returns what did not fit.
 static func load_explosive_arrows(slots, n: int) -> int:
 	var i: int = 0
 	while i < slots.size() and n > 0:
 		var s = slots[i]
-		if is_bow(s) and loaded_explosive(s) < EXPLOSIVE_QUIVER:
-			var put: int = mini(n, EXPLOSIVE_QUIVER - loaded_explosive(s))
-			slots[i] = bow_slot(loaded(s), loaded_explosive(s) + put)
-			n -= put
+		if is_any_bow(s):
+			var had_exp: int = loaded_explosive(s)
+			var next_mode: int = 1 if had_exp == 0 else bow_mode(s)
+			slots[i] = bow_slot(loaded(s), had_exp + n, next_mode, Cs.s(s[0]))
+			return 0
 		i += 1
 	return n
 
-# Moves loose normal arrows of a slot array into its bows, emptying the arrow slots first from the back.
+# Moves all loose normal arrows of a slot array into its crafted bow (unlimited quiver).
 static func load_bows(slots) -> void:
-	var room_: int = 0
+	var has_bow: bool = false
 	var loose: int = 0
 	for s in slots:
 		if is_bow(s):
-			room_ += QUIVER - loaded(s)
+			has_bow = true
 		elif s != null and s[0] == "arrow":
 			loose += int(s[1])
-	var n: int = mini(room_, loose)
-	if n > 0:
-		take_loose(slots, "arrow", n)
-		load_arrows(slots, n)
+	if has_bow and loose > 0:
+		take_loose(slots, "arrow", loose)
+		load_arrows(slots, loose)
 
 # --- slot arrays (a player's inventory or the storage) -------------------
 static func count_in(slots, id) -> int:
@@ -134,7 +197,7 @@ static func room_in(slots, id) -> int:
 		elif s[0] == id:
 			room_ += stack - int(s[1])
 		elif arrows_ and is_bow(s):
-			room_ += QUIVER - loaded(s)
+			room_ += UNLIMITED_QUIVER
 	return room_
 
 static func prefers_inner_bag(id) -> bool:
@@ -222,11 +285,11 @@ static func take_from(slots, id, n: int) -> bool:
 		if id == "arrow" and loaded(s) > 0:
 			var got: int = mini(n, loaded(s))
 			n -= got
-			slots[i] = bow_slot(loaded(s) - got, loaded_explosive(s))
+			slots[i] = bow_slot(loaded(s) - got, loaded_explosive(s), bow_mode(s), Cs.s(s[0]))
 		elif id == "explosive_arrow" and loaded_explosive(s) > 0:
 			var got: int = mini(n, loaded_explosive(s))
 			n -= got
-			slots[i] = bow_slot(loaded(s), loaded_explosive(s) - got)
+			slots[i] = bow_slot(loaded(s), loaded_explosive(s) - got, bow_mode(s), Cs.s(s[0]))
 		i -= 1
 	return true
 
@@ -386,26 +449,23 @@ static func move_slot(sim: GameSim, p, arg) -> void:
 			from[a] = null
 			equip_bag(p, sa[0])
 		return
-	# Starter bows never accept ammunition; full crafted bows hold both normal and explosive arrows.
-	if sb != null and ((sa[0] in ["arrow", "explosive_arrow"] and sb[0] == "starter_bow") or (sb[0] in ["arrow", "explosive_arrow"] and sa[0] == "starter_bow")):
-		SimPlayers.note(sim, p, "Craft Bow to load arrows")
+	# Starter bow already has infinite normal arrows, so it ignores normal arrow stacks (but accepts explosive arrows).
+	if sb != null and ((sa[0] == "arrow" and sb[0] == "starter_bow") or (sb[0] == "arrow" and sa[0] == "starter_bow")):
+		SimPlayers.note(sim, p, "Starter bow has infinite normal arrows")
 		return
-	# normal or explosive arrows dropped on a bow (or a bow on arrows) are loaded into it
-	var bow = sb if is_bow(sb) else sa if is_bow(sa) else null
-	var ammo = sa if is_bow(sb) else sb
-	if bow != null and ammo != null and ammo[0] in ["arrow", "explosive_arrow"]:
+	# Normal arrows load into crafted Bow (unlimited); explosive arrows load into BOTH crafted Bow and Starter bow (unlimited).
+	var bow = sb if is_any_bow(sb) else sa if is_any_bow(sa) else null
+	var ammo = sa if is_any_bow(sb) else sb
+	if bow != null and ammo != null and ((ammo[0] == "explosive_arrow") or (ammo[0] == "arrow" and is_bow(bow))):
 		var is_exp: bool = ammo[0] == "explosive_arrow"
 		var cur: int = loaded_explosive(bow) if is_exp else loaded(bow)
-		var cap: int = EXPLOSIVE_QUIVER if is_exp else QUIVER
-		if cur >= cap:
-			SimPlayers.note(sim, p, "Bow quiver full")
-			return
-		var put: int = mini(int(ammo[1]), cap - cur)
-		var rest_ = [ammo[0], int(ammo[1]) - put] if int(ammo[1]) - put > 0 else null
-		var full = bow_slot(loaded(bow), cur + put) if is_exp else bow_slot(cur + put, loaded_explosive(bow))
-		# the bow stays in its slot, what is left of the arrows stays in theirs
-		from[a] = full if is_bow(sa) else rest_
-		to[b] = full if is_bow(sb) else rest_
+		var put: int = int(ammo[1])
+		var bow_id: String = Cs.s(bow[0])
+		var next_mode: int = (1 if cur == 0 else bow_mode(bow)) if is_exp else bow_mode(bow)
+		var full = bow_slot(loaded(bow), cur + put, next_mode, bow_id) if is_exp else bow_slot(cur + put, loaded_explosive(bow), next_mode, bow_id)
+		# the bow stays in its slot, the arrow stack is fully loaded
+		from[a] = full if is_any_bow(sa) else null
+		to[b] = full if is_any_bow(sb) else null
 		_sync_chest_component(sim, from_box)
 		_sync_chest_component(sim, to_box)
 		SimPlayers.note(sim, p, "+%d %s" % [put, "explosive arrows" if is_exp else "arrows"])
@@ -455,20 +515,20 @@ static func _separate_drop_spot(sim: GameSim, origin: Vector2, preferred_offset:
 			return cand
 	return base_pos
 
-# Dragging a slot outside the hotbar/bag drops that stack onto the ground.
-# If the dropped item is a Bow with loaded normal and/or explosive arrows, each stack drops at a
-# clearly separated spot around the player so bow and arrows are easy to see and pick up.
-static func drop_slot(sim: GameSim, p, slot_idx: int) -> void:
+# Dragging a slot outside the hotbar/bag drops all or a chosen quantity (`amount`) onto the ground.
+# If the dropped item is a Bow (crafted or starter) with loaded normal and/or explosive arrows,
+# it always drops the whole bow and all its loaded arrows at clearly separated spots (loaded arrows cannot be split).
+static func drop_slot(sim: GameSim, p, slot_idx: int, amount: int = -1) -> void:
 	if p.state != 0 or slot_idx < 0 or slot_idx >= p.inv.size():
 		return
 	var s = p.inv[slot_idx]
 	if s == null:
 		return
-	p.inv[slot_idx] = null
-	var arrows_: int = loaded(s)
-	var exp_arrows_: int = loaded_explosive(s)
 	var origin: Vector2 = Vector2(p.pos)
-	if is_bow(s) and (arrows_ > 0 or exp_arrows_ > 0):
+	if is_any_bow(s):
+		p.inv[slot_idx] = null
+		var arrows_: int = loaded(s)
+		var exp_arrows_: int = loaded_explosive(s)
 		if arrows_ > 0 and exp_arrows_ > 0:
 			# Three clearly separated spots (triangle, ~40-56px apart, all within PICKUP_REACH).
 			player_drop(sim, _drop_spot(sim, origin, Vector2(0.0, -16.0)), s[0], s[1])
@@ -478,11 +538,21 @@ static func drop_slot(sim: GameSim, p, slot_idx: int) -> void:
 			# Two clearly separated spots (36px apart).
 			player_drop(sim, _drop_spot(sim, origin, Vector2(-18.0, 0.0)), s[0], s[1])
 			player_drop(sim, _drop_spot(sim, origin, Vector2(18.0, 0.0)), "arrow", arrows_)
-		else:
+		elif exp_arrows_ > 0:
 			player_drop(sim, _drop_spot(sim, origin, Vector2(-18.0, 0.0)), s[0], s[1])
 			player_drop(sim, _drop_spot(sim, origin, Vector2(18.0, 0.0)), "explosive_arrow", exp_arrows_)
+		else:
+			player_drop(sim, _separate_drop_spot(sim, origin, Vector2.ZERO), s[0], s[1])
 	else:
-		player_drop(sim, _separate_drop_spot(sim, origin, Vector2.ZERO), s[0], s[1])
+		var total: int = int(s[1])
+		var drop_n: int = total if amount <= 0 else mini(amount, total)
+		if drop_n <= 0:
+			return
+		if drop_n >= total:
+			p.inv[slot_idx] = null
+		else:
+			p.inv[slot_idx] = [s[0], total - drop_n]
+		player_drop(sim, _separate_drop_spot(sim, origin, Vector2.ZERO), s[0], drop_n)
 	SimSupplies.sync_rescue_components(sim)
 
 # Items dropped by players stay until someone picks them up with G.

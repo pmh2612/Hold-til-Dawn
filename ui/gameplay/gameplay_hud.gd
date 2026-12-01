@@ -217,6 +217,9 @@ func gameplay_right_click() -> void:
 		return
 	var me = main.snap.ps.get(main.my_id)
 	var slot = null if me == null else me[7][int(me[25])]
+	if slot != null and SimInventory.is_any_bow(slot):
+		main.act("toggle_bow_ammo", int(me[25]))
+		return
 	var use: bool = slot != null and SimTacticalItems.is_tactical_use(Cs.s(slot[0]))
 	main.act("use_item" if use else "use_healing_flask", main.get_global_mouse_position())
 

@@ -4,7 +4,8 @@ extends RefCounted
 # Part of GameSim (game_sim.gd); in the C# version this was src/ai/GameSim.Drops.cs.
 # Rules only: the match state lives on GameSim, passed in as `sim`.
 const DROP_TTL = 30.0
-static var DROPS = [[0.1, ["wood", "stone", "herb"], 1, 2], [0.15, ["bandage"], 1, 1], [0.2, ["titanium"], 2, 2]]
+# Only the 4 crafting resources may drop from enemies/bosses (wood, stone, herb, titanium); bandages never drop.
+static var DROPS = [[0.1, ["wood", "stone", "herb"], 1, 2], [0.15, ["wood", "stone", "herb"], 1, 2], [0.2, ["titanium"], 2, 2]]
 
 # constants shared with GameSim
 const BOSS = GameSim.BOSS
@@ -14,9 +15,11 @@ static func drop(sim: GameSim, e) -> void:
 	# summoned Grunts drop nothing (BAL-43)
 	if e.get("summon", false):
 		return
+	# Night 5 is the final night: enemies drop nothing since no more crafting is needed.
+	if sim.phase == "night" and int(sim.k) >= 5:
+		return
 	if e.type == BOSS:
 		add_drop(sim, e.pos, "titanium", 10)
-		add_drop(sim, e.pos + Vector2(0.6 * T, 0), "bandage", 3)
 		return
 	var d = DROPS[e.type]
 	if sim.rng.randf() < minf(1.0, d[0] * GameSim.DROP_MUL):

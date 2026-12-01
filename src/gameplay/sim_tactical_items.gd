@@ -38,7 +38,7 @@ static func is_tactical_use(id) -> bool:
 
 static func tactical_description(id) -> Variant:
 	if id == "explosive_arrow":
-		return ["Blast %d DMG | Radius %.1f | Slow %.1fs" % [int(EXPLOSIVE_ARROW_DAMAGE), EXPLOSIVE_ARROW_RADIUS, EXPLOSIVE_ARROW_SLOW], "Drag onto Bow to load (fires first)"]
+		return ["Blast %d DMG | Radius %.1f | Slow %.1fs" % [int(EXPLOSIVE_ARROW_DAMAGE), EXPLOSIVE_ARROW_RADIUS, EXPLOSIVE_ARROW_SLOW], "Drag onto any Bow to load | RMB: switch"]
 	if id == "long_spear":
 		return ["DMG %d | Reach %.1f | Pierces %d foes" % [int(GameSim.WEAPON_STATS["long_spear"][0]), float(GameSim.WEAPON_STATS["long_spear"][2]), LONG_SPEAR_TARGETS], "Line thrust — excels holding choke points"]
 	if id == "stun_maul":
