@@ -47,6 +47,9 @@ func _ready() -> void:
 	game.start_local()
 	var s: GameSim = game.sim
 	s.add_player(2, "Scout", 0)
+	s.add_player(3, "Healer", 2)
+	s.add_player(4, "Scout 4", 0)
+	s.add_player(5, "Healer 5", 2)
 	s.start_match()
 	game.front.hide()
 	game.menu_panel.hide()
@@ -148,6 +151,7 @@ func _ready() -> void:
 	check(game.local_pos.distance_to(before_pos) < 0.01 and not s.players[1].atk and not s.players[1].inter and not s.players[1].ent, "real held movement, mouse attack, E and F stay inactive while typing")
 	chat.entry.text = "Meet at the cave."
 	await capture("chat-text-preview")
+	check(not chat.panel.get_rect().intersects(Rect2(8, 144, 150, 184)), "compact chat does not cover any of the five teammate health bars")
 	allow_send()
 	Input.parse_input_event(key_event(KEY_ENTER))
 	Input.parse_input_event(key_event(KEY_ENTER, 0, false))
@@ -175,6 +179,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	check(chat.quick_open and chat.quick_buttons.size() == 8, "Z opens eight quick-chat options")
 	await capture("chat-quick-preview")
+	check(chat.quick_panel.size.y <= 106 and not chat.quick_panel.get_rect().intersects(Rect2(8, 144, 150, 184)), "compact quick chat fits below all five teammate health bars")
 	Input.parse_input_event(key_event(KEY_5))
 	Input.parse_input_event(key_event(KEY_5, 0, false))
 	await get_tree().process_frame

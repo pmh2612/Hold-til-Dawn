@@ -3,8 +3,8 @@ extends Control
 
 ## Native text input handles Unicode/IME; gameplay polls are gated separately in Main.move().
 const RECENT_SECONDS: float = 12.0
-const PAPER := Color.BLACK
-const MUTED := Color.BLACK
+const PAPER := Color("F2F4F7")
+const MUTED := Color("B9C1CC")
 const GOLD := Color("D9A94A")
 
 var main: Main
@@ -24,7 +24,6 @@ var entry := LineEdit.new()
 var send_button := Button.new()
 var quick_panel := PanelContainer.new()
 var quick_buttons: Array[Button] = []
-var footer := Label.new()
 var last_expanded: bool = false
 var last_recent: bool = false
 
@@ -37,9 +36,9 @@ func _init(host: Main) -> void:
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(panel)
-	panel.add_theme_stylebox_override("panel", text_only_style())
+	panel.add_theme_stylebox_override("panel", panel_style())
 	panel.add_child(column)
-	column.add_theme_constant_override("separation", 3)
+	column.add_theme_constant_override("separation", 2)
 	header.text = "TEAM CHAT"
 	header.add_theme_color_override("font_color", GOLD)
 	header.add_theme_font_size_override("font_size", 10)
@@ -47,7 +46,7 @@ func _ready() -> void:
 	column.add_child(header)
 	column.add_child(log_view)
 	log_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	log_view.custom_minimum_size.y = 32
+	log_view.custom_minimum_size.y = 28
 	log_view.bbcode_enabled = false
 	log_view.selection_enabled = true
 	log_view.scroll_following = true
@@ -63,8 +62,9 @@ func _ready() -> void:
 	entry.add_theme_font_size_override("font_size", 10)
 	for color_name in ["font_color", "font_selected_color", "font_uneditable_color", "font_placeholder_color", "caret_color"]:
 		entry.add_theme_color_override(color_name, PAPER)
+	entry.add_theme_color_override("font_placeholder_color", MUTED)
 	for state in ["normal", "focus", "read_only"]:
-		entry.add_theme_stylebox_override(state, text_only_style(3))
+		entry.add_theme_stylebox_override(state, text_only_style(2))
 	outline_text(entry)
 	input_row.add_child(entry)
 	send_button.text = "SEND"
@@ -75,13 +75,14 @@ func _ready() -> void:
 	send_button.pressed.connect(submit)
 	entry.text_changed.connect(func(_value: String): update_send_button())
 	entry.text_submitted.connect(func(_value: String): submit())
-	column.add_child(footer)
-	footer.text = "ENTER: send   ESC: close"
-	footer.add_theme_font_size_override("font_size", 9)
-	footer.add_theme_color_override("font_color", MUTED)
-	outline_text(footer)
 	build_quick_panel()
 	refresh_log()
+
+static func panel_style() -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color.BLACK
+	box.set_content_margin_all(4)
+	return box
 
 static func text_only_style(padding: int = 0) -> StyleBoxEmpty:
 	var box := StyleBoxEmpty.new()
@@ -94,35 +95,36 @@ static func outline_text(control: Control) -> void:
 
 static func text_only_button(button: Button) -> void:
 	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
-		button.add_theme_stylebox_override(state, text_only_style(3))
+		button.add_theme_stylebox_override(state, text_only_style(1))
 	for color_name in ["font_color", "font_pressed_color", "font_focus_color", "font_disabled_color"]:
 		button.add_theme_color_override(color_name, PAPER)
+	button.add_theme_color_override("font_disabled_color", MUTED)
 	button.add_theme_color_override("font_hover_color", GOLD)
 	outline_text(button)
 
 func build_quick_panel() -> void:
 	add_child(quick_panel)
-	quick_panel.add_theme_stylebox_override("panel", text_only_style())
+	quick_panel.add_theme_stylebox_override("panel", panel_style())
 	var rows := VBoxContainer.new()
-	rows.add_theme_constant_override("separation", 4)
+	rows.add_theme_constant_override("separation", 2)
 	quick_panel.add_child(rows)
 	var title := Label.new()
 	title.text = "QUICK CHAT"
-	title.add_theme_font_size_override("font_size", 13)
+	title.add_theme_font_size_override("font_size", 10)
 	title.add_theme_color_override("font_color", GOLD)
 	outline_text(title)
 	rows.add_child(title)
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 2)
+	grid.add_theme_constant_override("v_separation", 1)
 	rows.add_child(grid)
 	for i in SimChat.QUICK.size():
 		var button := Button.new()
 		button.text = "%d  %s" % [i + 1, SimChat.QUICK[i][1]]
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.custom_minimum_size = Vector2(0, 20)
+		button.custom_minimum_size = Vector2(0, 16)
 		button.focus_mode = Control.FOCUS_NONE
 		button.add_theme_font_size_override("font_size", 10)
 		button.add_theme_color_override("font_color", PAPER)
@@ -130,12 +132,6 @@ func build_quick_panel() -> void:
 		button.pressed.connect(func(): send_quick(i))
 		quick_buttons.append(button)
 		grid.add_child(button)
-	var hint := Label.new()
-	hint.text = "1-8 / CLICK: send   Z / ESC: close"
-	hint.add_theme_font_size_override("font_size", 9)
-	hint.add_theme_color_override("font_color", MUTED)
-	outline_text(hint)
-	rows.add_child(hint)
 
 func available() -> bool:
 	return main.my_id != 0 and main.snap.get("ph", "") in ["day", "dusk", "night"] and main.snap.get("ps", {}).has(main.my_id)
@@ -290,24 +286,25 @@ func update_layout() -> void:
 	var recent: bool = not history.is_empty() and now() < recent_until
 	visible = available() and not obstructed and (captures_input() or recent)
 	mouse_filter = Control.MOUSE_FILTER_STOP if captures_input() else Control.MOUSE_FILTER_IGNORE
-	var width_: float = minf(320, size.x - 24)
-	# Stay above the HP widgets; expanded history also fits below the teammate list.
-	var roster_bottom: float = 152 + main.snap.get("ps", {}).size() * 38
-	var height_: float = minf(184, maxf(96, size.y - 100 - roster_bottom)) if composing else 76
-	panel.position = Vector2(12, size.y - height_ - 100)
-	panel.size = Vector2(width_, height_)
+	var width_: float = minf(250, size.x - 24)
+	# The fifth teammate ends at y=328. Leave a gap above chat and below it for local HP.
+	var roster_bottom: float = 138 + main.snap.get("ps", {}).size() * 38
+	var free_height: float = size.y - 100 - roster_bottom - 6
 	panel.visible = composing or (recent and not quick_open)
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP if composing else Control.MOUSE_FILTER_IGNORE
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.visible = composing
 	input_row.visible = composing
-	footer.visible = composing
 	log_view.mouse_filter = Control.MOUSE_FILTER_STOP if composing else Control.MOUSE_FILTER_IGNORE
 	log_view.scroll_active = composing
 	log_view.selection_enabled = composing
+	var height_: float = minf(112, maxf(panel.get_combined_minimum_size().y, free_height)) if composing else 64
+	panel.size = Vector2(width_, height_)
+	panel.position = Vector2(12 if panel.size.y <= free_height else 166, size.y - panel.size.y - 100)
 	quick_panel.visible = quick_open
-	quick_panel.size = Vector2(minf(250, width_), quick_panel.get_combined_minimum_size().y)
-	quick_panel.position = Vector2(12, size.y - quick_panel.size.y - 100)
+	quick_panel.size = Vector2(width_, quick_panel.get_combined_minimum_size().y)
+	# On short windows, shift beside the roster rather than cover a teammate's health.
+	quick_panel.position = Vector2(12 if quick_panel.size.y <= free_height else 166, size.y - quick_panel.size.y - 100)
 	if composing != last_expanded or recent != last_recent:
 		last_expanded = composing
 		last_recent = recent
