@@ -93,6 +93,13 @@ func _style_box(win: bool) -> void:
 		%Back.add_theme_stylebox_override(st_name, btn_s)
 
 
+static func short_cause(win: bool, why: String) -> String:
+	var clean: String = why.strip_edges()
+	if clean != "":
+		return clean
+	return "Rescue complete" if win else "Beacon lost"
+
+
 func _process(delta: float) -> void:
 	if main == null:
 		return
@@ -106,7 +113,7 @@ func _process(delta: float) -> void:
 		row_nodes.clear()
 		return
 	var win: bool = bool(r[0])
-	cause_text = Cs.s(r[1])
+	cause_text = short_cause(win, Cs.s(r[1]))
 	night_num = int(r[2])
 	if not active:
 		active = true
@@ -117,7 +124,8 @@ func _process(delta: float) -> void:
 		_style_box(win)
 		%Title.text = "VICTORY" if win else "DEFEAT"
 		%Title.add_theme_color_override("font_color", Main.GOLD if win else Main.NEON_RED)
-		%Cause.text = "MISSION COMPLETE" if win else "BEACON LOST"
+		%Cause.text = cause_text
+		%Cause.add_theme_color_override("font_color", Color("F5E6C4") if win else Color("FFB0A8"))
 		%Night.text = "Night %d / 5" % [night_num]
 	elapsed += delta
 	var rows = []

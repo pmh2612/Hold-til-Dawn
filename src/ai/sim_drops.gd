@@ -19,7 +19,7 @@ static func drop(sim: GameSim, e) -> void:
 	if sim.phase == "night" and int(sim.k) >= 5:
 		return
 	if e.type == BOSS:
-		add_drop(sim, e.pos, "titanium", 10)
+		add_drop(sim, e.pos, "titanium", 15)
 		return
 	var d = DROPS[e.type]
 	if sim.rng.randf() < minf(1.0, d[0] * GameSim.DROP_MUL):

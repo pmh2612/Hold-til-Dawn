@@ -244,7 +244,7 @@ static func gen_nodes(sim: GameSim) -> void:
 		var centre: Vector2 = geometry.lm_at.get(site, IslandMap.by_id(site).pos)
 		var spread: float = 6 * T
 		var spot = null
-		for attempt in range(300):
+		for attempt in range(600):
 			var p: Vector2 = centre + Vector2.from_angle(sim.rng.randf() * TAU) * spread * sqrt(sim.rng.randf())
 			if geometry.in_expedition_aisle(p):
 				continue
@@ -271,6 +271,28 @@ static func gen_nodes(sim: GameSim) -> void:
 		# a crowded site: anywhere in the right zone
 		if spot == null: spot = rand_zone_point(sim, SAFE_D + 3 * T, ISLAND)
 		sim.nodes.append({"type": 3, "pos": spot, "amount": 5})
+	# Extra outer-island titanium outcrops scaled by team size so every player can craft endgame gear
+	# without dawn resource refills, while keeping the 5 salvage-site primary veins intact.
+	var outer_titanium: int = int((4 + 5 * sim.n0) * GameSim.NODE_MUL)
+	for i in range(outer_titanium):
+		var spot = null
+		for attempt in range(400):
+			var p: Vector2 = Vector2(sim.rng.randf_range(-ISLAND, ISLAND), sim.rng.randf_range(-ISLAND, ISLAND))
+			var wd: float = float(wall_dist(p))
+			if wd < float(SAFE_D) + 3 * T or wd > float(ISLAND) - 2 * T:
+				continue
+			if not IslandMap.on_grass(p, 1.5 * T) or in_door_lane(p) or SimPhases.near_pad(sim, p):
+				continue
+			if geometry.in_expedition_aisle(p) or geometry.in_compound_passage(p) or geometry.in_lookout_passage(p) or IslandMap.in_bridge_approach(p, T):
+				continue
+			if sim.world.in_cave_region(p, T) or Cs.has_point(sim.world.garden_bounds.grow(T), p) or Cs.has_point(sim.world.weather_room.grow(T), p):
+				continue
+			if sim.world.terrain_at(p, 0.5 * T) == 1 or sim.world.terrain_at(p, 0.5 * T) == 5 or Vector2(sim.world.resolve(p, T)).distance_to(p) > 0.01 or sim.nodes.any(func(n): return n.pos.distance_to(p) <= 2.5 * T):
+				continue
+			spot = p
+			break
+		if spot != null:
+			sim.nodes.append({"type": 3, "pos": spot, "amount": 5, "ambient": true})
 	# The visible forest, rocks and herbs use the same gathering rules as the original resource clusters.
 	sim.nodes.append_array(ambient)
 	sim.world.rebuild(sim.nodes, sim.towers)

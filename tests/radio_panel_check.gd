@@ -335,6 +335,7 @@ func check_inventory_upgrades(game: Main, p) -> void:
 	game.inventory.request_drop_slot(3)
 	check(not game.inventory.drop_prompt_open and p.inv[3] == null and s.drops.size() == 3, "dropping a loaded bow bypasses quantity prompt and drops whole bow + all arrows")
 	check(is_equal_approx(ResultScreen.INTRO_DURATION, 4.0), "Victory/Defeat intro animation is extended by +1s to 4.0s")
+	check(ResultScreen.short_cause(true, "Helicopter landed at pad A") == "Helicopter landed at pad A" and ResultScreen.short_cause(false, "Team wiped") == "Team wiped" and ResultScreen.short_cause(true, "") == "Rescue complete" and ResultScreen.short_cause(false, "") == "Beacon lost", "ResultScreen formats short English win/loss reasons for stats panel")
 	game.craft_open = false
 	refresh(game, p)
 	for slot in range(4):

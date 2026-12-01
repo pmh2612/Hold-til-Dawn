@@ -844,9 +844,9 @@ static func pick_node(sim, p, want_type: int = -1, near_base_only: bool = false)
 	var best: int = _scan_nodes(sim, p, taken, skip, now, want_type, near_base_only)
 	if best >= 0:
 		return best
-	# Second pass: relax near_base_only if no nearby node of want_type exists.
-	if near_base_only and want_type >= 0:
-		best = _scan_nodes(sim, p, taken, skip, now, want_type, false)
+	# Second pass: when staying near base (late in the day), gather any safe-zone resource instead of trekking far out.
+	if near_base_only:
+		best = _scan_nodes(sim, p, taken, skip, now, -1, true)
 		if best >= 0:
 			return best
 	# Third pass: any gatherable resource type the bot has bag room for (never stand idle).
@@ -867,10 +867,12 @@ static func _scan_nodes(sim, p, taken: Array, skip: Dictionary, now: float, only
 			continue
 		if sim.room(p, GameSim.RES[ntype]) <= 0:
 			continue
-		if near_base_only and float(SimWorld.wall_dist(nd.pos)) > 20.0 * T:
+		var wd: float = float(SimWorld.wall_dist(nd.pos))
+		if near_base_only and wd > 20.0 * T:
 			continue
 		var fav_bonus: float = 12.0 * T if (only_type < 0 and ntype == GATHER[p.role]) else 0.0
-		var s: float = float(p.pos.distance_to(nd.pos) - fav_bonus)
+		var base_bias: float = 0.55 * wd if (ntype == 3 and p.role != 0) else 0.0
+		var s: float = float(p.pos.distance_to(nd.pos)) + base_bias - fav_bonus
 		if s < best_s:
 			best_s = s
 			best = i

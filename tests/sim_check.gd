@@ -284,13 +284,13 @@ func check_mechanics() -> void:
 	self.check(s.drops.size() > 0 and s.drops.all(func(d): return d.item in ["wood", "stone", "herb", "titanium"]), "all regular enemies only drop wood, stone, herb or titanium (never bandage)")
 	s.drops.clear()
 	s.drop({"type": GameSim.BOSS, "pos": Vector2(0, 30 * 32)})
-	self.check(s.drops.size() == 1 and s.drops[0].item == "titanium" and int(s.drops[0].n) == 10, "boss drops titanium only and no bandage")
+	self.check(s.drops.size() == 1 and s.drops[0].item == "titanium" and int(s.drops[0].n) == 15, "boss drops 15 titanium only and no bandage")
 	var pick = s.players[2]
 	pick.pos = Vector2(0, 30 * 32)
 	self.run(s, 0.1)
 	self.check(s.count(pick, "titanium") == 0, "boss drop is not auto-collected by walking over it")
 	s.action(2, "pickup", 0)
-	self.check(s.count(pick, "titanium") == 10, "pressing G collects boss drop (+10 titanium)")
+	self.check(s.count(pick, "titanium") == 15, "pressing G collects boss drop (+15 titanium)")
 	s.drops.clear()
 	var saved_ph: String = s.phase
 	var saved_k: int = s.k

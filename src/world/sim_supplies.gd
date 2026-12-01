@@ -122,7 +122,7 @@ static func place_supplies(sim: GameSim) -> void:
 		SimInventory.add_to(c.slots, "wood", random.randi_range(4, 10))
 		SimInventory.add_to(c.slots, "stone", random.randi_range(3, 8))
 		SimInventory.add_to(c.slots, "herb", random.randi_range(2, 5))
-		SimInventory.add_to(c.slots, "titanium", random.randi_range(1, 3))
+		SimInventory.add_to(c.slots, "titanium", random.randi_range(3, 6))
 		# Named sites always get one support; scattered sites have a 35% chance. Eight slots suffice.
 		if i < 10 or random.randf() < 0.35:
 			SimInventory.add_to(c.slots, support[i % support.size()], 1)
