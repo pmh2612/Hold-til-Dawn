@@ -349,6 +349,7 @@ func _on_peer_connected(id: int) -> void:
 	var transport := multiplayer.multiplayer_peer as ENetMultiplayerPeer
 	var peer := transport.get_peer(id)
 	if peer == null:
+		transport.disconnect_peer(id)
 		return
 	_configure_enet_timeout(peer)
 	const WorkerScript = preload("res://match-worker.gd")
