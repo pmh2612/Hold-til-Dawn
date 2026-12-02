@@ -339,6 +339,11 @@ func _on_peer_left(id: int) -> void:
 	elif sim and multiplayer.is_server():
 		sim.remove_player(id)
 
+func _on_peer_connected(id: int) -> void:
+	if worker:
+		_configure_enet_timeout((multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(id))
+		worker.connected(id, Time.get_ticks_msec())
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
