@@ -9,8 +9,8 @@ class DrivenGame extends Main:
 	var decision_wait_ms := 0
 	var _wait_started_at := -1
 
-	func _move(_dt: float) -> void:
-		pass # The playtest driver submits the same authoritative input as the local player.
+	func move(_dt) -> void:
+		pass # The playtest driver submits the authoritative input itself.
 
 	func _physics_process(dt: float) -> void:
 		if decision_lockstep and sim != null and sim.bot_squad.decision_pending():
