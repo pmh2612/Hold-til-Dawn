@@ -89,7 +89,7 @@ static func assign_rescuers(sim) -> Dictionary:
 			if not h.bot and int(h.state) == 0 and h.get("revive_target") == v.id:
 				human_reviving = true
 				break
-		if human_reviving:
+		if human_reviving or assigned.values().has(v):
 			continue
 		var best_bot = null
 		var best_score: float = INF
@@ -117,7 +117,24 @@ static func assign_rescuers(sim) -> Dictionary:
 				best_score = score
 				best_bot = b
 		if best_bot != null:
-			assigned[best_bot.id] = v
+			var target = v
+			if sim.bot_squad == null and sim.bot_decision_policy.is_valid():
+				var options: Array = [v.id]
+				for other in victims:
+					if other.id == v.id or assigned.values().has(other):
+						continue
+					if sim.players.values().any(func(h): return not h.bot and int(h.state) == 0 and h.get("revive_target") == other.id):
+						continue
+					var reach: float = (200.0 if (int(other.state) == 2 or sim.phase == "day") else 25.0) * T
+					if Vector2(best_bot.pos).distance_to(Vector2(other.pos)) > reach:
+						continue
+					if int(other.state) == 2 and sim.count(best_bot, "revive") <= 0:
+						continue
+					if best_bot.get("replacement", false) and (SimWorld.wall_dist(other.pos) > GameSim.SAFE_D or (sim.phase == "night" and SimWorld.inside_base(other.pos, BODY))):
+						continue
+					options.append(other.id)
+				target = sim.players[choose_target(sim, best_bot, "rescue", options, v.id)]
+			assigned[best_bot.id] = target
 			used_bots[best_bot.id] = true
 	return assigned
 
