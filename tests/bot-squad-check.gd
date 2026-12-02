@@ -59,6 +59,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	_check_replacement_day()
 	var sim := GameSim.new()
 	sim.bot_squad = Squad.new()
 	var squad: RefCounted = sim.bot_squad
