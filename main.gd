@@ -101,7 +101,7 @@ var gen_flash = 0.0
 var door_flash = [0.0, 0.0, 0.0]
 var craft_open = false
 var deco = []
-var geometry = WorldGeometry.new()
+var geometry: WorldGeometry
 var camera_focus = Vector2.ZERO
 var camera_tp = -1
 var anim_state = {}
