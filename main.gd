@@ -825,7 +825,16 @@ func _unhandled_input(input_event) -> void:
 
 # --- hit feedback (derived from snapshot diffs, no extra network) -------
 func on_snap(d) -> void:
-	sound.from_snap(d)
+	var step: String = d.get("room", {}).get("timeout", "")
+	var previous_step: String = snap.get("room", {}).get("timeout", "")
+	if step != previous_step:
+		pause_menu.vote_choice = -1
+	if geometry == null:
+		geometry = WorldGeometry.for_prediction()
+	if headless_session:
+		geometry.rebuild(harvest_view.node_colliders(d.get("nodes", [])), d.get("tw", []).map(func(tw): return {"pos": tw[1]}), d.get("walls", []).map(func(w): return {"pos": w[0], "vert": w[1]}))
+	else:
+		sound.from_snap(d)
 	var same: bool = d.get("ph") == snap.get("ph") and d.get("k") == snap.get("k")
 	if same and d.ph in ["day", "dusk", "night"]:
 		var seen = {}
@@ -878,8 +887,18 @@ func on_snap(d) -> void:
 	prev_php.clear()
 	for id in d.get("ps", {}):
 		prev_php[id] = d.ps[id][3]
-	geometry.rebuild(harvest_view.node_colliders(d.get("nodes", [])), d.get("tw", []).map(func(tw): return {"pos": tw[1]}), d.get("walls", []).map(func(w): return {"pos": w[0], "vert": w[1]}))
-	if mine != null and (d.get("hit_reactions", {}).has(my_id) or snap.get("hit_reactions", {}).has(my_id)):
+	if not headless_session:
+		geometry.rebuild(harvest_view.node_colliders(d.get("nodes", [])), d.get("tw", []).map(func(tw): return {"pos": tw[1]}), d.get("walls", []).map(func(w): return {"pos": w[0], "vert": w[1]}))
+	if mine != null and (mine[15] != local_tp or not step.is_empty() or not previous_step.is_empty()):
+		var teleported: bool = mine[15] != local_tp
+		local_tp = mine[15]
+		local_pos = mine[2]
+		if teleported:
+			local_sim_prev = Vector2(mine[2])
+			local_sim_curr = Vector2(mine[2])
+			camera_tp = -1
+		pending_inputs.clear()
+	elif mine != null and (d.get("hit_reactions", {}).has(my_id) or snap.get("hit_reactions", {}).has(my_id)):
 		if sim == null or not local_sim_valid:
 			local_pos = mine[2]
 		pending_inputs.clear()
