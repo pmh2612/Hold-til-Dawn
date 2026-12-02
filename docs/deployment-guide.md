@@ -160,7 +160,7 @@ Optional local packaged smoke test, after building the service and importing the
 python3 tests/hosted-client-integration.py --release /absolute/output/<release-id>
 ```
 
-This uses the packaged service and worker PCK with the local Godot binary, not the bundled Linux executable.
+This uses the packaged service and worker PCK with the local Godot binary, not the bundled Linux executable. The local binary is a debug build, so `OS.is_debug_build()` is true and debug-only paths such as the `HTD_BOT_*` bot hooks stay enabled; the release export template is not tested by this command.
 
 ### 2. Provision the VM
 
