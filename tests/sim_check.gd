@@ -84,8 +84,31 @@ func check_vacancy_inventory() -> void:
 	self.check(not s.players.has(3) and s.drops.any(func(d): return d.item == "wood" and int(d.n) == 4 and d.player and d.pos == removed.pos),
 		"removal drops inventory through the player pickup path")
 
+func check_replay_doors() -> void:
+	var orders: Array = []
+	var consumed_seeded_rng := true
+	var s := GameSim.new()
+	s.add_player(1, "Eng", 2)
+	for run_index in 2:
+		self.check(s.start_match(37) == "", "seeded replay starts")
+		var order: Array = [s.active.duplicate()]
+		for night_index in range(2, 4):
+			s.k = night_index
+			var before: int = s.rng.state
+			s.dawn()
+			consumed_seeded_rng = consumed_seeded_rng and s.rng.state != before
+			order.append(s.active.duplicate())
+		orders.append(order)
+	self.check(orders[0] == orders[1] and consumed_seeded_rng,
+		"seed 37 replays three door orders using only match RNG")
+
 func run_checks() -> void:
 	var arguments = OS.get_cmdline_user_args()
+	if arguments.has("--replay-doors-only"):
+		check_replay_doors()
+		print("FAILED %d" % [fails] if fails else "ALL OK")
+		get_tree().quit(1 if fails else 0)
+		return
 	if arguments.has("--multiplayer-only"):
 		check_day_vote_feedback()
 		check_vacancy_inventory()
@@ -105,6 +128,7 @@ func run_checks() -> void:
 		check_bots()
 	if not arguments.has("--progression-only"):
 		check_items()
+		check_replay_doors()
 		check_day_vote_feedback()
 		check_vacancy_inventory()
 	if not arguments.has("--progression-only"):
