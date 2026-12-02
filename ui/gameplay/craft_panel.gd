@@ -431,7 +431,7 @@ func draw_craft_card(c, me, i: int, card: Rect2, mouse: Vector2, busy: int) -> v
 		x += each
 	if locked:
 		c.draw_rect(card, Color(0, 0, 0, 0.45))
-		main.text(c, Vector2(card.position.x, card.position.y + 36), "LOCKED", 11, Color(1, 1, 1, 0.7), 1, card.size.x, true)
+		main.text(c, Vector2(card.position.x, card.position.y + 36), craft_unlock_hint(int(r[2])).to_upper(), 9, Color(1, 1, 1, 0.7), 1, card.size.x, true)
 	if busy == i:
 		var f: float = clampf(float(me[27]), 0.0, 1.0)
 		c.draw_rect(Rect2(card.position.x, card.end.y - 4, card.size.x * f, 4), GOLD)
