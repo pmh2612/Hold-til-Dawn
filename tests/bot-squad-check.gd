@@ -34,7 +34,7 @@ func _run() -> void:
 	_check(squad.metrics.get("chests_opened", 0) > 0, "A bot gathers, crafts a key and opens a real chest while the Scout stands still")
 	_check(sim.count(engineer, "wood") >= 8, "Engineer prepares a wood reserve using real gathering")
 	for i in sim.rescue_components.size():
-		sim.rescue_components[i] = 1
+		sim.radio_parts_placed[i] = 1
 	for step in 60 * 40:
 		sim.tick(1.0 / 60.0)
 		if sim.radio_built:
@@ -47,15 +47,17 @@ func _run() -> void:
 	sim.night()
 	sim.active = [0, 1]
 	sim.doors[0] = 210.0
-	sim.set_count(engineer, "wood", 10)
+	sim.set_count(engineer, "repair_kit", 1)
 	sim.teleport(engineer, GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * GameSim.T)
 	sim.teleport(healer, GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 2.0 * GameSim.T)
 	sim.enemies.clear()
 	var before: float = sim.doors[0]
-	for step in 60 * 2:
+	var covered := false
+	for step in 60 * 4:
 		sim.tick(1.0 / 60.0)
-	_check(sim.doors[0] > before and engineer.door_wood_used > 0, "Assigned engineer repairs the damaged gate and spends real wood")
-	_check(squad.jobs[healer.id].kind == "cover", "The second bot covers the repair")
+		covered = covered or (engineer.repair_kit_t > 0 and squad.jobs.get(healer.id, {}).get("kind") == "cover")
+	_check(sim.doors[0] > before and sim.count(engineer, "repair_kit") == 0, "Assigned Engineer repairs the damaged gate and spends a real kit")
+	_check(covered, "The second bot covers the repair")
 	sim.k = 2
 	sim.night()
 	var night_context: Dictionary = squad.match_context(sim)
