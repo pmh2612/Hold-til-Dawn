@@ -386,6 +386,10 @@ func _on_admission_challenge(room: String, generation: String, challenge: String
 	proof_sent = true
 	c_admission_prove.rpc_id(1, proof.hex_encode())
 
+@rpc("authority", "call_remote", "reliable")
+func s_admission_challenge(room: String, generation: String, challenge: String) -> void:
+	_on_admission_challenge(room, generation, challenge)
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
