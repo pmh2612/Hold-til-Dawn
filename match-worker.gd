@@ -286,14 +286,41 @@ static func _attempt_expired(attempt: Dictionary, now: int) -> bool:
 	return now >= attempt.until or now >= attempt.get("ticket_until", attempt.until)
 
 
+static func _address_key(address: String) -> String:
+	if not address.contains(":"):
+		return address
+	var ip := address.get_slice("%", 0)
+	if ip.contains("."):
+		var ipv4_start := ip.rfind(":") + 1
+		var octets := ip.substr(ipv4_start).split(".")
+		if octets.size() != 4:
+			return ip
+		ip = ip.left(ipv4_start) + "%x:%x" % [
+			(octets[0].to_int() << 8) | octets[1].to_int(), (octets[2].to_int() << 8) | octets[3].to_int()]
+	var halves := ip.split("::", true, 1)
+	var groups := halves[0].split(":", false)
+	if halves.size() == 2:
+		var tail := halves[1].split(":", false)
+		for i in range(8 - groups.size() - tail.size()):
+			groups.append("0")
+		groups.append_array(tail)
+	if groups.size() != 8:
+		return ip
+	var words := Array(groups).map(func(group: String) -> int: return group.hex_to_int())
+	if words.slice(0, 6) == [0, 0, 0, 0, 0, 0xffff]:
+		return "%d.%d.%d.%d" % [words[6] >> 8, words[6] & 255, words[7] >> 8, words[7] & 255]
+	return "%x:%x:%x:%x" % words.slice(0, 4)
+
+
 func connected(peer: int, now: int, address: String = "") -> bool:
 	if admitted.has(peer) or attempts.has(peer):
 		return false
-	if not address.is_empty():
-		var pending := attempts.values().filter(func(attempt): return attempt.address == address and not _attempt_expired(attempt, now)).size()
+	var address_key := _address_key(address)
+	if not address_key.is_empty():
+		var pending := attempts.values().filter(func(attempt): return attempt.address_key == address_key and not _attempt_expired(attempt, now)).size()
 		if pending >= MAX_UNADMITTED_PER_ADDRESS:
 			return false
-	attempts[peer] = {"until": now + HANDSHAKE_MS, "address": address}
+	attempts[peer] = {"until": now + HANDSHAKE_MS, "address_key": address_key}
 	return true
 
 
