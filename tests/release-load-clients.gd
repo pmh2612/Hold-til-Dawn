@@ -21,10 +21,9 @@ class Client extends "res://main.gd":
 
 	func _ready() -> void:
 		super._ready()
-		role_opt = OptionButton.new()
-		add_child(role_opt)
-		for label in ["Scout", "Healer", "Engineer"]:
-			role_opt.add_item(label)
+		if role_opt.item_count == 0:
+			for label in GameSim.ROLES:
+				role_opt.add_item(label)
 		role_opt.select(role)
 		directory_opened_at = Time.get_ticks_msec()
 		_open_directory()
@@ -72,14 +71,14 @@ class Client extends "res://main.gd":
 		if input_times.has(worker_ack):
 			input_rtt.append(now - input_times[worker_ack])
 			input_times.erase(worker_ack)
-		if flasks_at > 0.0 and data.ps[my_id][10] < flask_count:
+		if flasks_at > 0.0 and InventoryUi.carried(data.ps[my_id], "healing_flask") < flask_count:
 			action_ms.append(now - flasks_at)
 			flasks_at = 0.0
 
-	func flask() -> void:
-		flask_count = snap.ps[my_id][10]
+	func throw_healing_flask() -> void:
+		flask_count = InventoryUi.carried(snap.ps[my_id], "healing_flask")
 		flasks_at = Time.get_unix_time_from_system() * 1000.0
-		_act("flask", snap.ps[my_id][2])
+		_act("use_healing_flask", snap.ps[my_id][2])
 
 
 var directory := OS.get_environment("HTD_TEST_DIR")
@@ -191,7 +190,7 @@ func _run() -> void:
 	for action in 3:
 		await create_timer(duration / 4.0).timeout
 		for crew in crews:
-			crew[1].flask()
+			crew[1].throw_healing_flask()
 	await create_timer(duration / 4.0).timeout
 	var result := {}
 	for crew in crews:
@@ -216,14 +215,14 @@ func _run() -> void:
 
 func _recovery(crews: Array, observer: Client) -> void:
 	var before: float = crews[0][0].snap.t
-	var seeds := crews.map(func(crew): return crew[0].snap.seed)
+	var match_ids := crews.map(func(crew): return crew[0].snap.match_id)
 	_write("restart", true)
 	await _wait_for("manager restarted", func(): return FileAccess.file_exists(directory + "/restarted"))
 	observer._open_directory()
 	await _wait_for("all playing rooms recovered", func(): return observer.directory.rooms.size() == 3 and 		observer.directory.rooms.values().all(func(room): return room.humans == 5 and room.state == "playing"))
-	assert(crews[0][0].snap.t < before and crews.map(func(crew): return crew[0].snap.seed) == seeds)
+	assert(crews[0][0].snap.t < before and crews.map(func(crew): return crew[0].snap.match_id) == match_ids)
 	assert(observer.directory.create_code == "server_full")
-	print("Lobby crash/restart recovered three active rooms with unchanged seeds and full occupancy")
+	print("Lobby crash/restart recovered three active rooms with unchanged match IDs and full occupancy")
 	_write("drain", true)
 	await _wait_for("draining listing", func(): return observer.directory.create_code == "server_draining")
 	assert(not observer.directory.create_available and crews.all(func(crew): return _state(crew[0], "playing")))
@@ -274,11 +273,11 @@ func _recovery(crews: Array, observer: Client) -> void:
 		member._act("ready", true)
 	await _wait_for("rematch crew is ready", func(): return crew[1].snap.room.ready.size() == 3)
 	crew[1]._act("start")
-	await _wait_for("rematch seed reaches all clients", func():
-		return crew.slice(1, 4).all(func(client): return _state(client, "playing") and client.snap.seed == crew[1].snap.seed)
+	await _wait_for("rematch match ID reaches all clients", func():
+		return crew.slice(1, 4).all(func(client): return _state(client, "playing") and int(client.snap.match_id) != 0 and client.snap.match_id == crew[1].snap.match_id)
 	)
-	assert(crew[1].snap.seed != seeds[1])
-	print("Voted End, return to crew, and shared new seed passed")
+	assert(crew[1].snap.match_id != match_ids[1])
+	print("Voted End, return to crew, and shared new match ID passed")
 	var stranded: Client = crews[2][0]
 	var survivor: Client = crews[2][1]
 	_write("blackhole", stranded.proxy_base + stranded.port - 7778)

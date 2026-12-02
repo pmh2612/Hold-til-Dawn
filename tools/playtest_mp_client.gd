@@ -8,8 +8,8 @@ var sent_ready := false
 
 func _ready() -> void:
 	super._ready()
-	if name_edit != null:
-		name_edit.text = client_name
+	if front_end.name_edit != null:
+		front_end.name_edit.text = client_name
 	if role_opt != null:
 		role_opt.selected = client_role
 	_join()
