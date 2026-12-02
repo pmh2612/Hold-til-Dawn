@@ -212,7 +212,8 @@ func escape_key() -> void:
 	pause_menu.escape_key()
 
 func result_without_winner() -> bool:
-	return snap.get("ph", "") == "result" and snap.get("result", "") == "no_winner"
+	var result = snap.get("result")
+	return snap.get("ph", "") == "result" and result is String and result == "no_winner"
 
 func result_triple() -> Array:
 	var data = snap.get("result_info", snap.get("result"))
