@@ -261,6 +261,10 @@ func _worker_disconnected() -> void:
 	else:
 		_back_to_menu("Connection to the match worker lost")
 
+func _exit_tree() -> void:
+	if directory:
+		directory.close()
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
