@@ -270,12 +270,50 @@ func start_local() -> void:
 
 func back_to_menu(why) -> void:
 	chat_ui.reset()
+	var was_admitted: bool = connection >= Connection.ADMITTED
+	if directory:
+		directory.cancel_request()
+	connection = Connection.DIRECTORY
+	solo = false
+	admission.clear()
+	admission_deadline = 0
+	worker_linked = false
+	proof_sent = false
+	last_worker_packet = 0
+	last_worker_ack = 0
+	worker_ack = 0
+	if multiplayer.multiplayer_peer:
+		multiplayer.multiplayer_peer.close()
+	multiplayer.multiplayer_peer = null
 	sim = null
+	if bot_door_policy:
+		bot_door_policy.queue_free()
+		bot_door_policy = null
 	snap = {}
 	my_id = 0
+	local_tp = -1
+	camera_tp = -1
+	local_sim_valid = false
+	react_prev.clear()
+	react_curr.clear()
+	exploration_chests.bag_exploration_chest = -1
+	send_acc = 0.0
 	pending_inputs.clear()
 	input_sequence = 0
-	status.text = why
+	pause_menu.vote_choice = -1
+	craft_open = false
+	inventory.close_bag()
+	inventory.close_drop_prompt()
+	inventory.cancel_hotbar_drag()
+	minimap.map_big = false
+	pause_menu.paused = false
+	inventory.drag_from = null
+	build_menu.close_build()
+	for history in [shown_p, shown_e, prev_hp, prev_php, prev_pos, flash, cmove, anim_state, popups, fx]:
+		history.clear()
+	_set_notice(why)
+	if directory_open and was_admitted and directory:
+		directory.refresh()
 
 func act(kind, arg = null) -> void:
 	if arg == null: arg = 0
