@@ -31,6 +31,7 @@ func _initialize() -> void:
 	_check_chest_snapshots()
 	_check_timeout_paths()
 	_check_stalled_input()
+	_check_pause_budget()
 	_check_resume_interactions()
 	_check_replacement()
 	_check_five_night_transitions()
@@ -629,6 +630,60 @@ func _check_stalled_input() -> void:
 	multiple.receive_input(4, 1, 12100)
 	check(multiple.update_game(0, 12100) == [2, 3] and multiple.vacancies.size() == 2 and multiple.timeout == "continue",
 		"all simultaneously stalled peers enter the same departure vote")
+
+
+func _check_pause_budget() -> void:
+	for cycles in [4, 5]:
+		var w := _worker()
+		_join(w, 2)
+		_join(w, 3)
+		_ready_all(w)
+		w.action(2, "start", 0)
+		for cycle in range(cycles):
+			var start := 4900 * cycle
+			w.receive_input(2, cycle + 1, start)
+			for now in range(start + 100, start + 4900, 100):
+				w.receive_input(3, now, now)
+				w.update_game(0, now)
+			check(w.connection_paused and w.admitted.has(2), "each stall below the remaining budget pauses play")
+			var finish := start + 4900
+			w.receive_input(3, finish, finish)
+			if cycle == 4:
+				check(w.update_game(0, finish) == [2] and w.timeout == "continue" and w.vacancies.has(2),
+					"twenty seconds of cumulative silence opens the departure vote")
+			else:
+				check(w.update_game(0, finish).is_empty(), "the peer stays connected while under budget")
+				w.receive_input(2, cycle + 2, finish)
+				w.update_game(0, finish)
+				check(not w.connection_paused, "a fresh input between stalls resumes play")
+		if cycles == 4:
+			w.sim.end_without_winner("Result")
+			w.update_game(10, 30000)
+			_ready_all(w)
+			w.action(2, "start", 0, 30000)
+			for now in range(30500, 34901, 500):
+				w.receive_input(3, now, now)
+				w.update_game(0, now)
+			w.receive_input(3, 34900, 34900)
+			check(w.update_game(0, 34900).is_empty() and w.connection_paused,
+				"a rematch restores the entire pause budget")
+
+	var w := _worker()
+	_join(w, 2)
+	_join(w, 3)
+	_ready_all(w)
+	w.action(2, "start", 0)
+	for cycle in range(6):
+		var start := cycle * 5000
+		var silent := w.update_game(0, start + 4900)
+		check(silent.is_empty() and w.connection_paused, "an all-peer stall pauses without charging either peer")
+		w.receive_input(2, cycle + 1, start + 5000)
+		w.receive_input(3, cycle + 1, start + 5000)
+		w.update_game(0, start + 5000)
+	for now in range(30500, 33001, 500):
+		w.receive_input(3, now, now)
+		w.update_game(0, now)
+	check(w.connection_paused and w.admitted.size() == 2, "an honest three-second stall still pauses after shared stalls")
 
 
 func _check_replacement() -> void:
