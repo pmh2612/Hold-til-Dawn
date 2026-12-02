@@ -205,6 +205,12 @@ func _lobby_ui() -> void:
 func _on_snap(data: Dictionary) -> void:
 	self.on_snap(data)
 
+func _move(dt: float) -> void:
+	self.move(dt)
+
+func escape_key() -> void:
+	pause_menu.escape_key()
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
