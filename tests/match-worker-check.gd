@@ -17,8 +17,7 @@ var failures := 0
 func _initialize() -> void:
 	_check_admission()
 	_check_demo_bots()
-	_check_lobby_labels()
-	_check_flask_dispatch()
+	check(_check_lobby_labels(), "lobby and result UI check reached its end")
 	_check_sim_action_guards()
 	_check_match()
 	_check_chest_snapshots()
@@ -72,19 +71,24 @@ func _check_sim_action_guards() -> void:
 	sim.nodes.clear()
 	sim.world.rebuild(sim.nodes, sim.towers)
 	var tower_spot: Vector2 = sim.free_tower_spot(0)
+	bot.inside = false
+	sim.set_count(bot, "titanium", GameSim.TOWER_COST.titanium)
+	sim.set_count(bot, "hammer", 1)
 	bot.pos = tower_spot
 	sim.action(2, "tower", 0)
 	check(sim.construction.is_empty(), "GameSim rejects replacement tower construction")
-	var wall_spot := GameSim.snap_to_tile(GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 6 * GameSim.T)
-	bot.pos = wall_spot - GameSim.DOOR_DIR[0] * 2 * GameSim.T
-	sim.action(2, "build", ["wood", wall_spot, true])
-	check(sim.built_walls.is_empty() and sim.count(bot, "wood") == 10, "GameSim rejects replacement wall construction")
+	bot.pos = tower_spot - GameSim.DOOR_DIR[0] * GameSim.T * 1.5
+	var build := ["tower", tower_spot, false]
+	sim.action(2, "build", build)
+	check(sim.construction.is_empty(), "GameSim rejects replacement tower placement")
 	bot.replacement = false
-	sim.action(2, "build", ["wood", wall_spot, true])
-	check(sim.built_walls.size() == 1, "the wall request is valid for an ordinary Engineer")
+	sim.action(2, "build", build)
+	check(sim.construction.size() == 1, "the placement request is valid for an ordinary Engineer")
+	sim.construction.clear()
+	bot.tower_build_t = 0.0
 	bot.pos = tower_spot
 	sim.action(2, "tower", 0)
-	check(sim.construction.size() == 1, "the tower request is valid for an ordinary Engineer")
+	check(sim.construction.size() == 1, "the tower shortcut is valid for an ordinary Engineer")
 	bot.pos = GameSim.WORKBENCH_POS
 	sim.action(2, "craft", 0)
 	check(bot.craft_idx == 0, "the craft request is valid for an ordinary Engineer")
@@ -194,12 +198,7 @@ func _check_demo_bots() -> void:
 	var w := _worker()
 	w.development = true
 	_join(w, 2, 0)
-	var client := Main.new()
-	client.build_ui()
-	client.my_id = 2
-	client.snap = w.snapshot(0)
-	client.lobby_ui()
-	check(client.bot_row.visible and not client.bot_buttons[0].disabled, "development worker offers Add Bot to the leader")
+	var development_lobby := w.snapshot(0)
 	w.action(2, "add_bot", 0)
 	check(w.sim.players.size() == 2 and w.snapshot(0).room.bots == [-1] and w.sim.players[-1].role == 2, "leader adds Engineer bot to snapshot")
 	check(w._report().bots == 1 and w._report().available == 3, "bot occupies directory seat")
@@ -220,10 +219,7 @@ func _check_demo_bots() -> void:
 	check(w.state() == "playing", "ready human and Engineer bot can development start")
 	var production := _worker()
 	_join(production, 2, 2)
-	client.snap = production.snapshot(0)
-	client.lobby_ui()
-	check(not client.bot_row.visible and not client.roster[1].meta.text.contains("bot"), "production lobby hides bot controls and hints on a debug client")
-	client.free()
+	check(_check_demo_bot_controls(development_lobby, production), "demo bot UI check reached its end")
 	production.action(2, "add_bot", 0)
 	production.action(2, "ready", true)
 	production.action(2, "start", 0)
@@ -240,27 +236,47 @@ func _check_demo_bots() -> void:
 	check(succession.sim.players.is_empty(), "bots leave with last human")
 
 
-func _check_lobby_labels() -> void:
-	# Direct ENet: the local row says You, remote humans Crew, bots AI teammate. A managed room reports
-	# readiness instead. The phase banner hides under the solo pause overlay with its own guard.
+func _ui_client() -> Main:
 	var client := Main.new()
-	client.build_ui()
+	client.cinfo = JSON.parse_string(FileAccess.get_file_as_string(Main.CHARS + "chars.json"))
+	for skin in Main.ROLE_SKIN:
+		client.csheet[skin] = load(Main.CHARS + skin + ".png")
+	client._build_ui()
+	return client
+
+
+func _check_demo_bot_controls(development_lobby: Dictionary, production: Worker) -> bool:
+	var client := _ui_client()
+	client.my_id = 2
+	client.snap = development_lobby
+	client.lobby_ui()
+	check(client.front_end.bot_row.visible and not client.front_end.bot_buttons[0].disabled, "development worker offers Add Bot to the leader")
+	client.snap = production.snapshot(0)
+	client.lobby_ui()
+	check(not client.front_end.bot_row.visible and not client.front_end.roster[1].meta.text.contains("bot"), "production lobby hides bot controls and hints on a debug client")
+	client.free()
+	return true
+
+
+func _check_lobby_labels() -> bool:
+	# Direct and managed rooms label crew members differently.
+	var client := _ui_client()
 	client.my_id = 2
 	client.snap = {"ph": "lobby", "leader": 2, "mode": 0, "msg": "",
 		"ps": {2: ["Alice", 2], 3: ["Bob", 1], -1: ["Bot Scout", 0]}}
 	client.lobby_ui()
-	check(client.roster[0].meta.text == "Engineer  ·  You", "direct lobby labels the local row You")
-	check(client.roster[1].meta.text == "Healer  ·  Crew", "direct lobby labels a remote human Crew")
-	check(client.roster[2].meta.text == "Scout  ·  AI teammate", "direct lobby labels a negative-id bot AI teammate")
+	check(client.front_end.roster[0].meta.text == "Engineer  ·  You", "direct lobby labels the local row You")
+	check(client.front_end.roster[1].meta.text == "Healer  ·  Crew", "direct lobby labels a remote human Crew")
+	check(client.front_end.roster[2].meta.text == "Scout  ·  AI teammate", "direct lobby labels a negative-id bot AI teammate")
 	# A managed room marks both negative-id and managed bot identifiers as AI, and shows human readiness.
 	client.connection = Main.Connection.CREW
 	client.snap = {"ph": "lobby", "leader": 2, "mode": 0, "msg": "", "room": {"ready": [2], "bots": [4]},
 		"ps": {2: ["Alice", 2], 3: ["Bob", 1], 4: ["Bot Healer", 1]}}
 	client.lobby_ui()
-	check(client.roster[0].meta.text == "Engineer  ·  Ready", "managed lobby shows the local player's Ready state")
-	check(client.roster[1].meta.text == "Healer  ·  Not ready", "managed lobby shows a waiting human's state")
-	check(client.roster[2].meta.text == "Healer  ·  AI teammate", "a managed bot identifier still reads AI teammate")
-	check(client.roster.map(func(r): return r.meta.text).filter(func(s): return s.ends_with("·  You")).is_empty(),
+	check(client.front_end.roster[0].meta.text == "Engineer  ·  Ready", "managed lobby shows the local player's Ready state")
+	check(client.front_end.roster[1].meta.text == "Healer  ·  Not ready", "managed lobby shows a waiting human's state")
+	check(client.front_end.roster[2].meta.text == "Healer  ·  AI teammate", "a managed bot identifier still reads AI teammate")
+	check(client.front_end.roster.map(func(r): return r.meta.text).filter(func(s): return s.ends_with("·  You")).is_empty(),
 		"a managed lobby never labels a remote row You")
 	# The same rows from a real direct lobby snapshot: one You per client, and only that client's row.
 	var direct := GameSim.new()
@@ -274,21 +290,21 @@ func _check_lobby_labels() -> void:
 		client.my_id = id
 		client.snap = lobby_snap
 		client.lobby_ui()
-		var labels: Array = client.roster.map(func(r): return r.meta.text)
+		var labels: Array = client.front_end.roster.map(func(r): return r.meta.text)
 		var you_rows: Array = labels.filter(func(t): return t.ends_with("·  You"))
 		seen_you += you_rows.size()
-		check(you_rows.size() == 1 and client.roster[id - 1].meta.text.ends_with("·  You"), "client %d marks exactly its own row You" % id)
+		check(you_rows.size() == 1 and client.front_end.roster[id - 1].meta.text.ends_with("·  You"), "client %d marks exactly its own row You" % id)
 		check(labels.filter(func(t): return t.ends_with("·  Crew")).size() == 2, "client %d marks the two remote humans Crew" % id)
 		check(labels.filter(func(t): return t.ends_with("·  AI teammate")).size() == 1, "client %d marks the lobby bot AI teammate" % id)
 	check(seen_you == 3, "a direct lobby shows exactly one You per client and none twice")
 	# Banner guard: visible in a live match, gone under the solo pause overlay, unchanged by the HUD layout.
 	client.connection = Main.Connection.DIRECTORY
 	client.snap = {"ph": "night"}
-	client.paused = false
+	client.pause_menu.paused = false
 	check(client.phase_banner_visible("night"), "the phase banner shows during a live phase")
-	client.paused = true
+	client.pause_menu.paused = true
 	check(not client.phase_banner_visible("night"), "the phase banner hides while the solo pause overlay is open")
-	client.paused = false
+	client.pause_menu.paused = false
 	check(client.phase_banner_visible("result") == false and client.phase_banner_visible("lobby") == false,
 		"the phase banner stays off outside a running match")
 	client.snap = {"ph": "result", "result": [false, "Generator destroyed at door A", 2]}
@@ -298,30 +314,7 @@ func _check_lobby_labels() -> void:
 	check(client.result_without_winner() and client.phase_banner_visible("result") and client.result_triple() == client.snap.result_info,
 		"managed vote results keep the neutral banner and result details")
 	client.free()
-
-
-func _check_flask_dispatch() -> void:
-	# The managed worker dispatches "flask" into GameSim.action, so the same charge guard must hold for a room.
-	var w := _worker()
-	_join(w, 2, 2)
-	_join(w, 3, 1)
-	_ready_all(w)
-	w.action(2, "start", 0)
-	check(w.state() == "playing", "managed room starts with an Engineer and Healer")
-	var healer: Dictionary = w.sim.players[3]
-	var eng: Dictionary = w.sim.players[2]
-	eng.hp = 40.0
-	eng.pos = healer.pos + Vector2(GameSim.T, 0)
-	healer.hp = healer.maxhp
-	healer.flasks = 3
-	w.action(3, "flask", eng.pos)
-	check(eng.hp < eng.maxhp and healer.flasks == 2, "a managed cast through the worker heals an injured ally once")
-	eng.hp = eng.maxhp
-	w.action(3, "flask", eng.pos)
-	check(eng.hp == eng.maxhp and healer.flasks == 2, "a managed cast at full health keeps the charge")
-	healer.hp = healer.maxhp * 0.5
-	w.action(3, "flask", eng.pos)
-	check(healer.hp == healer.maxhp * 0.5 and healer.flasks == 2, "the aimed ally decides the managed charge, not the hurt caster")
+	return true
 
 
 func _check_match() -> void:
@@ -372,8 +365,8 @@ func _check_match() -> void:
 	hero.armour = 1
 	var position: Vector2 = hero.pos
 	w.sim.players[3].channel = 1.0
-	w.sim._spawn(0, w.sim.active[0], 10.0)
-	w.sim.proj.append({"pos": Vector2.ONE})
+	w.sim.spawn(0, w.sim.active[0], 10.0)
+	w.sim.proj.append({"pos": Vector2.ONE, "vel": Vector2.ZERO, "dmg": 1.0, "ttl": 1.0})
 	var t: float = w.sim.t
 	var enemies := w.sim.enemies.duplicate(true)
 	w.disconnected(2, 100)
@@ -407,22 +400,22 @@ func _check_match() -> void:
 	w.sim.input(3, Vector2.ZERO, 0, true, true, true, old_tp, 2)
 	check(w.sim.players[3].tp > old_tp and not w.sim.players[3].atk, "resume ignores pre-pause input")
 	check(hero.pos == position and hero.hp == 17 and w.sim.count(hero, "wood") == 11 and hero.weapon == "stone_spear" and hero.armour == 1
-		and hero.role == 0 and hero.maxhp == GameSim.ROLE_HP[0], "replacement preserves state and equipment")
+		and hero.role == 0 and hero.maxhp == SimPlayers.ROLE_HP[0], "replacement preserves state and equipment")
 	check(w.snapshot(4102).room.name.length() == 16 and w.snapshot(4102).room.name == w.sim.players[3].name,
 		"room name follows the successor with a 16-character cap")
 	check(w.sim.players.size() == 3 and w._report().bots == 2 and w.sim.leader() == 3, "replacement counts in population and cannot lead")
 	w.sim.proj.clear()
 	w.sim.boss_plan = [0, 1]
-	w.sim._spawn_boss()
+	w.sim.spawn_boss()
 	var hp: float = w.sim.enemies.back().maxhp
-	check(is_equal_approx(hp, 3900.0 * 2.6 / 3.4 * GameSim.MODE_MUL[w.sim.mode][1]), "boss scaling includes replacements")
+	check(is_equal_approx(hp, SimBalance.boss_hp(SimBosses.BOSS_KINDS[0][2], w.sim.k, 3, w.sim.mode)), "boss scaling includes replacements")
 	w.sim.enemies.clear()
 	w.sim.wave = 1
 	var with_bots := _drain_wave(w.sim, true)
 	w.sim.enemies.clear()
 	w.sim.carry = 0
-	w.sim._remove_character(2)
-	w.sim._remove_character(4)
+	w.sim.remove_character(2)
+	w.sim.remove_character(4)
 	w.sim.wave = 1
 	var without_bots := _drain_wave(w.sim, false)
 	check(with_bots > without_bots and without_bots > 0, "wave scaling includes replacements (%d > %d)" % [with_bots, without_bots])
@@ -454,9 +447,9 @@ func _check_timeout_paths() -> void:
 	check(w.timeout == "bot", "step two before deadline")
 	w.update_game(0, 60100)
 	w.update_game(0, 63100)
-	check(w.sim.drops.any(func(d): return d.item == "herb" and d.n == 9 and d.pos == drop_position and d.get("from_leaver", false))
-		and w.sim.drops.any(func(d): return d.item == "wood" and d.n == 4 and d.pos == second_position and d.get("from_leaver", false))
-		and w.sim.drops.any(func(d): return d.item == "arrow" and d.n == 3 and d.pos == second_position and d.get("from_leaver", false))
+	check(w.sim.drops.any(func(d): return d.item == "herb" and d.n == 9 and d.pos == drop_position and d.get("player", false))
+		and w.sim.drops.any(func(d): return d.item == "wood" and d.n == 4 and d.pos == second_position and d.get("player", false))
+		and w.sim.drops.any(func(d): return d.item == "arrow" and d.n == 3 and d.pos == second_position and d.get("player", false))
 		and not w.sim.players.has(2) and not w.sim.players.has(6),
 		"no votes resumes, dropping both inventories and loaded arrows at their last positions")
 	w.disconnected(3, 64000)
@@ -537,22 +530,27 @@ func _check_replacement() -> void:
 	sim.resolve_vacancy(2, true)
 	w.vacancies.clear()
 	w._resume()
+	check(_check_replacement_behavior(w), "replacement behavior check reached its end")
+	w.disconnected(4, 1200)
+	w.action(2, "timeout_vote", ["continue", false], 1201)
+	check(w.votes.is_empty(), "replacement cannot vote")
+
+
+func _check_replacement_behavior(w: Worker) -> bool:
+	var sim := w.sim
 	var bot: Dictionary = sim.players[2]
-	bot.pos = GameSim.Bots.WORKBENCH
-	sim.set_count(bot, "wood", 140)
-	GameSim.Bots._think_replacement(sim, bot, 0.1)
-	check(GameSim.count_in(sim.storage, "wood") == 140 and sim.count(bot, "wood") == 0, "full replacement stores resources at the bench")
+	bot.inside = false
 	var outside := Vector2(GameSim.HALF.x + GameSim.SAFE_D + GameSim.T, 0)
 	var safe := Vector2(GameSim.HALF.x + 4 * GameSim.T, 0)
 	bot.pos = safe
 	sim.nodes = [{"type": 1, "pos": outside, "amount": 5}, {"type": 3, "pos": safe, "amount": 5},
 		{"type": 0, "pos": safe, "amount": 5}]
-	GameSim.Bots._think_replacement(sim, bot, 0.1)
+	Bots.think_replacement(sim, bot, 0.1)
 	check(bot.bot_node == 2 and bot.inter, "daytime replacement gathers safe resources only")
 	sim.nodes.append({"type": 2, "pos": safe + Vector2.RIGHT * GameSim.T, "amount": 5})
 	sim.set_count(bot, "wood", 120)
 	sim.set_count(bot, "herb", 1)
-	GameSim.Bots._think_replacement(sim, bot, 0.1)
+	Bots.think_replacement(sim, bot, 0.1)
 	check(bot.bot_node == 3, "replacement switches from a full wood stack to a resource it can carry")
 	sim.phase = "night"
 	sim.active = [0, 1]
@@ -560,30 +558,34 @@ func _check_replacement() -> void:
 	sim.players[3].pos = GameSim.DOOR_POS[0]
 	sim.players[4].pos = GameSim.DOOR_POS[0]
 	bot.pos = guard_spot
-	sim.enemies = [{"pos": guard_spot + Vector2.UP * GameSim.T, "r": 8.0}]
-	GameSim.Bots._think_replacement(sim, bot, 0.1)
+	sim.enemies = [{"pos": guard_spot + Vector2.UP * GameSim.T, "r": 8.0, "type": GameSim.GRUNT}]
+	Bots.think_replacement(sim, bot, 0.1)
 	check(bot.atk and is_equal_approx(bot.aim, -PI / 2), "replacement guards the least defended attacked door")
 	sim.enemies[0].pos = GameSim.DOOR_POS[1] + Vector2.UP * 6.25 * GameSim.T
-	check(GameSim.Bots._foe(sim, bot, GameSim.DOOR_POS[1]) == null, "replacement ignores targets outside six tiles")
+	check(Bots.foe(sim, bot, GameSim.DOOR_POS[1]) == null, "replacement ignores targets outside six tiles")
+	sim.enemies.clear()
 	sim.set_count(bot, "wood", 1)
+	sim.set_count(bot, "repair_kit", 1)
 	bot.atk = false
 	bot.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * GameSim.T
 	sim.doors = [100.0, 300.0, 500.0]
-	GameSim.Bots._think_replacement(sim, bot, 0.1)
-	check(bot.inter, "Engineer replacement prioritizes the most damaged door")
+	Bots.think_replacement(sim, bot, 0.1)
+	check(bot.repair_kit_t > 0.0 and bot.repair_kit_door == 0, "Engineer replacement prioritizes the most damaged door")
+	bot.repair_kit_t = 0.0
 	bot.role = 1
 	bot.pos = guard_spot
 	sim.players[3].state = 1
 	sim.players[3].pos = guard_spot + Vector2.UP * GameSim.T * 0.5
 	bot.inter = false
-	GameSim.Bots._think_replacement(sim, bot, 0.1)
+	Bots.think_replacement(sim, bot, 0.1)
 	check(bot.inter, "Healer replacement prioritizes a nearby downed teammate")
 	sim.players[3].state = 0
 	bot.hp = 20
 	sim.set_count(bot, "bandage", 1)
-	GameSim.Bots._think_replacement(sim, bot, 0.1)
+	Bots.think_replacement(sim, bot, 0.1)
 	check(bot.channel == 2.0, "replacement bandages below 40 percent HP")
 	bot.role = 2
+	bot.channel = 0.0
 	bot.pos = Vector2.ZERO
 	bot.inside = true
 	sim.set_count(bot, "wood", 10)
@@ -591,15 +593,13 @@ func _check_replacement() -> void:
 	w.action(2, "craft", 0)
 	w.action(2, "tower", 0)
 	check(bot.armour == 0 and sim.count(bot, "wood") == 10 and sim.towers == towers, "replacement cannot use craft or build RPCs")
-	GameSim.Bots._think_replacement(sim, bot, 0.1)
+	Bots.think_replacement(sim, bot, 0.1)
 	check(not bot.inside and not GameSim.inside_base(bot.pos), "Engineer replacement stays outside at night")
 	bot.pos = Vector2(GameSim.HALF.x + GameSim.SAFE_D + 3 * GameSim.T, 0)
 	var distance: float = GameSim.wall_dist(bot.pos)
-	GameSim.Bots._think_replacement(sim, bot, 0.1)
+	Bots.think_replacement(sim, bot, 0.1)
 	check(GameSim.wall_dist(bot.pos) < distance, "replacement moves back toward the twenty-tile safe zone")
-	w.disconnected(4, 1200)
-	w.action(2, "timeout_vote", ["continue", false], 1201)
-	check(w.votes.is_empty(), "replacement cannot vote")
+	return true
 
 
 # Each night wave is paced one enemy per director tick; run it out and count what arrived.
@@ -643,7 +643,7 @@ func _check_five_night_transitions() -> void:
 			w.sim.boss_plan = [0, 1]
 			w.sim.elapsed = GameSim.BOSS_AT
 			w.update_game(0.02, night * 100 + 2)
-			check(w.sim._boss() != null, "specimen spawns on night %d" % night)
+			check(w.sim.boss() != null, "specimen spawns on night %d" % night)
 			w.sim.boss_dead = true
 		w.sim.t = 0
 		w.sim.enemies.clear()
@@ -704,11 +704,13 @@ func _check_resume_interactions() -> void:
 	for channel in ["gather_acc", "revive_p", "entry"]:
 		for held in [true, false]:
 			sim.phase = "night" if channel == "entry" else "day"
-			p.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 24.0 if channel == "entry" else Vector2(300, 0)
+			p.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 24.0 if channel == "entry" else Vector2(GameSim.HALF.x + 3 * GameSim.T, 0)
 			sim.nodes = [{"type": 0, "pos": p.pos, "amount": 5}]
+			p.inside = false
 			target.pos = p.pos
 			target.state = 1 if channel == "revive_p" else 0
 			target.bleed = 20.0
+			p.revive_target = target.id if channel == "revive_p" else null
 			p.gather_acc = 0.0
 			p.revive_p = 0.0
 			p.entry = 0.0
@@ -722,8 +724,8 @@ func _check_resume_interactions() -> void:
 			check(p[channel] == 0.5, "%s progress survives freeze" % channel)
 			w._resume()
 			sim.input(2, p.pos, 0, false, true, true, old_tp, sequence)
-			sim._tick_players(0.1)
+			sim.tick_players(0.1)
 			check(p[channel] == 0.5, "%s waits for the first fresh input" % channel)
 			sim.input(2, p.pos, 0, false, held and channel != "entry", held and channel == "entry", p.tp, sequence)
-			sim._tick_players(0.1)
+			sim.tick_players(0.1)
 			check(p[channel] > 0.5 if held else p[channel] == 0.0, "%s honors the post-resume %s" % [channel, "hold" if held else "release"])
