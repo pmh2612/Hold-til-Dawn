@@ -573,9 +573,10 @@ func update_game(dt: float, now: int) -> Array:
 	_charge_pause(now)
 	if timeout.is_empty():
 		if sim.phase in ["day", "dusk", "night"]:
-			var stalled := admitted.keys().filter(
-				func(peer): return now - last_input.get(peer, now) >= MAX_INPUT_SILENCE_MS \
-					or pause_spent.get(peer, 0) >= MAX_PAUSE_MS_PER_PEER)
+			var stalled := admitted.keys().filter(func(peer):
+				var silence_ms: int = now - last_input.get(peer, now)
+				return silence_ms >= MAX_INPUT_SILENCE_MS \
+					or (silence_ms >= ACTIVE_IDLE_MS and pause_spent.get(peer, 0) >= MAX_PAUSE_MS_PER_PEER))
 			if not stalled.is_empty():
 				for peer in stalled:
 					disconnected(peer, now)
