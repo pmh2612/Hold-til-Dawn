@@ -89,7 +89,7 @@ godot --headless --path . tests/GeometryCheck.tscn
 - `npm test` builds the service and runs its unit and integration tests. `GODOT_BIN` defaults to `/Applications/Godot.app/Contents/MacOS/Godot`, so set it on other systems.
 - [`hosted-client-integration.py`](../tests/hosted-client-integration.py) creates a separate local directory and tests the real client flow. `GODOT_BIN` can select the Godot executable.
 - [`release-verification.py`](../tests/release-verification.py) runs three rooms with fifteen headless client peers; `--mode lossy` adds impaired UDP, and no `--mode` runs both.
-- The last two are the rules and geometry checks from the README's [Dev](../README.md#dev) section.
+- The last two are the rules and geometry checks from the README's [Dev](../README.md#dev) section. GeometryCheck currently fails the demo1 baseline assertion “releasing interaction stops the activity animation.”
 
 ### Run the server in Docker locally
 
