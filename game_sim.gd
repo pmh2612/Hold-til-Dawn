@@ -999,6 +999,12 @@ static func push_out(pos, margin) -> Variant:
 static func rescue_kind(id) -> int:
 	return SimSupplies.rescue_kind(id)
 
+func reset_night_spawns() -> void:
+	SimNightSpawns.reset_night_spawns(self)
+
+static func snap_to_tile(pos: Vector2) -> Vector2:
+	return SimWalls.snap_to_tile(pos)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
