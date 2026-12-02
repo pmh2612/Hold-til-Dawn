@@ -540,6 +540,19 @@ func _host(play: bool) -> void:
 	else:
 		print("Hold 'til Dawn dedicated server on UDP %d" % PORT)
 
+func start_solo() -> void:
+	# Cancel any pending join so a late callback cannot interrupt the offline crew.
+	directory_open = false
+	_back_to_menu("")
+	solo = true
+	if directory:
+		directory.close()
+	self.start_local()
+	sim.action(1, "add_bot", 0)
+	sim.action(1, "add_bot", 0)
+	sim.action(1, "start", 0)
+	_directory_ui()
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
