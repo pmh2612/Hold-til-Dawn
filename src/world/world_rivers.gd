@@ -31,6 +31,7 @@ static func cut_paths_at_rivers(world: WorldGeometry) -> void:
 			i += 1
 		k += 1
 	world.trails.clear()
+	world._trail_boxes.clear()
 	world.trails.append_array(out)
 	world.trails.append_array(extra)
 
