@@ -553,6 +553,10 @@ func start_solo() -> void:
 	sim.action(1, "start", 0)
 	_directory_ui()
 
+func _act(kind, arg = null) -> void:
+	if arg == null: arg = 0
+	self.act(kind, arg)
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
