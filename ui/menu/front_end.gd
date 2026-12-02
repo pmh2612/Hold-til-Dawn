@@ -42,6 +42,51 @@ var main: Main
 func _init(host: Main) -> void:
 	main = host
 
+func directory_ui() -> void:
+	if main.directory == null or play_btn == null:
+		return
+	var online: bool = main.directory.state == Main.LobbyClient.State.ONLINE
+	var offline: bool = main.directory.state in [Main.LobbyClient.State.CLOSED, Main.LobbyClient.State.OFFLINE, Main.LobbyClient.State.DEGRADED]
+	var idle: bool = main.connection == Main.Connection.DIRECTORY
+	play_btn.visible = not main.directory_open
+	# Play Solo stays on the title screen in every main.directory state, so an offline server never blocks a crew
+	if solo_btn:
+		solo_btn.visible = not main.solo
+	directory_controls.visible = main.directory_open
+	create_btn.visible = online
+	create_btn.disabled = not idle or not main.directory.create_available
+	refresh_btn.visible = online or offline
+	refresh_btn.disabled = not idle
+	refresh_btn.text = "Refresh" if online else "Retry"
+	cancel_btn.visible = main.directory_open and main.connection <= Main.Connection.ADMITTED
+	var detail := main.notice
+	if main.directory_open and idle:
+		if offline:
+			detail = "Server offline" if main.notice.is_empty() or main.notice == "Server offline" else main.notice + "\nServer offline"
+		elif main.directory.state == Main.LobbyClient.State.CONNECTING:
+			detail = "Connecting…"
+		elif main.directory.create_code == "server_full" and detail != "Server full":
+			detail = "Server full" if main.notice.is_empty() else "Server full\n" + main.notice
+		elif main.directory.create_code == "server_draining" and detail != "Server maintenance":
+			detail = "Server maintenance" if main.notice.is_empty() else "Server maintenance\n" + main.notice
+		elif online and main.directory.rooms.is_empty() and main.notice.is_empty():
+			detail = "No rooms available."
+	main.status.text = detail
+	var ids: Array = main.directory.rooms.keys()
+	for i in room_rows.size():
+		var row: Dictionary = room_rows[i]
+		row.panel.visible = online and i < ids.size()
+		row.id = ids[i] if row.panel.visible else ""
+		if row.panel.visible:
+			var room: Dictionary = main.directory.rooms[row.id]
+			var state := str({"waiting": "Waiting", "playing": "Running", "timeout": "Paused",
+				"result": "Results", "recovering": "Recovering"}.get(room.state))
+			if room.state == "waiting" and room.available == 0:
+				state = "Full"
+			row.heading.text = room.name
+			row.info.text = "%d/5  ·  %s  ·  %s" % [room.humans, GameSim.MODES[room.mode], state]
+			row.join.disabled = not idle or not room.joinable
+
 func lobby_ui() -> void:
 	var eng = false
 	var ids = main.snap.ps.keys()
