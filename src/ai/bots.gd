@@ -1003,6 +1003,8 @@ static func pick_node(sim, p, want_type: int = -1, near_base_only: bool = false)
 static func _scan_nodes(sim, p, taken: Array, skip: Dictionary, now: float, only_type: int, near_base_only: bool) -> int:
 	var best: int = -1
 	var best_s: float = INF
+	var candidates: Array = []
+	var advise: bool = sim.bot_squad == null and sim.bot_decision_policy.is_valid()
 	for i in sim.nodes.size():
 		var nd = sim.nodes[i]
 		if nd.amount <= 0 or i in taken or float(skip.get(i, 0.0)) > now:
@@ -1020,9 +1022,14 @@ static func _scan_nodes(sim, p, taken: Array, skip: Dictionary, now: float, only
 		var fav_bonus: float = 12.0 * T if (only_type < 0 and ntype == GATHER[p.role]) else 0.0
 		var base_bias: float = 0.55 * wd if (ntype == 3 and p.role != 0) else 0.0
 		var s: float = float(p.pos.distance_to(nd.pos)) + base_bias - fav_bonus
+		if advise:
+			candidates.append([i, s])
 		if s < best_s:
 			best_s = s
 			best = i
+	if advise and candidates.size() > 1:
+		candidates.sort_custom(func(a, b): return a[1] < b[1])
+		best = choose_target(sim, p, "gather", candidates.slice(0, 6).map(func(a): return a[0]), best)
 	return best
 
 static func craft(sim, p) -> void:
