@@ -963,6 +963,12 @@ static func is_bow(s) -> bool:
 static func is_tactical_use(id) -> bool:
 	return SimTacticalItems.is_tactical_use(id)
 
+static func item_name(id) -> Variant:
+	return SimInventory.item_name(id)
+
+static func kind_of(id) -> Variant:
+	return SimInventory.kind_of(id)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
