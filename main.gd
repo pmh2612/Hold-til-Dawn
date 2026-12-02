@@ -733,7 +733,7 @@ func move(dt) -> void:
 		local_sim_prev = Vector2(me[2])
 		local_sim_curr = Vector2(me[2])
 		pending_inputs.clear()
-	var playing: bool = snap.ph in ["day", "dusk", "night"]
+	var playing: bool = snap.ph in ["day", "dusk", "night"] and snap.get("room", {}).get("timeout", "").is_empty()
 	var input_blocked: bool = chat_ui.blocks_gameplay()
 	var sim_me = sim.players.get(my_id) if sim != null else null
 	var sim_reacting: bool = sim_me != null and SimPlayers.is_reacting(sim_me)
@@ -749,15 +749,16 @@ func move(dt) -> void:
 			local_pos = Vector2(local_pos).lerp(Vector2(me[2]), minf(1.0, dt * 20.0))
 		pending_inputs.clear()
 	elif playing and me[5] == 0 and not inventory.drop_prompt_open:
-		var dir = Vector2(self.key(68) - self.key(65), self.key(83) - self.key(87))
+		var dir = Vector2(self._key(68) - self._key(65), self._key(83) - self._key(87))
 		var slow_mul: float = 0.7 if snap.get("slowed", {}).has(my_id) else 1.0
 		var destination = local_pos + dir.normalized() * GameSim.SPEED * (1.2 if me[1] == 0 else 1.0) * (1.2 if me.size() > 30 and me[30] else 1.0) * slow_mul * dt
 		local_pos = geometry.move_body(local_pos, destination, BODY_R, SimWorld.walls(self.doors_open()))
 		local_pos = self.bump(local_pos, BODY_R)
-	local_pos = IslandMap.keep(local_before, Vector2(local_pos), float(BODY_R))
-	local_pos = SimWorld.collide(local_pos, 0.4 * T, self.doors_open())
-	if snap.ph == "night" and not self.breach() and not me[19] and not SimWorld.inside_base(local_pos):
-		local_pos = SimWorld.push_out(local_pos, 0.4 * T)
+	if playing:
+		local_pos = IslandMap.keep(local_before, Vector2(local_pos), float(BODY_R))
+		local_pos = SimWorld.collide(local_pos, 0.4 * T, self.doors_open())
+		if snap.ph == "night" and not self.breach() and not me[19] and not SimWorld.inside_base(local_pos):
+			local_pos = SimWorld.push_out(local_pos, 0.4 * T)
 	send_acc += dt
 	if send_acc >= 0.05:
 		send_acc = 0.0
@@ -771,11 +772,14 @@ func move(dt) -> void:
 		var inter = playing and not reacting and not input_blocked and not inventory.ui_captures_mouse() and Input.is_physical_key_pressed(69)
 		var ent = playing and not reacting and not input_blocked and Input.is_physical_key_pressed(70)
 		input_sequence += 1
-		pending_inputs[input_sequence] = local_pos
-		if pending_inputs.size() > 128:
-			pending_inputs.erase(pending_inputs.keys()[0])
+		if playing:
+			pending_inputs[input_sequence] = local_pos
+			if pending_inputs.size() > 128:
+				pending_inputs.erase(pending_inputs.keys()[0])
 		if sim:
 			sim.input(my_id, local_pos, aim, atk, inter, ent, local_tp, input_sequence)
+		elif multiplayer.multiplayer_peer != null:
+			c_input.rpc_id(1, local_pos, aim, atk, inter, ent, local_tp, input_sequence)
 
 func _unhandled_input(input_event) -> void:
 	# Text editing reaches the LineEdit first. No remaining chat input may trigger game shortcuts.
