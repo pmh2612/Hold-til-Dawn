@@ -82,7 +82,7 @@ func _check_reply(squad: RefCounted, sim: GameSim) -> void:
 	var replace: Dictionary = keep.duplicate(true)
 	replace[actor.id] = {"kind": "prepare", "target": -1}
 	var craft: int = actor.craft_idx
-	actor.craft_idx = 17
+	actor.craft_idx = GameSim.recipe_idx("chest_key")
 	_check(squad._can_switch(sim, keep) and not squad._can_switch(sim, replace), "A reply cannot reassign a bot that is already channeling a task")
 	actor.craft_idx = craft
 	var policy := Policy.new("local")
