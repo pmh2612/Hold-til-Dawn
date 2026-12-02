@@ -48,72 +48,9 @@ static func kind_colour(kind) -> Color:
 	return Color("F2C27D") if kind == "base" or kind == "titanium" else Color("A8D18A") if kind == "wood" else Color("B3E0A3") if kind == "herb" else Color("E8D6AD") if kind == "stone" else Color("DEADD6") if kind == "swamp" else Color("9BD1D1")
 
 func build_map_texture() -> void:
-	var im = Image.create_empty(MAP_TEX, MAP_TEX, false, Image.FORMAT_RGBA8)
-	var reach: float = map_reach()
-	var per: float = 2 * reach / MAP_TEX
-	var half: Vector2 = Vector2(GameSim.HALF)
-	var safe: float = float(GameSim.SAFE_D)
-	var tile: float = float(T)
-	var sc: float = IslandMap.SCALE
-	var deep: Color = Color("163346")
-	var sand: Color = Color("CDB688")
-	var shallow = [Color("1E4256"), Color("27546A"), Color("33707F")]
-	var outer: Color = Color("5A6F3A")
-	var inner: Color = Color("6E8548")
-	var woods: Color = Color("4C6230")
-	var floor_: Color = Color("4F4B42")
-	var wall_: Color = Color("CFC5AC")
-	var terrain = main.geometry
-	var shade_box = IslandMap.shade.map(func(s): return main.terrain_view.bounds(s, 0))
-	var ground_mask = LandmarkGroundMask.new(terrain, Rect2(Vector2.ONE * -reach, Vector2.ONE * (2 * reach)), 3)
-	for y in range(MAP_TEX):
-		for x in range(MAP_TEX):
-			var p = Vector2((x + 0.5) * per - reach, (y + 0.5) * per - reach)
-			var d: float = IslandMap.depth(p)
-			var col: Color = Color(0, 0, 0, 0)
-			if d < 0:
-				col = shallow[2] if d > -2 * sc * tile else shallow[1] if d > -5 * sc * tile else shallow[0] if d > -9 * sc * tile else deep
-			elif not IslandMap.on_grass(p):
-				col = sand
-			elif absf(p.x) < half.x and absf(p.y) < half.y:
-				col = wall_ if absf(p.x) > half.x - per or absf(p.y) > half.y - per else floor_
-			else:
-				col = inner if float(WorldGeometry.wall_dist(p)) < safe else outer
-				for i in range(IslandMap.shade.size()):
-					if shade_box[i].has_point(p) and IslandMap.in_polygon(IslandMap.shade[i], p):
-						col = col.lerp(woods, 0.6)
-				for h in IslandMap.hills:
-					for k in range(h.rings.size()):
-						if p.distance_to(h.top) < 14 * sc * tile and IslandMap.in_polygon(h.rings[k], p):
-							col = Color("6E8048").lerp(Color("A49C7E"), float(k) / maxi(1, h.rings.size() - 1))
-				if p.distance_to(terrain.swamp_centre) < terrain.swamp_r * 0.85:
-					col = Color("55583A")
-				for pd in terrain.ponds:
-					if IslandMap.in_polygon(pd.edge, p):
-						col = Color("3B6A86")
-			if d >= 0:
-				for soil in WorldGeometry.landmark_soils:
-					if not terrain.lm_at.has(soil.id):
-						continue
-					var coverage: float = WorldLandmarkDetails.soil_coverage(soil, p - terrain.soil_centre(soil))
-					if coverage > 0 and ground_mask.can_paint(p, 3, true, false):
-						col = col.lerp(terrain.cave_ground_colour(p) if soil.id == 16 else Color(soil.hex), coverage)
-			# the rivers, and their bridges across them
-			if d >= 0 and IslandMap.in_river(p):
-				col = Color("9C7A4E") if IslandMap.on_bridge(p) else shallow[2]
-			elif d >= 0 and IslandMap.in_river(p, IslandMap.RIVER_BANK):
-				col = Color("6B6A45")
-			im.set_pixel(x, y, col)
-	for _it1 in terrain.floors:
-		var f = _it1[0]
-		var surface: Color = Color("A9A79C")
-		for site in terrain.lookouts.values():
-			if site.deck == f:
-				surface = Color("B4B69A" if site.id == 12 else "A8B9B0")
-		_build_map_texture_fill(f, surface, im, per, reach)
-	for d in IslandMap.docks:
-		_build_map_texture_fill(d, Color("8C7150"), im, per, reach)
-	map_tex = Cs.init(CanvasTexture.new(), {"diffuse_texture": ImageTexture.create_from_image(im), "texture_filter": CanvasItem.TEXTURE_FILTER_NEAREST})
+	var texture: Texture2D = load(IslandMapTexture.PATH)
+	if texture != null:
+		map_tex = main.pixel(texture)
 
 # local function Fill of the method above
 func _build_map_texture_fill(f: Rect2, col: Color, im, per, reach) -> void:
