@@ -1,6 +1,8 @@
 class_name GameSim
 extends RefCounted
 
+signal rescue_progress(actor_id: int, target_id: int, progress: float)
+
 # Owner: Pham Minh Hieu. Server-only match rules (GDD chapters 2-3): the public API used by the network
 # (AddPlayer, RemovePlayer, Input, Action, Tick, Snapshot), core constants, match state and crafting.
 # The rules themselves are static parts, one file per owner (src/gameplay/sim_*.gd, src/ai/sim_*.gd,
@@ -70,6 +72,14 @@ var msg = ""
 var last_door = -1
 # [win, cause, night reached] while the result screen shows
 var result
+var result_info = null
+var seed_at_start: int = 0
+var managed: bool = false
+var frozen: bool = false
+var bot_decision_policy: Callable
+var bot_squad
+const Bots = preload("res://src/ai/bots.gd")
+
 var msg_t = 0.0
 var next_id = 0
 var n0 = 1
