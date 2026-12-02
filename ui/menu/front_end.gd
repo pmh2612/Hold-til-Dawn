@@ -21,6 +21,15 @@ var lobby_count = Label.new()
 var role_cards = []
 var bot_buttons = []
 var portraits = {}
+var play_btn: Button
+var solo_btn: Button
+var directory_controls := VBoxContainer.new()
+var create_btn := Button.new()
+var refresh_btn := Button.new()
+var cancel_btn := Button.new()
+var room_rows: Array = []
+var ready_btn := Button.new()
+
 var audio_credits: AcceptDialog
 static var ROLE_INFO = [["MOBILITY", "Fast movement & attacks"], ["SUPPORT", "5 Healing flasks & fast revives"], ["DEFENCE", "Towers & repairs"]]
 
