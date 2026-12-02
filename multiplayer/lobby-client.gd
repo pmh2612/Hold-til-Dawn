@@ -11,9 +11,7 @@ const RESERVATION_MS := 9000
 const DEFAULT_URL := "wss://game.example.com"
 const SDK = preload("res://addons/colyseus/colyseus.gd")
 const Wire = preload("res://worker-control.gd")
-static var MatchWorker: Script:
-	get:
-		return load("res://match-worker.gd")
+const MatchWorker = preload("res://match-worker.gd")
 
 var state := State.CLOSED
 var rooms := {}
