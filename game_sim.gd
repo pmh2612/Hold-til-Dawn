@@ -418,7 +418,11 @@ func input(id, pos, aim, atk, inter, ent, tp, sequence = null) -> void:
 
 func action(id, kind, arg) -> void:
 	var p = players.get(id)
-	if p == null:
+	if p == null or frozen:
+		return
+	if managed and phase not in ["day", "dusk", "night"] and kind not in ["role", "mode", "add_bot", "remove_bot"]:
+		return
+	if p.get("replacement", false) and kind in ["craft", "tower", "build", "open_chest", "radio_insert", "radio_repair"]:
 		return
 	# Team communication remains available while stunned, downed or dead.
 	if kind == "chat" or kind == "quick_chat":
@@ -427,25 +431,26 @@ func action(id, kind, arg) -> void:
 	if SimPlayers.is_reacting(p) and not kind in ["select", "lobby", "cancel_craft"]:
 		return
 	if kind == "role":
-		if phase == "lobby":
-			p.role = clampi(int(arg), 0, 2)
+		if phase == "lobby" and arg is int:
+			p.role = clampi(arg, 0, 2)
 			SimPlayers.reset_player(self, p)
 	elif kind == "mode":
-		if phase == "lobby" and id == self.leader():
-			mode = clampi(int(arg), 0, 2)
+		if phase == "lobby" and id == self.leader() and arg is int:
+			mode = clampi(arg, 0, 2)
 	elif kind == "start":
 		if phase == "lobby" and id == self.leader():
 			var err = self.start_match()
 			if err != "":
 				SimPlayers.say(self, err)
 	elif kind == "add_bot":
-		if id == self.leader():
+		if id == self.leader() and (not managed or OS.is_debug_build()):
 			Bots.add(self)
 	elif kind == "remove_bot":
-		if id == self.leader():
+		if id == self.leader() and (not managed or OS.is_debug_build()):
 			Bots.remove(self)
 	elif kind == "craft":
-		SimPlayers.craft(self, p, int(arg))
+		if arg is int:
+			SimPlayers.craft(self, p, arg)
 	elif kind == "radio_open":
 		pass  # Opening the radio station panel no longer auto-installs parts; players deposit carried parts explicitly.
 	elif kind == "radio_insert":
@@ -467,11 +472,13 @@ func action(id, kind, arg) -> void:
 		elif p.state == 0 and SimInventory.count(self, p, "bandage") > 0 and p.hp < p.maxhp and p.channel <= 0:
 			p.channel = 2.0
 	elif kind == "select":
-		p.sel = clampi(int(arg), 0, HOTBAR - 1)
+		if arg is int:
+			p.sel = clampi(arg, 0, HOTBAR - 1)
 	elif kind == "move_item":
 		SimInventory.move_slot(self, p, arg)
 	elif kind == "open_chest":
-		SimSupplies.open_chest_panel(self, p, int(arg))
+		if arg is int:
+			SimSupplies.open_chest_panel(self, p, arg)
 	elif kind == "pickup":
 		SimInventory.pick_up(self, p)
 	elif kind == "drop_slot":
@@ -499,7 +506,7 @@ func action(id, kind, arg) -> void:
 			else:
 				votes[id] = true
 	elif kind == "skip":
-		if id == 1 and OS.is_debug_build() and phase in ["day", "dusk", "night"]:
+		if not managed and id == 1 and OS.is_debug_build() and phase in ["day", "dusk", "night"]:
 			enemies.clear()
 			t = 0.0
 
