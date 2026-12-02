@@ -265,6 +265,25 @@ func _exit_tree() -> void:
 	if directory:
 		directory.close()
 
+func join_managed(host: String, port: int, room: String, generation: String, ticket: String, secret: String) -> Error:
+	if port not in [7778, 7779, 7780] or not MatchWorker.Protocol.token(room) or not MatchWorker.Protocol.token(generation) \
+			or not MatchWorker.Protocol.is_hex(ticket, 16) or not MatchWorker.Protocol.is_hex(secret, 32) \
+			or host.is_empty() or host.length() > 253 or ["/", "@", "?", "#", " ", "\n", "\r", "\t"].any(func(c): return host.contains(c)):
+		return ERR_INVALID_PARAMETER
+	var nonce: String = MatchWorker.Protocol.random_hex(32)
+	if nonce.length() != 64:
+		return ERR_UNAVAILABLE
+	var peer := ENetMultiplayerPeer.new()
+	var error := peer.create_client(host, port)
+	if error == OK:
+		connection = Connection.CONNECTING
+		worker_linked = false
+		proof_sent = false
+		admission = {"room": room, "generation": generation, "ticket": ticket, "secret": secret, "nonce": nonce}
+		admission_deadline = Time.get_ticks_msec() + MatchWorker.HANDSHAKE_MS
+		multiplayer.multiplayer_peer = peer
+	return error
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
