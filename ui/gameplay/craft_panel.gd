@@ -167,6 +167,9 @@ func craft_desc(id) -> Variant:
 	return out
 
 # why this recipe cannot be crafted right now ("" = it can), the same rules as GameSim.CanCraft
+static func craft_unlock_hint(tier: int) -> String:
+	return "Clear night 1" if tier == 1 else "Defeat first boss"
+
 func craft_block(me, i: int) -> Variant:
 	if me == null or int(me[5]) != 0:
 		return "Unavailable"
