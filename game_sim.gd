@@ -927,6 +927,12 @@ func any_breach() -> Variant:
 func at_storage(p) -> bool:
 	return SimInventory.at_storage(self, p)
 
+func boss_kind_for(night_) -> int:
+	return SimBosses.boss_kind_for(self, night_)
+
+static func boss_title(kind) -> Variant:
+	return SimBosses.boss_title(kind)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
