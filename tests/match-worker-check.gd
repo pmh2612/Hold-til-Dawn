@@ -835,15 +835,22 @@ func _check_five_night_transitions() -> void:
 	w.action(2, "start", 0)
 	for night in range(1, 6):
 		check(w.sim.phase == "day" and w.sim.k == night, "dawn before night %d" % night)
+		if night == 5:
+			var builder: Dictionary = w.sim.players[2]
+			builder.pos = GameSim.RADIO_POS
+			for part in GameSim.COMPONENT_IDS:
+				w.sim.set_count(builder, part, 1)
+			w.action(2, "radio_insert", -1)
+			check(w.sim.radio_parts_placed.count(1) == 3, "worker installs the carried radio parts")
+			w.action(2, "radio_repair", 0)
+			w.update_game(SimSupplies.RADIO_BUILD_TIME, night * 100 - 1)
+			check(w.sim.radio_built, "worker starts the repair and brings the radio online")
 		# the skip vote only counts once DAY_MIN of daylight has passed (FML-14)
 		w.sim.t = GameSim.DAY_MAX - GameSim.DAY_MIN
 		w.action(2, "vote", 0)
 		w.action(3, "vote", 0)
 		w.update_game(0.02, night * 100)
 		check(w.sim.phase == "dusk", "crew vote advances to dusk")
-		# night 5 refuses to start without the assembled locator radio (FML-13)
-		if night == 5:
-			w.sim.radio_built = true
 		w.sim.t = 0
 		w.update_game(0.02, night * 100 + 1)
 		check(w.sim.phase == "night" and w.snapshot(0).k == night, "worker publishes night %d" % night)
