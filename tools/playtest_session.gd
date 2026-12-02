@@ -223,14 +223,19 @@ func _full_match_goal(player: Dictionary, guard_post: Vector2) -> Vector2:
 						game.act("move_item", ["chest:" + str(chest.id), i, "inv", j])
 						break
 	if not sim.radio_built:
-		if sim.supplies_got() == 3:
-			return bench
+		var carries_part: bool = player.inv.any(func(slot): return slot != null and slot[0] in GameSim.COMPONENT_IDS)
+		if carries_part or sim.radio_parts_placed.count(1) == 3:
+			if SimSupplies.at_radio(sim, player):
+				game.act("radio_insert", -1)
+				if sim.radio_parts_placed.count(1) == 3:
+					game.act("radio_repair", 0)
+			return GameSim.RADIO_POS + Vector2(0, 24)
 		if sim.count(player, "chest_key") == 0:
 			for material in ["wood", "stone"]:
 				if sim.count(player, material) < 2:
 					return _resource_goal(pos, GameSim.RES.find(material))
 			if sim.at_bench(player) and player.craft_idx < 0:
-				game.act("craft", 17)
+				game.act("craft", GameSim.recipe_idx("chest_key"))
 			return bench
 		var chosen = sim.chest_by_id(expedition_chest)
 		if chosen == null or chosen.opened:
