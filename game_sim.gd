@@ -933,6 +933,12 @@ func boss_kind_for(night_) -> int:
 static func boss_title(kind) -> Variant:
 	return SimBosses.boss_title(kind)
 
+static func bow_slot(arrows_: int, explosive_: int = 0, mode_: int = -1, id_: String = "bow") -> Variant:
+	return SimInventory.bow_slot(arrows_, explosive_, mode_, id_)
+
+static func collide(pos, radius, open) -> Variant:
+	return SimWorld.collide(pos, radius, open)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
