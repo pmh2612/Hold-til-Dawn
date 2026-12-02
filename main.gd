@@ -521,6 +521,25 @@ func _host_worker() -> void:
 	multiplayer.server_relay = false
 	multiplayer.multiplayer_peer = peer
 
+func _host(play: bool) -> void:
+	var peer := ENetMultiplayerPeer.new()
+	if peer.create_server(PORT, 5) != OK:
+		var why := "UDP port %d is busy" % PORT
+		if status:
+			status.text = why
+		else:
+			push_error(why)
+		return
+	multiplayer.multiplayer_peer = peer
+	sim = _new_sim()
+	if not play or geometry == null:
+		geometry = sim.world
+	if play:
+		my_id = 1
+		sim.add_player(1, _name(), role_opt.selected)
+	else:
+		print("Hold 'til Dawn dedicated server on UDP %d" % PORT)
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
