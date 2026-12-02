@@ -124,15 +124,25 @@ static func to_lobby(sim: GameSim) -> void:
 	SimSupplies.clear_supplies(sim)
 	sim.phase = "lobby"
 	sim.msg = ""
-	sim.result = null
+	sim.result = "" if sim.managed else null
+	sim.result_info = null
 	sim.drops.clear()
 	sim.enemies.clear()
 	sim.proj.clear()
 	sim.tele.clear()
 	sim.acid_pools.clear()
 	sim.boss_fx.clear()
+	if sim.managed:
+		for id in sim.players.keys():
+			if sim.players[id].bot:
+				sim.remove_character(id)
+		sim.nodes.clear()
+		sim.towers = [null, null, null]
+		sim.built_walls.clear()
+		sim.world.rebuild(sim.nodes, sim.towers, sim.built_walls)
 	for p in sim.players.values():
 		SimPlayers.reset_player(sim, p)
+	SimSupplies.sync_rescue_components(sim)
 
 static func check_end(sim: GameSim, dt) -> void:
 	if sim.base_hp <= 0:
