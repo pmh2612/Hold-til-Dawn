@@ -304,6 +304,13 @@ func _on_assignment(ticket: Dictionary) -> void:
 	admission_deadline = mini(admission_deadline, deadline)
 	_set_notice("Connecting to the match worker…")
 
+func _setup_directory(args: PackedStringArray) -> void:
+	directory_url = LobbyClient.endpoint(args, OS.is_debug_build())
+	directory = LobbyClient.new()
+	directory.changed.connect(_directory_ui)
+	directory.assigned.connect(_on_assignment)
+	directory.rejected.connect(_reservation_rejected)
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
