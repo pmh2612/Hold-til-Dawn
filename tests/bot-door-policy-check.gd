@@ -17,21 +17,21 @@ func _run() -> void:
 	var sim := GameSim.new()
 	sim.add_player(1, "Scout", 0)
 	sim.action(1, "add_bot", 0)
-	_check(sim.start_match().is_empty(), "An Engineer bot can start the match")
+	_check(sim.start_match(37).is_empty(), "An Engineer bot can start the match")
 	sim.night()
 	sim.active = [0, 1]
 	sim.doors = [450.0, 100.0, GameSim.DOOR_HP]
 	var bot: Dictionary = sim.players[-1]
 	bot.pos = GameSim.DOOR_POS[1] + GameSim.DOOR_DIR[1] * GameSim.T
-	sim.set_count(bot, "wood", 2)
+	sim.set_count(bot, "repair_kit", 2)
 	_check(GameSim.Bots.choose_target(sim, bot, "guard", sim.active, 0) == 0, "Default policy keeps the supplied guard assignment")
 	var policy := Policy.new("openrouter" if live else "local")
 	root.add_child(policy)
 	sim.bot_decision_policy = policy.choose
 	_check(GameSim.Bots.choose_target(sim, bot, "guard", sim.active, 0) == 1, "Local scoring starts immediately and favors the threatened door")
-	_check(GameSim.Bots.repair(sim, bot, 0.05) and bot.inter, "Repair advice is used by the Engineer's normal interaction")
-	sim.interact(bot, 0.05)
-	_check(sim.doors[1] > 100.0 and sim.doors[0] == 450.0, "GameSim applies the repair to the selected door")
+	_check(Bots.repair(sim, bot, 0.05) and bot.repair_kit_t > 0, "Repair advice is used by the Engineer's normal interaction")
+	sim.tick_field_repair(bot, 3.1)
+	_check(sim.doors[1] > 100.0 and sim.doors[0] == 450.0, "GameSim applies the kit to the selected door")
 	var options := {"0": "Left door", "1": "Top door"}
 	var valid := {"answers": {"q0": {"type": "choice", "choice": "1", "probabilities": {"0": 0.1, "1": 0.9}}}}
 	_check(Policy.parse_choice(valid, "q0", options) == 1, "Reads the documented OpenRouter answer")
@@ -48,7 +48,8 @@ func _run() -> void:
 	sim.door_pause[1] = 1.0
 	bot.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * GameSim.T
 	bot.inter = false
-	_check(GameSim.Bots.repair(sim, bot, 0.05) and bot.inter, "A repair lock immediately excludes a door from advice")
+	bot.item_cd = 0.0
+	_check(Bots.repair(sim, bot, 0.05) and bot.repair_kit_door == 0, "A repair lock immediately excludes a door from advice")
 	policy.queue_free()
 	print("bot-door-policy-check: %d failures" % failures)
 	quit(int(failures != 0))
