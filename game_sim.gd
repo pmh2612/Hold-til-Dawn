@@ -987,6 +987,12 @@ func pad_is_clear(i) -> Variant:
 static func pad_pos(i) -> Variant:
 	return SimWorld.pad_pos(i)
 
+func plan_night_quota() -> void:
+	SimNightSpawns.plan_night_quota(self)
+
+func plan_night_wave() -> void:
+	SimNightSpawns.plan_night_wave(self)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
