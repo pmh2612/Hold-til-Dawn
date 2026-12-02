@@ -429,6 +429,13 @@ func c_input(pos: Vector2, aim: float, atk: bool, inter: bool, ent: bool, tp: in
 	if sim and pos.is_finite() and is_finite(aim) and (not worker or worker.receive_input(id, sequence, Time.get_ticks_msec())):
 		sim.input(id, pos, aim, atk, inter, ent, tp, sequence)
 
+@rpc("any_peer", "call_remote", "reliable")
+func c_action(kind: String, arg: Variant) -> void:
+	if worker:
+		worker.action(multiplayer.get_remote_sender_id(), kind, arg, Time.get_ticks_msec())
+	elif sim:
+		sim.action(multiplayer.get_remote_sender_id(), kind, arg)
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
