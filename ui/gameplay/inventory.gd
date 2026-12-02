@@ -425,7 +425,7 @@ func draw_bag(c, vs, me) -> void:
 	draw_close_button(c, close_r, close_r.has_point(mouse))
 	if slots.size() > me[7].size():
 		var first: Rect2 = Rect2(slots[me[7].size()][2])
-		main.text(c, first.position + Vector2(0, -14), "CHEST" if main.exploration_chests.bag_exploration_chest >= 0 else "SHARED STORAGE", 11, GOLD, 0, -1.0, true)
+		main.text(c, first.position + Vector2(0, -14), "CHEST" if main.exploration_chests.bag_exploration_chest >= 0 else "BASE STORAGE (shared)", 11, GOLD, 0, -1.0, true)
 	var sto = main.exploration_chests.exploration_chest_slots() if main.exploration_chests.bag_exploration_chest >= 0 else main.snap.get("sto", [])
 	for s in slots:
 		var is_inv: bool = s[0] == "inv"
