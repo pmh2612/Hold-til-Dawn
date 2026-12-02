@@ -97,6 +97,8 @@ static func assign_rescuers(sim) -> Dictionary:
 		for b in sim.players.values():
 			if not b.bot or int(b.state) != 0 or SimPlayers.is_reacting(b) or b.id == v.id or used_bots.has(b.id):
 				continue
+			if b.get("replacement", false) and (int(b.role) != 1 or SimWorld.wall_dist(v.pos) > GameSim.SAFE_D or (sim.phase == "night" and SimWorld.inside_base(v.pos, BODY))):
+				continue
 			if int(v.state) == 2 and sim.count(b, "revive") <= 0:
 				continue
 			var dist: float = float(Vector2(b.pos).distance_to(Vector2(v.pos)))
