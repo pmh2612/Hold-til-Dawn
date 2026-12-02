@@ -229,7 +229,7 @@ func _tactical_event(sim, crew: Array) -> Array:
 	return crew.map(func(p):
 		var nearby = _near_foe(sim, p)
 		return [nearby != null, p.hp < 0.65 * p.maxhp, _channeling(sim, p),
-			sim.count(p, "bandage") > 0, sim.count(p, "herb") >= 6, sim.count(p, "wood") >= _wood_goal(sim), p.flasks > 0])
+			sim.count(p, "bandage") > 0, sim.count(p, "herb") >= 6, sim.count(p, "wood") >= _wood_goal(sim), sim.count(p, "healing_flask") > 0])
 
 
 func _near_foe(sim, p):
