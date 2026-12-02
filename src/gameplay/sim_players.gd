@@ -290,6 +290,8 @@ static func tick_players(sim: GameSim, dt) -> void:
 	SimSupplies.tick_chest_access(sim)
 	var being_revived = {}
 	for helper in sim.players.values():
+		if helper.get("awaiting_resume_input", false):
+			continue
 		var target = revive_target_for(sim, helper)
 		var target_id = null if target == null else target.id
 		if helper.get("revive_target") != target_id:
@@ -340,6 +342,8 @@ static func tick_players(sim: GameSim, dt) -> void:
 				p.channel -= dt
 				if p.channel <= 0 and SimInventory.take(sim, p, "bandage", 1):
 					p.hp = minf(p.maxhp, p.hp + 30.0 * (1.5 if p.role == 1 else 1.0))
+		if p.get("awaiting_resume_input", false):
+			continue
 		if SimConstruction.tick_tower_construction(sim, p, float(dt)):
 			continue
 		if SimTacticalItems.tick_field_repair(sim, p, float(dt)):
