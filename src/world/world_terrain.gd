@@ -94,11 +94,24 @@ static func make_pond(r, centre: Vector2, radius_tiles: float) -> Variant:
 		edge[i] = centre + Vector2(cos(a) * 1.15, sin(a) * 0.85) * radius_tiles * TL * wob
 	return Cs.init(Pond.new(), {"centre": centre, "edge": edge, "radius": radius_tiles * TL * 0.8})
 
+static func _trail_box(world: WorldGeometry, index: int) -> Rect2:
+	if world._trail_boxes.has(index):
+		return world._trail_boxes[index]
+	var path = world.trails[index][0]
+	var bounds := Rect2(path[0], Vector2.ZERO)
+	for point in path:
+		bounds = bounds.expand(point)
+	world._trail_boxes[index] = bounds
+	return bounds
+
 static func near_path(world: WorldGeometry, p: Vector2, reach: float) -> bool:
-	for _it1 in world.trails:
-		var path = _it1[0]
-		var width = _it1[1]
-		if IslandMap.path_dist(p, path) < reach + width / 2:
+	for index in world.trails.size():
+		var entry = world.trails[index]
+		var path = entry[0]
+		var distance: float = reach + entry[1] / 2
+		if path.is_empty() or distance <= 0:
+			continue
+		if _trail_box(world, index).grow(distance).has_point(p) and IslandMap.path_dist(p, path) < distance:
 			return true
 	return false
 
