@@ -295,13 +295,13 @@ func leader() -> int:
 			return id
 	return 0
 
-func add_player(id, pname, role) -> void:
-	# ponytail: no joining mid-match (GDD: rejoin is out of scope).
+func add_player(id, pname, role) -> bool:
 	if phase != "lobby" or players.size() >= 5 or players.has(id):
-		return
+		return false
 	players[id] = {"id": id, "name": pname.substr(0, 16), "role": clampi(role, 0, 2), "pos": Vector2.ZERO, "tp": 0, "bot": false}
 	order.append(id)
 	SimPlayers.reset_player(self, players[id])
+	return true
 
 func remove_player(id) -> void:
 	var leaving = players.get(id, null)
