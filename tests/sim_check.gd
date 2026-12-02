@@ -102,10 +102,56 @@ func check_replay_doors() -> void:
 	self.check(orders[0] == orders[1] and consumed_seeded_rng,
 		"seed 37 replays three door orders using only match RNG")
 
+func check_titanium_placement() -> void:
+	var s := GameSim.new()
+	s.n0 = 2
+	var invalid := 0
+	for seed_value in range(1, 41):
+		s.rng.seed = seed_value
+		SimWorld.gen_nodes(s)
+		var geometry: WorldGeometry = s.world
+		var generated: Array = s.nodes
+		var fixed: Array = generated.filter(func(n): return n.has("sprite") or int(n.type) != 3)
+		var occupied: Array = fixed.filter(func(n): return not n.get("ambient", false))
+		var primary_index := 0
+		for node in generated:
+			if int(node.type) != 3 or node.has("sprite"):
+				continue
+			var p: Vector2 = node.pos
+			var site := -1
+			if not node.get("ambient", false):
+				site = SimWorld.TITANIUM_SITES[primary_index % SimWorld.TITANIUM_SITES.size()]
+				primary_index += 1
+			var centre: Vector2 = geometry.lm_at.get(site, Vector2.ZERO)
+			s.nodes = occupied
+			geometry.rebuild(fixed, s.towers)
+			var accepted := SimWorld.titanium_spot_valid(s, p, site, centre)
+			s.nodes = generated
+			geometry.rebuild(generated, s.towers)
+			var standable := false
+			for direction in 8:
+				var stand := p + Vector2.from_angle(direction * TAU / 8.0) * 1.2 * GameSim.T
+				if IslandMap.on_land(stand, 0.3 * GameSim.T) and geometry.move_body_fast(stand, stand, 0.3 * GameSim.T, []) == stand and SimWorld.line_clear(s, stand, p, p):
+					standable = true
+					break
+			if not accepted or not standable:
+				print("Titanium seed %d site %d at %s: accepted=%s standable=%s" % [seed_value, site, p, accepted, standable])
+				invalid += 1
+			occupied.append(node)
+		if primary_index != 10 * GameSim.NODE_MUL:
+			print("Titanium seed %d: expected %d primary veins, got %d" % [seed_value, 10 * GameSim.NODE_MUL, primary_index])
+			invalid += 1
+	self.check(invalid == 0, "procedural titanium accepts only valid mineable sites for seeds 1 to 40")
+
 func run_checks() -> void:
 	var arguments = OS.get_cmdline_user_args()
 	if arguments.has("--replay-doors-only"):
 		check_replay_doors()
+		print("FAILED %d" % [fails] if fails else "ALL OK")
+		get_tree().quit(1 if fails else 0)
+		return
+	if arguments.has("--titanium-only"):
+		check_titanium_placement()
 		print("FAILED %d" % [fails] if fails else "ALL OK")
 		get_tree().quit(1 if fails else 0)
 		return
@@ -128,6 +174,7 @@ func run_checks() -> void:
 		check_bots()
 	if not arguments.has("--progression-only"):
 		check_items()
+		check_titanium_placement()
 		check_replay_doors()
 		check_day_vote_feedback()
 		check_vacancy_inventory()
