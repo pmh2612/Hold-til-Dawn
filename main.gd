@@ -600,13 +600,39 @@ func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
 	DisplaySettings.get_current().apply_fps_limit()
+	multiplayer.peer_connected.connect(_on_peer_connected)
+	multiplayer.peer_disconnected.connect(_on_peer_left)
+	multiplayer.connected_to_server.connect(_on_connected)
+	multiplayer.connection_failed.connect(_worker_disconnected)
+	multiplayer.server_disconnected.connect(_worker_disconnected)
+	var args := OS.get_cmdline_user_args()
+	var headless := DisplayServer.get_name() == "headless"
+	direct_autojoin = OS.is_debug_build() and "--autojoin" in args
+	if "--match-worker" in args:
+		_host_worker()
+		return
+	if OS.is_debug_build() and ("--server" in args or (headless and scene_file_path == "res://main.tscn" and not direct_autojoin and "--headless-client" not in args and "--autoplay" not in args and "--autohost" not in args and "--autolobby" not in args)):
+		_host(false)
+		return
+	headless_session = headless and (direct_autojoin or "--headless-client" in args)
+	if headless_session:
+		if not OS.is_debug_build():
+			get_tree().quit(1)
+			return
+		geometry = WorldGeometry.for_prediction()
+		_setup_directory(args)
+		if direct_autojoin:
+			_join()
+		return
+	if geometry == null:
+		geometry = WorldGeometry.new()
 	add_child(sound)
 	sound.setup(self)
 	self.build_scene()
-	front_end.build_ui()
+	self._build_ui()
 	hud.add_child(chat_ui)
 	hud.move_child(chat_ui, hud.get_node("ResultScreen").get_index())
-	var args = OS.get_cmdline_user_args()
+	_setup_directory(args)
 	for a_ in args:
 		if a_.begins_with("--shot="):
 			shot_path = a_.substr(7)
@@ -615,8 +641,14 @@ func _ready() -> void:
 		elif a_.begins_with("--at="):
 			var xy = a_.substr(5).split(",")
 			shot_pos = Vector2(xy[0].to_float(), xy[1].to_float()) * T
-	if "--autoplay" in args or "--autohost" in args or "--autolobby" in args:
-		self.start_local()
+	var auto_host: bool = "--autohost" in args or "--autolobby" in args
+	if OS.is_debug_build() and (auto_host or "--autoplay" in args):
+		if auto_host:
+			_host(true)
+			if sim == null:
+				return
+		else:
+			self.start_local()
 		var nb = 2
 		for a_ in args:
 			if a_.begins_with("--bots="):
@@ -632,6 +664,8 @@ func _ready() -> void:
 			sim.tick(0.01)
 			sim.elapsed = maxf(0.0, GameSim.FIRST_WAVE_DELAY - 0.5)
 		dev.dev_args(args)
+	elif direct_autojoin:
+		_join()
 
 # --- local match (multiplayer removed for now; GameSim keeps the same API for adding it back) ---------
 func start_local() -> void:
