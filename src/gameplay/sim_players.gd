@@ -242,6 +242,7 @@ static func reset_player(sim: GameSim, p) -> void:
 	p.gathering = false
 	p.gather_pos = Vector2.ZERO
 	p.repair_acc = 0.0
+	p.door_wood_used = 0
 	p.aim = 0.0
 	p.atk = false
 	p.inter = false
@@ -264,8 +265,10 @@ static func reset_player(sim: GameSim, p) -> void:
 	p.activity_target = Vector2.ZERO
 	p.move_credit = SPEED * 0.1
 	p.input_sequence = 0
+	p.awaiting_resume_input = false
 	# index of the resource node a bot is gathering
 	p.bot_node = -1
+	p.erase("gather_candidates")
 	# spawn beside the lighthouse, left or right (behind it the sprite hides you), in front of the workbench
 	# and the storage chest by the north wall
 	var side: float = -1.0 if sim.rng.randf() < 0.5 else 1.0
