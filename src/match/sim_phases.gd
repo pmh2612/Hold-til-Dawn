@@ -97,8 +97,13 @@ static func end(sim: GameSim, win, why) -> void:
 	SimSupplies.clear_supplies(sim)
 	# section 2.5: the result screen stays until the players go back to the lobby
 	sim.phase = "result"
-	sim.t = 0.0
-	sim.result = [win, why, sim.k]
+	sim.result_info = [win, why, sim.k]
+	if sim.managed:
+		sim.t = 10.0
+		sim.result = "won" if win else "lost"
+	else:
+		sim.t = 0.0
+		sim.result = [win, why, sim.k]
 	sim.msg = ("MISSION COMPLETE - " if win else "BEACON LOST - ") + Cs.s(why) + " (night %d)" % [sim.k]
 	sim.enemies.clear()
 	sim.proj.clear()
