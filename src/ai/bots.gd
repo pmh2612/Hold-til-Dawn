@@ -47,6 +47,12 @@ static func add(sim) -> void:
 	if sim.players.has(id):
 		sim.players[id].bot = true
 
+static func replace(p: Dictionary) -> void:
+	p.bot = true
+	p.replacement = true
+	p.nav_t = 0.0
+	p.bot_node = -1
+
 static func remove(sim) -> void:
 	if sim.phase != "lobby":
 		return
