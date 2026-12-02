@@ -333,6 +333,12 @@ func _configure_enet_timeout(peer: ENetPacketPeer) -> void:
 	peer.ping_interval(MatchWorker.ENET_PING_MS)
 	peer.set_timeout(8, MatchWorker.ENET_TIMEOUT_MIN_MS, MatchWorker.ENET_TIMEOUT_MAX_MS)
 
+func _on_peer_left(id: int) -> void:
+	if worker:
+		worker.disconnected(id, Time.get_ticks_msec())
+	elif sim and multiplayer.is_server():
+		sim.remove_player(id)
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
