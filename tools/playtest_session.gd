@@ -82,7 +82,7 @@ func _ready() -> void:
 	if not requested.is_empty():
 		var actual := "legacy"
 		if sim.bot_squad != null:
-			actual = "local" if game.bot_door_policy == null else game.bot_door_policy.mode
+			actual = "local" if game.get("bot_door_policy") == null else game.get("bot_door_policy").mode
 			if sim.bot_squad.model_first:
 				actual = "openrouter-survival" if sim.bot_squad.local_survival else "openrouter-first"
 		if requested != actual:
@@ -97,7 +97,7 @@ func _ready() -> void:
 			get_tree().quit(1)
 			return
 		game.decision_lockstep = true
-		sim.bot_squad.decision_wait_budget_ms = game.BotDoorPolicy.SQUAD_INTERVAL_MS + game.BotDoorPolicy.MAX_AGE_MS
+		sim.bot_squad.decision_wait_budget_ms = preload("res://src/ai/bot-door-policy.gd").SQUAD_INTERVAL_MS + preload("res://src/ai/bot-door-policy.gd").MAX_AGE_MS
 	if DisplayServer.get_name() == "headless":
 		game.hide()
 		game.set_process(false)
@@ -106,8 +106,8 @@ func _ready() -> void:
 	if full_match and "--double-speed" in args:
 		Engine.time_scale = 2.0
 		Engine.physics_ticks_per_second *= 2
-	game.solo = true
-	seed(match_seed)
+	if "solo" in game:
+		game.set("solo", true)
 	sim.start_match(match_seed)
 	if not full_match:
 		# A day-three checkpoint exercises all three doors with the ordinary night director.
@@ -115,12 +115,12 @@ func _ready() -> void:
 		sim.unlock = 2
 		sim.dawn()
 	gather_goal = _gather_goal(sim.players[1].pos)
-	if game.bot_door_policy:
-		mode = game.bot_door_policy.mode
-		game.bot_door_policy.advice_used.connect(_advice_used)
-		game.bot_door_policy.batch_completed.connect(_batch_completed)
+	if game.get("bot_door_policy"):
+		mode = game.get("bot_door_policy").mode
+		game.get("bot_door_policy").advice_used.connect(_advice_used)
+		game.get("bot_door_policy").batch_completed.connect(_batch_completed)
 	if sim.bot_squad != null:
-		mode = "squad_" + ("local" if game.bot_door_policy == null else game.bot_door_policy.mode)
+		mode = "squad_" + ("local" if game.get("bot_door_policy") == null else game.get("bot_door_policy").mode)
 		sim.bot_squad.trace_rescue = true
 		sim.rescue_progress.connect(_rescue_progress)
 		if sim.bot_squad.model_first:
