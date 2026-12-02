@@ -30,6 +30,7 @@ const RESULT_ACTIONS := ["lobby"]
 
 var sim: GameSim
 var control: Protocol
+var match_id := 0
 var creator_admitted := false
 var admitted := {} # peer -> identity
 var last_input := {}
@@ -119,9 +120,12 @@ func _report() -> Dictionary:
 	if admitted.has(leader):
 		last_name = sim.players[leader].name
 	var bots := sim.players.values().filter(func(p): return p.bot).size()
-	return {"name": last_name, "state": state(), "mode": sim.mode, "humans": admitted.size(), "pending": reservations.size(),
+	var report := {"name": last_name, "state": state(), "mode": sim.mode, "humans": admitted.size(), "pending": reservations.size(),
 		"bots": bots, "capacity": CAPACITY, "available": CAPACITY - admitted.size() - reservations.size() - bots - vacancies.size(),
 		"creatorAdmitted": creator_admitted, "leader": leader, "pid": control.pid, "protocol": PROTOCOL, "content": CONTENT}
+	if report.state == "result":
+		report.seed = str(sim.seed_at_start)
+	return report
 
 
 func _send(kind: String, data: Dictionary, now: int) -> bool:
@@ -484,6 +488,7 @@ func action(peer: int, kind: String, arg: Variant, now := 0) -> void:
 					if peer == sim.leader() and (normal_start or development_start):
 						var error := sim.start_match()
 						if error.is_empty():
+							match_id += 1
 							pause_spent.clear()
 							pause_checked_at = now
 							for human in admitted:
@@ -620,7 +625,7 @@ func snapshot(now: int) -> Dictionary:
 		"timeout": "connection" if connection_paused else timeout, "remainingMs": maxi(0, deadline - now) if not timeout.is_empty() else 0, "vacancies": vacancies.values(),
 		"votes": votes.values().count(true), "votesCast": votes.size(), "inputAcks": input_acks,
 		"noEngineer": not sim.players.values().any(func(p): return p.role == 2 and not vacancies.has(p.id))}
-	data.seed = sim.seed_at_start
+	data.match_id = match_id
 	data.result = sim.result
 	data.storage = sim.storage
 	return data

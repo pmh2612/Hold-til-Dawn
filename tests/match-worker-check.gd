@@ -573,6 +573,8 @@ func _check_match_identity() -> void:
 	check(w.state() == "playing" and w.snapshot(1000).get("match_id", 0) == match_id,
 		"resuming preserves the match ID")
 	w.sim.end_without_winner("Result")
+	check(w._report().get("seed") == str(world_seed) and not w.snapshot(1000).has("seed"),
+		"only the authenticated result report retains the world seed")
 	w.update_game(10, 2000)
 	_ready_all(w)
 	w.action(2, "start", 0, 2000)
