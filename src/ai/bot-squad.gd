@@ -849,8 +849,12 @@ func _trip(sim, p, job: Dictionary, dt: float) -> bool:
 			for i in open.slots.size():
 				var slot = open.slots[i]
 				if slot != null and slot[0] in GameSim.COMPONENT_IDS:
-					sim.move_slot(p, ["chest:" + str(open.id), i, "inv", 0])
-					_count("radio_parts_looted")
+					var destination := Bots._find_inv_slot_for(p, slot[0], false)
+					if destination >= 0:
+						var before: int = sim.count(p, slot[0])
+						sim.move_slot(p, ["chest:" + str(open.id), i, "inv", destination])
+						if sim.count(p, slot[0]) > before:
+							_count("radio_parts_looted")
 			_visited[job.target] = true
 			_count("chests_opened")
 			job.returning = true
