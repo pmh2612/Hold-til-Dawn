@@ -237,7 +237,7 @@ func _check_ordered_supplies(squad: RefCounted, sim: GameSim, healer: Dictionary
 	squad.update(sim)
 	next_choice.index = squad._plans.find_custom(func(option):
 		var job: Dictionary = option.jobs[healer.id]
-		return job.kind == "craft" and job.target == 8)
+		return job.kind == "craft" and job.target == GameSim.recipe_idx("bandage"))
 	_check(next_choice.index >= 0, "The model can select a specific recipe for the Healer")
 	for step in 60 * 4:
 		sim.tick(1.0 / 60.0)
