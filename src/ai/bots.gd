@@ -636,6 +636,21 @@ static func repair_door(sim, p, dt: float, door: int) -> bool:
 		return true
 	return sim.use_tactical_item(p, "repair_kit", target)
 
+static func engage(sim, p, enemy, dt: float) -> void:
+	if enemy == null:
+		return
+	fight_foe(sim, p, enemy, p.pos.distance_to(enemy.pos), dt)
+
+static func heal_nearby(sim, p, foe_distance: float, allow_area := true) -> bool:
+	var target = nearest(sim, p, func(q): return q.state == 0 and q.hp < q.maxhp * FLASK_AT, 4.0 * T)
+	if target == null and p.hp < p.maxhp * FLASK_AT:
+		target = p
+	if allow_area and target != null:
+		sim.use_tactical_item(p, "healing_flask", Vector2(target.pos))
+	if foe_distance > 3.0 * T and p.hp < p.maxhp * BANDAGE_AT and sim.count(p, "bandage") > 0 and p.channel <= 0.0:
+		sim.action(p.id, "bandage", 0)
+	return p.channel > 0.0
+
 static func repair(sim, p, dt, urgent_only: bool = false) -> Variant:
 	if sim.count(p, "repair_kit") <= 0:
 		return false
