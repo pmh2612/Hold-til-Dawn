@@ -32,7 +32,11 @@ static func dawn(sim: GameSim) -> void:
 		p.inside = false
 		p.entry = 0.0
 	var idx = [0, 1, 2]
-	idx.shuffle()
+	for i in range(idx.size() - 1, 0, -1):
+		var j := sim.rng.randi_range(0, i)
+		var door = idx[j]
+		idx[j] = idx[i]
+		idx[i] = door
 	sim.active = idx.slice(0, mini(3, sim.k))
 	sim.active.sort()
 	sim.shown_unlock = sim.unlock
@@ -97,14 +101,25 @@ static func end(sim: GameSim, win, why) -> void:
 	SimSupplies.clear_supplies(sim)
 	# section 2.5: the result screen stays until the players go back to the lobby
 	sim.phase = "result"
-	sim.t = 0.0
-	sim.result = [win, why, sim.k]
+	sim.result_info = [win, why, sim.k]
+	if sim.managed:
+		sim.t = 10.0
+		sim.result = "won" if win else "lost"
+	else:
+		sim.t = 0.0
+		sim.result = [win, why, sim.k]
 	sim.msg = ("MISSION COMPLETE - " if win else "BEACON LOST - ") + Cs.s(why) + " (night %d)" % [sim.k]
 	sim.enemies.clear()
 	sim.proj.clear()
 	sim.tele.clear()
 	sim.acid_pools.clear()
 	sim.boss_fx.clear()
+
+static func end_without_winner(sim: GameSim, why) -> void:
+	end(sim, false, why)
+	if sim.managed:
+		sim.result = "no_winner"
+	sim.msg = why
 
 static func to_lobby(sim: GameSim) -> void:
 	SimConstruction.cancel_all_construction(sim)
@@ -113,15 +128,25 @@ static func to_lobby(sim: GameSim) -> void:
 	SimSupplies.clear_supplies(sim)
 	sim.phase = "lobby"
 	sim.msg = ""
-	sim.result = null
+	sim.result = "" if sim.managed else null
+	sim.result_info = null
 	sim.drops.clear()
 	sim.enemies.clear()
 	sim.proj.clear()
 	sim.tele.clear()
 	sim.acid_pools.clear()
 	sim.boss_fx.clear()
+	if sim.managed:
+		for id in sim.players.keys():
+			if sim.players[id].bot:
+				sim.remove_character(id)
+		sim.nodes.clear()
+		sim.towers = [null, null, null]
+		sim.built_walls.clear()
+		sim.world.rebuild(sim.nodes, sim.towers, sim.built_walls)
 	for p in sim.players.values():
 		SimPlayers.reset_player(sim, p)
+	SimSupplies.sync_rescue_components(sim)
 
 static func check_end(sim: GameSim, dt) -> void:
 	if sim.base_hp <= 0:
