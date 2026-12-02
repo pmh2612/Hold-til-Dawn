@@ -278,10 +278,14 @@ static func reset_player(sim: GameSim, p) -> void:
 static func revive_target_for(sim: GameSim, p) -> Variant:
 	if p.state != 0 or is_reacting(p) or not p.inter or p.inside or p.atk or sim.radio_builder == int(p.id) or p.craft_idx >= 0 or p.channel > 0 or p.get("tower_build_t", 0.0) > 0 or p.get("repair_kit_t", 0.0) > 0 or p.get("unlock_chest", -1) >= 0:
 		return null
+	if p.get("replacement", false) and p.role != 1:
+		return null
 	for state in [1, 2]:
 		if state == 2 and SimInventory.count(sim, p, "revive") == 0:
 			continue
 		for q in sim.players.values():
+			if p.bot and p.get("revive_target") != null and q.id != p.revive_target:
+				continue
 			if q.id != p.id and q.state == state and q.pos.distance_to(p.pos) <= 1.5 * T and SimWorld.line_clear(sim, p.pos, q.pos):
 				return q
 	return null
