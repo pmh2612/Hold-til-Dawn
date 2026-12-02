@@ -331,12 +331,16 @@ func _check_rescue_log(squad, sim: GameSim) -> void:
 	target.bleed = 30
 	recorder._observe_rescues()
 	_check(recorder.rescue_counts.feasible_at_down == 1, "One feasible casualty is counted when the Engineer falls")
+	healer.channel = 0.0
+	healer.atk = false
+	healer.inter = true
 	sim.interact(healer, 0.5)
-	_check(recorder.rescue_attempts[healer.id].target == target.id, "The ledger records the actual revive target")
+	_check(recorder.rescue_attempts.get(healer.id, {}).get("target") == target.id, "The ledger records the actual revive target")
 	healer.inter = false
 	sim.tick_players(0.05)
 	recorder._observe_rescues()
 	_check(recorder.rescue_attempts.is_empty(), "An interrupted rescue clears the attempt")
+	healer.inter = true
 	for i in 11:
 		if target.state == 1:
 			sim.interact(healer, 1.0)
@@ -350,6 +354,8 @@ func _check_rescue_log(squad, sim: GameSim) -> void:
 	recorder._observe_rescues()
 	var scout: Dictionary = sim.players[1]
 	scout.pos = target.pos
+	scout.atk = false
+	scout.inter = true
 	sim.interact(scout, 20.0)
 	recorder._observe_rescues()
 	_check(recorder.rescue_counts.rescued_before_bleedout == 2 and recorder.rescue_counts.rescued_from_feasible == 1, "A Scout revive counts for the team but not for the bot success rate")
