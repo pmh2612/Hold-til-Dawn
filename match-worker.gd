@@ -246,7 +246,8 @@ func _release(ticket: String, code: String, now: int) -> bool:
 	requests[reservations[ticket].request].code = code
 	reservations.erase(ticket)
 	if empty_paused_at >= 0 and reservations.is_empty():
-		empty_since += now - empty_paused_at
+		if empty_since >= 0:
+			empty_since += now - empty_paused_at
 		empty_paused_at = -1
 	return true
 
@@ -322,6 +323,7 @@ func admit(peer: int, proof: String, now: int) -> String:
 	admitted[peer] = reservation.identity
 	attempts.erase(peer)
 	empty_since = -1
+	empty_paused_at = -1
 	if reservation.creator:
 		creator_admitted = true
 		_send("creator_admitted", _report(), now)
@@ -467,7 +469,7 @@ func update_game(dt: float, now: int) -> Array:
 
 
 func _empty_window_elapsed(now: int) -> bool:
-	return empty_since >= 0 and empty_paused_at < 0 and now - empty_since >= EMPTY_MS
+	return admitted.is_empty() and empty_since >= 0 and empty_paused_at < 0 and now - empty_since >= EMPTY_MS
 
 
 func _resume() -> void:
