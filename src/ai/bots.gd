@@ -121,6 +121,12 @@ static func assign_rescuers(sim) -> Dictionary:
 			used_bots[best_bot.id] = true
 	return assigned
 
+static func choose_target(sim, p, task: String, candidates: Array, fallback: int) -> int:
+	if candidates.size() < 2 or not sim.bot_decision_policy.is_valid():
+		return fallback
+	var chosen: int = sim.bot_decision_policy.call(sim, p, task, candidates, fallback)
+	return chosen if chosen in candidates else fallback
+
 static func tick(sim, dt) -> void:
 	var playing: bool = sim.phase in ["day", "dusk", "night"]
 	var rescuers: Dictionary = assign_rescuers(sim) if playing else {}
