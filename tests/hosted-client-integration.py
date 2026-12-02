@@ -58,7 +58,7 @@ def interrupt(_signal, _frame):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--release", type=Path, help="use the packaged service and worker PCK with the local Godot binary")
+    parser.add_argument("--release", type=Path, help="use the packaged service and worker PCK with the local (debug) Godot binary; the release export template is not tested")
     args = parser.parse_args()
     release = args.release.resolve() if args.release else None
     if not release:

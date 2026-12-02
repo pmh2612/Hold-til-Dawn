@@ -18,6 +18,12 @@ import tempfile
 import threading
 import time
 
+
+def check(condition, message="check failed"):
+    if not condition:
+        raise AssertionError(message)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 DOMAIN = "hold-til-dawn/control"
 SESSION = "hold-til-dawn/session"
@@ -39,13 +45,13 @@ def read_exact(stream, size):
 
 def recv_frame(stream):
     size, = struct.unpack("!I", read_exact(stream, 4))
-    assert 0 < size <= 8192
+    check(0 < size <= 8192)
     return json.loads(read_exact(stream, size))
 
 
 def checked(record, context, counter, key):
-    assert record[:6] == ["1", "worker", *context, str(counter)]
-    assert hmac.compare_digest(record[-1], mac(key, [DOMAIN, *record[:-1]]).hex())
+    check(record[:6] == ["1", "worker", *context, str(counter)])
+    check(hmac.compare_digest(record[-1], mac(key, [DOMAIN, *record[:-1]]).hex()))
     return record[6], json.loads(base64.b64decode(record[7], validate=True))
 
 
@@ -81,8 +87,8 @@ def fixture(port, key_file, fault=None):
                         hello = recv_frame(connection)
                         context = hello[2:5]
                         kind, data = checked(hello, context, 1, host_key)
-                        assert address[0] == "127.0.0.1" and kind == "hello"
-                        assert context[2] in ["7778", "7779", "7780"]
+                        check(address[0] == "127.0.0.1" and kind == "hello")
+                        check(context[2] in ["7778", "7779", "7780"])
                         nonce = secrets.token_hex(32)
                         send_frame(connection, context, 1, host_key, "challenge",
                                    {"workerNonce": data["nonce"], "managerNonce": nonce}, fault)
@@ -91,8 +97,8 @@ def fixture(port, key_file, fault=None):
                             continue
                         session_key = mac(host_key, [SESSION, "1", *context, data["pid"],
                                                      data["reportSequence"], data["nonce"], nonce])
-                        assert checked(recv_frame(connection), context, 2, session_key) == (
-                            "register", {"pid": data["pid"], "reportSequence": data["reportSequence"]})
+                        check(checked(recv_frame(connection), context, 2, session_key) == (
+                            "register", {"pid": data["pid"], "reportSequence": data["reportSequence"]}))
                         send_frame(connection, context, 2, session_key, "registered", {})
                         sessions[connection] = {"context": context, "key": session_key, "sent": 2,
                                                 "received": 2, "sequence": data["reportSequence"]}
@@ -115,7 +121,7 @@ def fixture(port, key_file, fault=None):
                         state["received"] += 1
                         print(json.dumps({"type": kind, "room": state["context"][0], "data": data}), flush=True)
                         if kind == "heartbeat":
-                            assert data["sequence"] > state["sequence"]
+                            check(data["sequence"] > state["sequence"])
                             state["sequence"] = data["sequence"]
                             state["sent"] += 1
                             send_frame(stream, state["context"], state["sent"], state["key"], "ping", {})
@@ -268,14 +274,14 @@ def run(godot):
                                  "--server"])
         legacy.until("direct UDP server", lambda line: line if "dedicated server on UDP 7777" in line else None)
         legacy_client = client("legacy", 7777, "legacy")
-        assert legacy_client.proc.wait(8) == 0, "Direct host keeps demo bots and solo start"
+        check(legacy_client.proc.wait(8) == 0, "Direct host keeps demo bots and solo start")
         client_line(legacy_client, "CLIENT legacy_started")
         legacy.stop()
 
         for fault in ("mac", "counter", "generation"):
             bad_manager, endpoint = manager_at(0, fault)
             rejected_worker = worker(f"bad-{fault}", 7780, endpoint)
-            assert rejected_worker.proc.wait(8) == 1, "Invalid/unauthenticated control must fail closed"
+            check(rejected_worker.proc.wait(8) == 1, "Invalid/unauthenticated control must fail closed")
             bad_manager.stop()
 
         manager, port = manager_at(0)
@@ -286,33 +292,33 @@ def run(godot):
         upstream = contextlib.ExitStack()
         stack.callback(upstream.close)
         blocked = upstream.enter_context(upstream_relay(7780, 7778))
-        assert a_ready["pid"] != b_ready["pid"] and not a_ready["creatorAdmitted"] and a_ready["humans"] == 0
+        check(a_ready["pid"] != b_ready["pid"] and not a_ready["creatorAdmitted"] and a_ready["humans"] == 0)
         collision = worker("collision", 7778, port)
-        assert collision.proc.wait(4) == 1, "Existing UDP binding must fail closed"
-        assert reserve(manager, "north", "NotCreator")["code"] == "creator_pending"
+        check(collision.proc.wait(4) == 1, "Existing UDP binding must fail closed")
+        check(reserve(manager, "north", "NotCreator")["code"] == "creator_pending")
 
         alice_ticket = reserve(manager, "north", "Alice", creator=True)
-        assert 19000 <= alice_ticket["ttlMs"] <= 20000
+        check(19000 <= alice_ticket["ttlMs"] <= 20000)
         wrong_room = client("south", 7779, "stale_ticket", alice_ticket, "invalid_ticket")
-        assert wrong_room.proc.wait(8) == 0, "Another room rejects the unused creator ticket"
+        check(wrong_room.proc.wait(8) == 0, "Another room rejects the unused creator ticket")
         alice = client("north", 7780, "play", alice_ticket)
         client_line(alice, "CLIENT result admitted")
-        assert event(manager, "creator_admitted", "north")[1]["name"] == "Alice"
+        check(event(manager, "creator_admitted", "north")[1]["name"] == "Alice")
         for kind, rejection in (("wrong_secret", "invalid_proof"), ("wrong_content", "incompatible_content")):
             carol_ticket = reserve(manager, "south", "Carol", creator=True)
             bad_client = client("south", 7779, kind, carol_ticket, rejection)
-            assert bad_client.proc.wait(8) == 0, f"ENet {kind} rejection"
+            check(bad_client.proc.wait(8) == 0, f"ENet {kind} rejection")
             command(manager, "south", "cancel", {"requestId": carol_ticket["requestId"]})
-            assert event(manager, "cancellation", "south")[1]["code"] == "cancelled"
-            assert b.proc.wait(4) == 0, "Cancelled unpublished creator releases its worker port"
+            check(event(manager, "cancellation", "south")[1]["code"] == "cancelled")
+            check(b.proc.wait(4) == 0, "Cancelled unpublished creator releases its worker port")
             b = worker("south", 7779, port)
             event(manager, "ready", "south")
         carol = client("south", 7779, "play", reserve(manager, "south", "Carol", creator=True))
         client_line(carol, "CLIENT result admitted")
         first_report, first_state = event(manager, "heartbeat", "south", lambda d: d["humans"] == 1)
         next_report, next_state = event(manager, "heartbeat", "south", lambda d: d["humans"] == 1)
-        assert next_state["sequence"] == first_state["sequence"] + 1 and 0.85 <= next_report - first_report <= 1.2
-        assert 0 < next_state["maxFrameMs"] < 250
+        check(next_state["sequence"] == first_state["sequence"] + 1 and 0.85 <= next_report - first_report <= 1.2)
+        check(0 < next_state["maxFrameMs"] < 250)
         os.kill(b.proc.pid, signal.SIGSTOP)
         try:
             time.sleep(0.7)
@@ -325,8 +331,8 @@ def run(godot):
         command(manager, "north", "reserve", {"requestId": "inspect-authority"})
         event(manager, "reservation", "north", lambda d: d["requestId"] == "inspect-authority")
         _, untouched = event(manager, "heartbeat", "north")
-        assert (untouched["state"], untouched["mode"], untouched["name"], untouched["humans"],
-                untouched["available"], untouched["bots"], untouched["pending"]) == ("waiting", 1, "Alice", 1, 4, 0, 0)
+        check((untouched["state"], untouched["mode"], untouched["name"], untouched["humans"],
+                untouched["available"], untouched["bots"], untouched["pending"]) == ("waiting", 1, "Alice", 1, 4, 0, 0))
         waiting_ticket = reserve(manager, "north", "Waiting")
         proof_file = Path(temp, "send-proof")
         waiting = client("north", 7778, "deferred", waiting_ticket, "room_started", proofFile=str(proof_file))
@@ -338,12 +344,12 @@ def run(godot):
         event(manager, "reservation_cancelled", "north",
               lambda d: d == {"requestId": waiting_ticket["requestId"], "reason": "room_started"})
         proof_file.touch()
-        assert waiting.proc.wait(4) == 0, "Start invalidates an assigned, already challenged ticket"
+        check(waiting.proc.wait(4) == 0, "Start invalidates an assigned, already challenged ticket")
         client_line(bob, "CLIENT movement_validated")
         _, sample = client_line(bob, "CLIENT sample")
         _, _, seed, match_time, _ = sample.split()
-        assert int(seed) != 0 and float(match_time) > 350
-        assert silent.proc.wait(8) == 0, "Pre-admission peer got no snapshots and timed out"
+        check(int(seed) != 0 and float(match_time) > 350)
+        check(silent.proc.wait(8) == 0, "Pre-admission peer got no snapshots and timed out")
         client_line(silent, "CLIENT preadmission_timeout")
         client_line(a, "WORKER peer_removed " + silent_connected.split()[-1])
         client_line(carol, "CLIENT state waiting/")
@@ -352,21 +358,21 @@ def run(godot):
         manager.stop(abrupt=True)
         sampled_at, before_restart = sample_after(bob, time.monotonic())
         _, after = sample_after(bob, sampled_at + 2)
-        assert before_restart.split()[2] == after.split()[2] == seed
-        assert float(after.split()[3]) < float(before_restart.split()[3]), "Simulation progresses without manager"
+        check(before_restart.split()[2] == after.split()[2] == seed)
+        check(float(after.split()[3]) < float(before_restart.split()[3]), "Simulation progresses without manager")
         snapshot_count = int(after.split()[4]) - int(before_restart.split()[4])
         game_seconds = float(before_restart.split()[3]) - float(after.split()[3])
         rate = snapshot_count / game_seconds
-        assert 18 <= rate <= 22, f"Expected about 20 snapshots/s, received {rate:.1f} snapshots/s over {game_seconds:.2f}s"
+        check(18 <= rate <= 22, f"Expected about 20 snapshots/s, received {rate:.1f} snapshots/s over {game_seconds:.2f}s")
         manager, _ = manager_at(port)
         restored = event(manager, "heartbeat", "north")[1]
-        assert restored["pid"] == old["pid"] and restored["sequence"] > old["sequence"] and restored["humans"] == 3
+        check(restored["pid"] == old["pid"] and restored["sequence"] > old["sequence"] and restored["humans"] == 3)
         command(manager, "north", "reserve", {"requestId": "stale", "identity": "Stale", "name": "Stale", "role": 2,
                                                "creator": False, "expiresAt": int(time.time() * 1000) + 20000},
                 fault="generation")
         event(manager, "ready", "north", lambda d: d["humans"] == 3 and d["pending"] == 0)
-        assert a.proc.poll() is None
-        assert reserve(manager, "north", "Latecomer")["code"] == "room_started"
+        check(a.proc.poll() is None)
+        check(reserve(manager, "north", "Latecomer")["code"] == "room_started")
 
         # A short upstream burst leaves the match running, then a longer recoverable burst pauses it.
         blocked.set()
@@ -376,12 +382,12 @@ def run(godot):
         burst = time.monotonic()
         blocked.set()
         frozen, _ = client_line(bob, "CLIENT state timeout/connection")
-        assert 0 <= frozen - burst < 1.0, "Upstream loss freezes within one second"
+        check(0 <= frozen - burst < 1.0, "Upstream loss freezes within one second")
         _, retained = event(manager, "heartbeat", "north", lambda d: d["state"] == "timeout")
-        assert retained["humans"] == 3 and retained["bots"] == 0 and retained["name"] == "Alice"
+        check(retained["humans"] == 3 and retained["bots"] == 0 and retained["name"] == "Alice")
         blocked.clear()
         transition, line = client_line(bob, "CLIENT state ")
-        assert line == "CLIENT state playing/" and transition - burst < 2, "Recovered traffic resumes without a vote"
+        check(line == "CLIENT state playing/" and transition - burst < 2, "Recovered traffic resumes without a vote")
 
         # Leave the upstream link blocked until ENet confirms the departure.
         # Let ENet acknowledge its ping retries before starting a new outage.
@@ -389,32 +395,32 @@ def run(godot):
         gone = time.monotonic()
         blocked.set()
         frozen_at, _ = client_line(bob, "CLIENT state timeout/connection")
-        assert 0 <= frozen_at - gone < 1.0, "Active player disappearance must freeze within one second"
+        check(0 <= frozen_at - gone < 1.0, "Active player disappearance must freeze within one second")
         confirmed, _ = client_line(bob, "CLIENT state timeout/continue")
-        assert 1.1 < confirmed - gone < 4.5, "Only ENet timeout finalizes the departure before the 5 s client deadline"
+        check(1.1 < confirmed - gone < 4.5, "Only ENet timeout finalizes the departure before the 5 s client deadline")
         print(f"ENet upstream loss: pause at {frozen_at - gone:.3f}s, departure confirmed at {confirmed - gone:.3f}s")
         _, succession = event(manager, "heartbeat", "north", lambda d: d["state"] == "timeout" and d["humans"] == 2)
-        assert succession["name"] == "Bob" and succession["humans"] == 2
+        check(succession["name"] == "Bob" and succession["humans"] == 2)
         client_line(bob, "CLIENT state timeout/bot")
         countdown, _ = client_line(bob, "CLIENT state timeout/countdown")
         resumed, _ = client_line(bob, "CLIENT state playing/")
-        assert 2.85 <= resumed - countdown <= 3.3, "Resume countdown lasts three seconds"
-        assert carol.proc.poll() is None and b.proc.poll() is None, "Second room is unaffected"
+        check(2.85 <= resumed - countdown <= 3.3, "Resume countdown lasts three seconds")
+        check(carol.proc.poll() is None and b.proc.poll() is None, "Second room is unaffected")
         alice.stop(abrupt=True)
         upstream.close()
         empty = worker("empty", 7780, port)
         empty_started, _ = event(manager, "ready", "empty")
         for room, proc in (("north", a), ("south", b)):
             command(manager, room, "close")
-            assert event(manager, "closing", room)[1]["code"] == "closed"
-            assert proc.proc.wait(5) == 0
+            check(event(manager, "closing", room)[1]["code"] == "closed")
+            check(proc.proc.wait(5) == 0)
         reused = worker("south", 7779, port, generation="next")
         event(manager, "ready", "south")
         stale_client = client("south", 7779, "stale_ticket", carol_ticket, "invalid_ticket")
-        assert stale_client.proc.wait(8) == 0, "Reused port rejects a prior generation's ticket"
+        check(stale_client.proc.wait(8) == 0, "Reused port rejects a prior generation's ticket")
         command(manager, "south", "close")
-        assert reused.proc.wait(5) == 0
-        assert empty.proc.wait(65) == 0 and 59 <= time.monotonic() - empty_started <= 65, "Empty worker exits after sixty seconds"
+        check(reused.proc.wait(5) == 0)
+        check(empty.proc.wait(65) == 0 and 59 <= time.monotonic() - empty_started <= 65, "Empty worker exits after sixty seconds")
         print("match-worker-integration: legacy host, control, ENet, two rooms, recovery, freeze and shutdown passed")
 
 
