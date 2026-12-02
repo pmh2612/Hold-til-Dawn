@@ -241,6 +241,9 @@ static func think(sim, p, slot, dt, rescue_target = null) -> void:
 				p.atk = true
 		return
 	var foe_d: float = INF if foe_ == null else p.pos.distance_to(foe_.pos)
+	if sim.bot_squad != null and sim.bot_squad.model_first:
+		sim.bot_squad.run_first(sim, p, post_, foe_, dt)
+		return
 	if use_tactical_items(sim, p, foe_, foe_d):
 		return
 	# Finish an active tower build channel unless danger forces an abort.
@@ -273,6 +276,8 @@ static func think(sim, p, slot, dt, rescue_target = null) -> void:
 				p.aim = (Vector2(foe_.pos) - Vector2(p.pos)).angle()
 				p.atk = true
 			return
+	if sim.bot_squad != null and sim.bot_squad.run_priority(sim, p, dt, foe_d):
+		return
 	# 3) Single designated rescuer revives the assigned downed/dead teammate.
 	if rescue_target != null:
 		var rev_safe: float = 1.5 * T if p.get("revive_target") == rescue_target.id else 2.2 * T
@@ -303,7 +308,8 @@ static func think(sim, p, slot, dt, rescue_target = null) -> void:
 	# 8) Active daytime loop: deliver radio parts, craft upgrades/bandages/backpack anytime, explore chests,
 	#    deposit surplus when bag is full, and gather goal resources — never standing idle.
 	if sim.phase == "day":
-		think_day(sim, p, slot, post_, dt)
+		if sim.bot_squad == null or not sim.bot_squad.run(sim, p, dt):
+			think_day(sim, p, slot, post_, dt)
 		return
 	# 9) Dusk & night: hold the assigned defensive post outside the active door.
 	if p.pos.distance_to(post_) > 0.3 * T:
