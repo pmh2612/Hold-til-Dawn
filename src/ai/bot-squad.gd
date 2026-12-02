@@ -720,10 +720,10 @@ func run_first(sim, p, post_: Vector2, foe, dt: float) -> void:
 	var job: Dictionary = jobs.get(p.id, {})
 	var near: float = INF if foe == null else p.pos.distance_to(foe.pos)
 	if local_survival and job.get("kind", "") in ["", "expedition", "stockpile", "hold", "craft"] and not _channeling(sim, p):
-		var flasks: int = p.flasks
-		var bandaging := GameSim.Bots.heal_nearby(sim, p, near, true)
-		if p.flasks < flasks:
-			_survival_event(sim, p, job, "flask")
+		var healing_count: int = sim.count(p, "healing_flask")
+		var bandaging := Bots.heal_nearby(sim, p, near, true)
+		if sim.count(p, "healing_flask") < healing_count:
+			_survival_event(sim, p, job, "area_heal")
 		if bandaging:
 			_survival_event(sim, p, job, "bandage")
 			job.erase("checked_at")
