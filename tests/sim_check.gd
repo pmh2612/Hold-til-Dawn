@@ -143,6 +143,43 @@ func check_titanium_placement() -> void:
 			invalid += 1
 	self.check(invalid == 0, "procedural titanium accepts only valid mineable sites for seeds 1 to 40")
 
+func check_replacement_rules() -> void:
+	var s := GameSim.new()
+	s.managed = true
+	s.add_player(1, "Eng", 2)
+	s.add_player(2, "Scout", 0)
+	s.add_player(3, "Healer", 1)
+	s.start_match(37)
+	var leaver: Dictionary = s.players[1]
+	for part_id in GameSim.COMPONENT_IDS:
+		s.set_count(leaver, part_id, 1)
+	s.set_count(leaver, "herb", 9)
+	s.mark_vacant(1)
+	s.resolve_vacancy(1, true, false)
+	self.check(leaver.bot and leaver.replacement and s.leader() == 2, "a replacement bot cannot lead the crew")
+	var kept := 0
+	for part_id in GameSim.COMPONENT_IDS:
+		kept += s.count(leaver, part_id)
+	self.check(kept == 0 and s.count(leaver, "herb") == 9, "a replacement hands radio parts to the crew without an inventory drop")
+	var r := GameSim.new()
+	r.add_player(1, "Eng", 2)
+	r.add_player(2, "Scout", 0)
+	r.add_player(3, "Healer", 1)
+	r.start_match(37)
+	var helper: Dictionary = r.players[1]
+	var dead: Dictionary = r.players[2]
+	var downed: Dictionary = r.players[3]
+	helper.bot = true
+	helper.inter = true
+	r.set_count(helper, "revive", 1)
+	dead.state = 2
+	downed.state = 1
+	dead.pos = helper.pos + Vector2(0.5 * GameSim.T, 0)
+	downed.pos = helper.pos + Vector2(-0.5 * GameSim.T, 0)
+	helper.revive_target = dead.id
+	var target = SimPlayers.revive_target_for(r, helper)
+	self.check(target != null and target.id == downed.id, "an ordinary bot switches to a downed teammate in reach")
+
 func run_checks() -> void:
 	var arguments = OS.get_cmdline_user_args()
 	if arguments.has("--replay-doors-only"):
@@ -158,6 +195,7 @@ func run_checks() -> void:
 	if arguments.has("--multiplayer-only"):
 		check_day_vote_feedback()
 		check_vacancy_inventory()
+		check_replacement_rules()
 		print("FAILED %d" % [fails] if fails else "ALL OK")
 		get_tree().quit(1 if fails else 0)
 		return
@@ -178,6 +216,7 @@ func run_checks() -> void:
 		check_replay_doors()
 		check_day_vote_feedback()
 		check_vacancy_inventory()
+		check_replacement_rules()
 	if not arguments.has("--progression-only"):
 		check_bosses()
 	print("FAILED %d" % [fails] if fails else "ALL OK")
