@@ -101,9 +101,7 @@ func escape_key() -> void:
 		main.build_menu.close_build()
 		main.inventory.drag_from = null
 		return
-	if main.snap.get("ph", "") == "result":
-		return
-	if main.multiplayer.multiplayer_peer != null:
-		main.back_to_menu("Left the room")
+	# Online, the overlay also opens on the result screen so its Leave button can exit the room.
+	if main.snap.get("ph", "") == "result" and not main.networked():
 		return
 	paused = not paused

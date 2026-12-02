@@ -785,7 +785,7 @@ func move(dt) -> void:
 		local_sim_curr = Vector2(me[2])
 		pending_inputs.clear()
 	var playing: bool = snap.ph in ["day", "dusk", "night"] and snap.get("room", {}).get("timeout", "").is_empty()
-	var input_blocked: bool = chat_ui.blocks_gameplay()
+	var input_blocked: bool = chat_ui.blocks_gameplay() or pause_menu.paused
 	var sim_me = sim.players.get(my_id) if sim != null else null
 	var sim_reacting: bool = sim_me != null and SimPlayers.is_reacting(sim_me)
 	var reacting: bool = me[5] == 0 and (snap.get("hit_reactions", {}).has(my_id) or sim_reacting)
@@ -799,7 +799,7 @@ func move(dt) -> void:
 		else:
 			local_pos = Vector2(local_pos).lerp(Vector2(me[2]), minf(1.0, dt * 20.0))
 		pending_inputs.clear()
-	elif playing and me[5] == 0 and not inventory.drop_prompt_open:
+	elif playing and me[5] == 0 and not inventory.drop_prompt_open and not pause_menu.paused:
 		var dir = Vector2(self._key(68) - self._key(65), self._key(83) - self._key(87))
 		var slow_mul: float = 0.7 if snap.get("slowed", {}).has(my_id) else 1.0
 		var destination = local_pos + dir.normalized() * GameSim.SPEED * (1.2 if me[1] == 0 else 1.0) * (1.2 if me.size() > 30 and me[30] else 1.0) * slow_mul * dt
@@ -1003,7 +1003,7 @@ func _process(delta: float) -> void:
 	build_menu.local_note_t -= dt
 	# Your own character moves every rendered frame (not at the 60 Hz physics rate), so it glides at any
 	# monitor refresh rate; the simulation still checks every position it receives.
-	if my_id != 0 and snap.has("ps") and not pause_menu.paused:
+	if my_id != 0 and snap.has("ps") and (not pause_menu.paused or networked()):
 		self._move(minf(dt, 0.05))
 	var ph = snap.get("ph", "")
 	var in_game = ph in ["day", "dusk", "night", "result"]
