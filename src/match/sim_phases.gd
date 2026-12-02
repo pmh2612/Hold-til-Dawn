@@ -32,7 +32,11 @@ static func dawn(sim: GameSim) -> void:
 		p.inside = false
 		p.entry = 0.0
 	var idx = [0, 1, 2]
-	idx.shuffle()
+	for i in range(idx.size() - 1, 0, -1):
+		var j := sim.rng.randi_range(0, i)
+		var door = idx[j]
+		idx[j] = idx[i]
+		idx[i] = door
 	sim.active = idx.slice(0, mini(3, sim.k))
 	sim.active.sort()
 	sim.shown_unlock = sim.unlock
