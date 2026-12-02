@@ -406,6 +406,15 @@ func c_join(pname: String, role: int) -> void:
 	if OS.is_debug_build() and sim and not worker:
 		sim.add_player(multiplayer.get_remote_sender_id(), pname, role)
 
+func _on_connected() -> void:
+	my_id = multiplayer.get_unique_id()
+	if connection == Connection.CONNECTING and not admission.is_empty():
+		_configure_enet_timeout((multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(1))
+		worker_linked = true
+		c_admission_begin.rpc_id(1, MatchWorker.PROTOCOL, MatchWorker.CLIENT_BUILD, admission.ticket, admission.nonce)
+	elif connection == Connection.DIRECTORY and OS.is_debug_build():
+		c_join.rpc_id(1, _name(), 2 if direct_autojoin else role_opt.selected if role_opt.item_count > 0 else 2)
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
