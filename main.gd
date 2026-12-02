@@ -44,6 +44,35 @@ const TOWER_SCALE = 2.0
 const BODY_R = 0.3 * T
 const ENEMY_BODY = 0.6
 var sim
+const PORT := 7777
+static var MatchWorker: Script:
+	get:
+		return load("res://match-worker.gd")
+const LobbyClient = preload("res://multiplayer/lobby-client.gd")
+const BOT_POLICY_PATH := "res://src/ai/bot-door-policy.gd"
+const WORKER_LIVE_MS := 4800
+const MAX_SNAPSHOT_BYTES := 1_048_576
+enum Connection { DIRECTORY, RESERVING, CONNECTING, ADMITTED, CREW, MATCH }
+
+var worker
+var directory: LobbyClient
+var directory_open := false
+var directory_url := ""
+var connection := Connection.DIRECTORY
+var admission := {}
+var admission_deadline := 0
+var worker_linked := false
+var proof_sent := false
+var last_worker_packet := 0
+var last_worker_ack := 0
+var worker_ack := 0
+var notice := ""
+var solo := false
+var headless_session := false
+var direct_autojoin := false
+static var _direct_join_reported := false
+var bot_door_policy
+
 var snap = {}
 var my_id = 0
 var local_pos = Vector2.ZERO
