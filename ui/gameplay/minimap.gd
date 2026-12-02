@@ -63,9 +63,9 @@ func map_rect(vs) -> Rect2:
 
 func draw_minimap(c, vs, me) -> void:
 	if map_tex == null:
-		if main.deco.size() == 0:
-			return
 		self.build_map_texture()
+		if map_tex == null:
+			return
 	var ci = c
 	var r: Rect2 = self.map_rect(vs)
 	var big: bool = map_big
