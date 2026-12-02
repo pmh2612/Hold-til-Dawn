@@ -103,8 +103,8 @@ static func short_cause(win: bool, why: String) -> String:
 func _process(delta: float) -> void:
 	if main == null:
 		return
-	var r = main.snap.get("result", null)
-	var should_show: bool = main.snap.get("ph", "") == "result" and r != null
+	var r := main.result_triple()
+	var should_show: bool = main.snap.get("ph", "") == "result" and not r.is_empty()
 	visible = should_show
 	if not visible:
 		active = false
@@ -113,7 +113,8 @@ func _process(delta: float) -> void:
 		row_nodes.clear()
 		return
 	var win: bool = bool(r[0])
-	cause_text = short_cause(win, Cs.s(r[1]))
+	var neutral: bool = main.result_without_winner()
+	cause_text = Cs.s(r[1]) if neutral else short_cause(win, Cs.s(r[1]))
 	night_num = int(r[2])
 	if not active:
 		active = true
@@ -122,7 +123,7 @@ func _process(delta: float) -> void:
 		stats_shown_at = INTRO_DURATION
 		_init_particles(win)
 		_style_box(win)
-		%Title.text = "VICTORY" if win else "DEFEAT"
+		%Title.text = "MATCH ENDED" if neutral else ("VICTORY" if win else "DEFEAT")
 		%Title.add_theme_color_override("font_color", Main.GOLD if win else Main.NEON_RED)
 		%Cause.text = cause_text
 		%Cause.add_theme_color_override("font_color", Color("F5E6C4") if win else Color("FFB0A8"))
@@ -163,7 +164,8 @@ func _process(delta: float) -> void:
 				lbl.position.x = base_x - (1.0 - rk) * 14.0
 		var back_k: float = clampf((st - 0.25) / 0.25, 0.0, 1.0)
 		%Back.modulate.a = back_k
-		%Back.disabled = back_k < 0.5
+		%Back.visible = not main.snap.has("room")
+		%Back.disabled = back_k < 0.5 or main.snap.has("room")
 
 
 func _fill_table(rows) -> void:
