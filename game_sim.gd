@@ -376,13 +376,22 @@ func humans() -> Variant:
 	return players.values().filter(func(p): return not p.bot).size()
 
 func input(id, pos, aim, atk, inter, ent, tp, sequence = null) -> void:
-	if sequence == null: sequence = 0
+	if sequence == null:
+		sequence = 0
+	if frozen or (managed and (phase not in ["day", "dusk", "night"] or int(sequence) <= 0)):
+		return
 	var p = players.get(id)
 	if p == null or not pos.is_finite() or not is_finite(aim):
+		return
+	if managed and tp != p.tp:
 		return
 	if sequence > 0 and sequence <= p.input_sequence:
 		return
 	p.input_sequence = sequence
+	if p.get("awaiting_resume_input", false) and not inter:
+		p.gathering = false
+		p.gather_acc = 0.0
+	p.awaiting_resume_input = false
 	if SimPlayers.is_reacting(p):
 		p.atk = false
 		p.inter = false
