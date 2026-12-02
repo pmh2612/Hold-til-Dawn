@@ -596,6 +596,9 @@ func _track_local_step(dt: float, now: int) -> bool:
 		local_sim_valid = false
 	return true
 
+func _cast_timeout_vote(yes: bool) -> void:
+	pause_menu.cast_timeout_vote(yes)
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
