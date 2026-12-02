@@ -510,7 +510,7 @@ func action(id, kind, arg) -> void:
 			enemies.clear()
 			t = 0.0
 
-func start_match() -> Variant:
+func start_match(replay_seed: Variant = null) -> String:
 	var eng = false
 	for p in players.values():
 		if p.role == 2:
@@ -518,7 +518,13 @@ func start_match() -> Variant:
 	if not eng:
 		return "Need at least one Engineer"
 	# ponytail: GDD wants 3-5 players, all Ready (BAL-01, card H08); 1+ allowed until the Ready lobby exists.
-	rng.randomize()
+	if bot_squad != null:
+		bot_squad.reset()
+	if replay_seed == null:
+		rng.randomize()
+	else:
+		rng.seed = int(replay_seed)
+	seed_at_start = int(rng.seed)
 	chat.clear()
 	n0 = players.size()
 	k = 1
@@ -544,6 +550,14 @@ func start_match() -> Variant:
 	built_walls = []
 	clock = 0.0
 	last_door = -1
+	bot_step_accumulator = 0.0
+	if managed:
+		result = ""
+		result_info = null
+		door_pause = [0.0, 0.0, 0.0]
+		ext = -1.0
+		pad_clear = [0.0, 0.0, 0.0]
+		next_id = 0
 	SimBosses.draw_bosses(self)
 	SimWorld.gen_nodes(self)
 	for p in players.values():
