@@ -5,6 +5,55 @@ const Policy = preload("res://src/ai/bot-door-policy.gd")
 var failures := 0
 
 
+func _check_replacement_day() -> void:
+	var sim := GameSim.new()
+	sim.add_player(1, "Crew", 2)
+	sim.add_player(2, "Replacement Engineer", 2)
+	sim.add_player(3, "Replacement Scout", 0)
+	sim.action(1, "add_bot", 0)
+	_check(sim.start_match(37).is_empty(), "Replacement day fixture starts")
+	for id in [2, 3]:
+		sim.mark_vacant(id)
+		sim.resolve_vacancy(id, true, true)
+	var engineer: Dictionary = sim.players[2]
+	var scout: Dictionary = sim.players[3]
+	var ordinary: Dictionary = sim.players[-1]
+	var human: Dictionary = sim.players[1]
+	sim.set_count(engineer, "titanium", 2)
+	human.state = 1
+	human.bleed = 30.0
+	human.pos = scout.pos + Vector2(12, 0)
+	ordinary.pos = scout.pos + Vector2(24, 0)
+	var assigned := Bots.assign_rescuers(sim)
+	_check(assigned.get(ordinary.id) == human and not assigned.has(scout.id),
+		"A nearby downed teammate goes to the ordinary bot instead of the replacement Scout")
+	human.state = 0
+	var initial_towers: Array = sim.towers.duplicate(true)
+	var kit := [sim.count(engineer, "hammer"), sim.count(scout, "starter_bow")]
+	var last := {2: engineer.pos, 3: scout.pos}
+	var still := {2: 0.0, 3: 0.0}
+	var mobile := true
+	var did_move := {2: false, 3: false}
+	var did_work := false
+	while sim.phase == "day":
+		sim.tick(0.1)
+		for actor in [engineer, scout]:
+			var id: int = actor.id
+			var origin: Vector2 = last[id]
+			var moving: bool = origin.distance_to(actor.pos) > 4.0
+			if moving:
+				last[id] = actor.pos
+				did_move[id] = true
+			var working: bool = actor.activity in ["gather", "heal", "repair", "revive"] or actor.atk
+			var holding: bool = Vector2(actor.pos).distance_to(Bots.replacement_post(sim, actor)) <= GameSim.T
+			still[id] = 0.0 if moving or working or holding else still[id] + 0.1
+			mobile = mobile and still[id] <= 10.0
+			did_work = did_work or actor.craft_idx >= 0 or actor.tower_build_t > 0.0
+	_check(mobile and did_move[2] and did_move[3], "Replacement Engineer and Scout keep working or move to a safe hold point")
+	_check(not did_work and sim.towers == initial_towers and sim.count(engineer, "titanium") == 2
+		and sim.count(engineer, "hammer") == kit[0] and sim.count(scout, "starter_bow") == kit[1],
+		"Replacement bots neither craft nor build during the simulated day")
+
 func _initialize() -> void:
 	_run.call_deferred()
 
