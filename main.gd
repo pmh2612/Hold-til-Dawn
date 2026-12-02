@@ -211,6 +211,9 @@ func _move(dt: float) -> void:
 func escape_key() -> void:
 	pause_menu.escape_key()
 
+func networked() -> bool:
+	return multiplayer.multiplayer_peer != null and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer)
+
 func result_without_winner() -> bool:
 	var result = snap.get("result")
 	return snap.get("ph", "") == "result" and result is String and result == "no_winner"
@@ -575,7 +578,7 @@ func _track_local_step(dt: float, now: int) -> bool:
 			multiplayer.multiplayer_peer.close()
 			get_tree().quit(worker.exit_code)
 			return false
-	elif not pause_menu.paused or multiplayer.multiplayer_peer != null:
+	elif not pause_menu.paused or networked():
 		sim.tick(dt)
 	elif sim:
 		return false
@@ -763,7 +766,7 @@ func _physics_process(delta: float) -> void:
 	if frame % 3 != 0:
 		return
 	var data: Dictionary = worker.snapshot(now) if worker else sim.snapshot()
-	if multiplayer.multiplayer_peer != null:
+	if networked():
 		var public_wire := _snapshot_wire(data, 0)
 		for peer_id in (worker.admitted.keys() if worker else multiplayer.get_peers()):
 			if sim.players.has(peer_id):
@@ -826,7 +829,7 @@ func move(dt) -> void:
 				pending_inputs.erase(pending_inputs.keys()[0])
 		if sim:
 			sim.input(my_id, local_pos, aim, atk, inter, ent, local_tp, input_sequence)
-		elif multiplayer.multiplayer_peer != null:
+		elif networked():
 			c_input.rpc_id(1, local_pos, aim, atk, inter, ent, local_tp, input_sequence)
 
 func _unhandled_input(input_event) -> void:
