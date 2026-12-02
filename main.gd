@@ -369,6 +369,12 @@ func _on_admission_result(code: String) -> void:
 func s_admission_result(code: String) -> void:
 	_on_admission_result(code)
 
+@rpc("any_peer", "call_remote", "reliable")
+func c_admission_prove(proof: String) -> void:
+	if worker:
+		var id := multiplayer.get_remote_sender_id()
+		s_admission_result.rpc_id(id, worker.admit(id, proof, Time.get_ticks_msec()))
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
