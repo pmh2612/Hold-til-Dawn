@@ -17,6 +17,10 @@ class ActionSim extends GameSim:
 	func action(peer, kind, arg) -> void:
 		actions.append([peer, kind, arg])
 
+class ReplaySim extends GameSim:
+	func start_match(_replay_seed: Variant = null) -> String:
+		return super.start_match(12345)
+
 var failures := 0
 
 
@@ -28,6 +32,7 @@ func _initialize() -> void:
 	_check_sim_action_guards()
 	_check_worker_actions()
 	_check_match()
+	_check_match_identity()
 	_check_chest_snapshots()
 	_check_timeout_paths()
 	_check_stalled_input()
@@ -472,7 +477,7 @@ func _check_match() -> void:
 	var nonce := Protocol.random_hex(32)
 	var challenge := _challenge(w, 5, assigned.ticketId, nonce, 0)
 	w.action(2, "start", 0)
-	check(w.state() == "playing" and w.snapshot(0).seed == w.sim.seed_at_start, "three Ready humans start seeded match")
+	check(w.state() == "playing", "three Ready humans start the match")
 	check(w.reservations.is_empty() and w.reserve(pending, 1, WALL + 1).code == "room_started", "start cancels reserves")
 	check(w.admit(5, _proof(w, 5, assigned, nonce, challenge.challenge), 1) == "room_started"
 		and _challenge(w, 6, assigned.ticketId, nonce, 1).code == "room_started", "assigned ticket reports Start before or after challenge")
@@ -547,6 +552,35 @@ func _check_match() -> void:
 	check(w.state() == "result" and w.sim.result == "no_winner" and not w.sim.frozen, "last human leaves, match ends immediately")
 	w.update_game(10, 14200)
 	check(w.state() == "waiting" and w.ready.is_empty() and w.sim.players.is_empty(), "lobby reset clears Ready and bots")
+
+
+func _check_match_identity() -> void:
+	var w := _worker(ReplaySim.new())
+	_join(w, 2)
+	_join(w, 3)
+	_ready_all(w)
+	w.action(2, "start", 0)
+	var started := w.snapshot(0)
+	var match_id: Variant = started.get("match_id", 0)
+	var world_seed: int = w.sim.seed_at_start
+	check(w.state() == "playing" and not started.has("seed") and match_id is int and match_id != 0,
+		"player snapshots carry a nonzero match ID and keep the world seed private")
+	w.receive_input(3, 1, 900)
+	w.update_game(0, 900)
+	check(w.connection_paused, "the match pauses when one player stalls")
+	w.receive_input(2, 1, 1000)
+	w.update_game(0, 1000)
+	check(w.state() == "playing" and w.snapshot(1000).get("match_id", 0) == match_id,
+		"resuming preserves the match ID")
+	w.sim.end_without_winner("Result")
+	w.update_game(10, 2000)
+	_ready_all(w)
+	w.action(2, "start", 0, 2000)
+	var rematch := w.snapshot(2000)
+	var rematch_id: Variant = rematch.get("match_id", 0)
+	check(w.state() == "playing" and w.sim.seed_at_start == world_seed and not rematch.has("seed")
+		and rematch_id is int and rematch_id != 0 and rematch_id != match_id,
+		"a rematch gets a new ID even with the same world seed")
 
 
 func _check_timeout_paths() -> void:
