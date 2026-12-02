@@ -344,9 +344,17 @@ func _on_peer_left(id: int) -> void:
 		sim.remove_player(id)
 
 func _on_peer_connected(id: int) -> void:
-	if worker:
-		_configure_enet_timeout((multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(id))
-		worker.connected(id, Time.get_ticks_msec())
+	if not worker:
+		return
+	var transport := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	var peer := transport.get_peer(id)
+	if peer == null:
+		return
+	_configure_enet_timeout(peer)
+	const WorkerScript = preload("res://match-worker.gd")
+	var admission_worker: WorkerScript = worker
+	if not admission_worker.connected(id, Time.get_ticks_msec(), peer.get_remote_address()):
+		transport.disconnect_peer(id)
 
 func _on_admission_result(code: String) -> void:
 	if connection != Connection.CONNECTING:
