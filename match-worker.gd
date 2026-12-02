@@ -272,28 +272,23 @@ func _expire_tickets(now: int) -> void:
 		if now >= reservations[ticket].until:
 			expired_at = maxi(expired_at, reservations[ticket].until)
 			_release(ticket, "expired", expired_at)
-			_expire_ticket_attempts(ticket)
 	for ticket in started_tickets.keys():
 		if now >= started_tickets[ticket].until:
 			started_tickets.erase(ticket)
-			_expire_ticket_attempts(ticket)
 	for request in requests.keys():
 		if now >= requests[request].until:
 			requests.erase(request)
 
 
-func _expire_ticket_attempts(ticket: String) -> void:
-	for attempt in attempts.values():
-		if attempt.get("ticket") == ticket:
-			attempt.erase("address")
-			attempt.ticket_expired = true
+static func _attempt_expired(attempt: Dictionary, now: int) -> bool:
+	return now >= attempt.until or now >= attempt.get("ticket_until", attempt.until)
 
 
 func connected(peer: int, now: int, address: String = "") -> bool:
 	if admitted.has(peer) or attempts.has(peer):
 		return false
 	if not address.is_empty():
-		var pending := attempts.values().filter(func(attempt): return attempt.get("address") == address).size()
+		var pending := attempts.values().filter(func(attempt): return attempt.address == address and not _attempt_expired(attempt, now)).size()
 		if pending >= MAX_UNADMITTED_PER_ADDRESS:
 			return false
 	attempts[peer] = {"until": now + HANDSHAKE_MS, "address": address}
@@ -317,7 +312,7 @@ func challenge(peer: int, protocol: int, content: String, ticket: String, nonce:
 	var random := Protocol.random_hex(32)
 	if random.length() != 64:
 		return {"code": "unavailable"}
-	attempt.merge({"ticket": ticket, "nonce": nonce, "challenge": random}, true)
+	attempt.merge({"ticket": ticket, "ticket_until": reservations[ticket].until, "nonce": nonce, "challenge": random}, true)
 	attempt.until = mini(attempt.until, now + CHALLENGE_MS)
 	return {"code": "challenge", "challenge": random, "roomId": control.room_id, "generation": control.generation}
 
@@ -329,13 +324,13 @@ static func ticket_proof(secret: String, room: String, generation: String, ticke
 func admit(peer: int, proof: String, now: int) -> String:
 	_expire_tickets(now)
 	var attempt: Dictionary = attempts.get(peer, {})
-	if not attempt.has("ticket") or attempt.get("proof_spent", false) or now >= attempt.until or not Protocol.is_hex(proof, 32):
+	if not attempt.has("ticket") or now >= attempt.until or not Protocol.is_hex(proof, 32):
 		if not attempt.is_empty():
 			attempt.spent = true
-			attempt.proof_spent = true
+			attempt.erase("ticket")
 		return "invalid_proof"
 	var ticket: String = attempt.ticket
-	attempt.proof_spent = true
+	attempt.erase("ticket")
 	var reservation: Dictionary = reservations.get(ticket, started_tickets.get(ticket, {}))
 	if reservation.is_empty():
 		return "room_unavailable" if state() != "waiting" else "invalid_ticket"
@@ -362,8 +357,10 @@ func admit(peer: int, proof: String, now: int) -> String:
 
 func disconnected(peer: int, now: int) -> void:
 	attempts.erase(peer)
-	if not admitted.erase(peer):
+	if not admitted.has(peer):
 		return
+	_charge_pause(now)
+	admitted.erase(peer)
 	last_input.erase(peer)
 	input_acks.erase(peer)
 	pause_spent.erase(peer)
@@ -544,7 +541,7 @@ func update_game(dt: float, now: int) -> Array:
 	_expire_tickets(now)
 	var timed_out := []
 	for peer in attempts.keys():
-		if attempts[peer].get("ticket_expired", false) or now >= attempts[peer].until:
+		if _attempt_expired(attempts[peer], now):
 			attempts.erase(peer)
 			timed_out.append(peer)
 	_charge_pause(now)

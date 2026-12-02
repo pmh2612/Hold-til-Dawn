@@ -275,19 +275,14 @@ func _check_admission() -> void:
 
 func _check_address_admission_limit() -> void:
 	var w := _worker()
-	var methods := w.get_method_list().filter(func(method): return method.name == "connected")
-	var address_aware: bool = methods.size() == 1 and methods[0].args.size() == 3 and methods[0]["return"].type == TYPE_BOOL
-	check(address_aware, "connected accepts an address and returns whether the peer is accepted")
-	if not address_aware:
-		return
 	var shared := "192.0.2.1"
 	var distinct := "192.0.2.2"
 	for peer in range(2, 7):
-		check(w.call("connected", peer, 0, shared), "five peers sharing one address are accepted")
-	check(not w.call("connected", 7, 0, shared), "sixth pending peer at the same address is refused")
-	check(w.call("connected", 8, 0, distinct), "another address can connect")
+		check(w.connected(peer, 0, shared), "five peers sharing one address are accepted")
+	check(not w.connected(7, 0, shared), "sixth pending peer at the same address is refused")
+	check(w.connected(8, 0, distinct), "another address can connect")
 	w.disconnected(7, 0)
-	check(not w.call("connected", 9, 0, shared), "disconnecting a refused peer does not free a slot")
+	check(not w.connected(9, 0, shared), "disconnecting a refused peer does not free a slot")
 	var nonce := Protocol.random_hex(32)
 	for peer in range(2, 7):
 		var ticket := w.reserve(_request(peer, not w.creator_admitted), 0, WALL)
@@ -296,26 +291,26 @@ func _check_address_admission_limit() -> void:
 	w.disconnected(8, 0)
 	check(w.attempts.is_empty(), "admission and disconnect clear pending handshakes")
 	for peer in range(10, 15):
-		check(w.call("connected", peer, 0, shared), "admission releases all five address slots")
+		check(w.connected(peer, 0, shared), "admission releases all five address slots")
 	for peer in range(10, 15):
 		w.disconnected(peer, 0)
 	for peer in range(15, 20):
-		check(w.call("connected", peer, 0, shared), "unadmitted disconnect releases address slots")
+		check(w.connected(peer, 0, shared), "unadmitted disconnect releases address slots")
 	check(w.update_game(0, Worker.HANDSHAKE_MS).size() == 5, "pending handshakes time out")
 	for peer in range(20, 25):
-		check(w.call("connected", peer, Worker.HANDSHAKE_MS, shared), "handshake timeout releases address slots")
+		check(w.connected(peer, Worker.HANDSHAKE_MS, shared), "handshake timeout releases address slots")
 
 	var expiring := _worker()
 	for peer in range(2, 7):
-		check(expiring.call("connected", peer, 0, shared), "address slots can be reserved before a ticket is presented")
+		check(expiring.connected(peer, 0, shared), "address slots can be reserved before a ticket is presented")
 	var ticket := expiring.reserve(_request(2, true, 2, 100), 0, WALL)
 	var challenge := expiring.challenge(2, Worker.PROTOCOL, Worker.CLIENT_BUILD, ticket.ticketId, nonce, 0)
 	check(challenge.code == "challenge", "a pending peer receives a challenge before expiry")
+	check(expiring.connected(7, 100, shared), "ticket expiry releases its address slot before the next update")
 	check(expiring.admit(2, _proof(expiring, 2, ticket, nonce, challenge.challenge), 100) == "invalid_ticket",
 		"ticket expiry rejects the proof")
-	check(expiring.call("connected", 7, 100, shared), "ticket expiry releases its address slot")
 	check(expiring.update_game(0, 100) == [2], "ticket expiry retires the expired handshake")
-	check(not expiring.call("connected", 8, 100, shared), "expiry releases only its own slot")
+	check(not expiring.connected(8, 100, shared), "expiry releases only its own slot")
 
 
 func _ready_all(w: Worker) -> void:
