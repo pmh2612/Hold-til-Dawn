@@ -86,6 +86,12 @@ func check_vacancy_inventory() -> void:
 
 func run_checks() -> void:
 	var arguments = OS.get_cmdline_user_args()
+	if arguments.has("--multiplayer-only"):
+		check_day_vote_feedback()
+		check_vacancy_inventory()
+		print("FAILED %d" % [fails] if fails else "ALL OK")
+		get_tree().quit(1 if fails else 0)
+		return
 	if arguments.has("--bosses-only"):
 		check_bosses()
 		print("FAILED %d" % [fails] if fails else "ALL OK")
@@ -99,6 +105,8 @@ func run_checks() -> void:
 		check_bots()
 	if not arguments.has("--progression-only"):
 		check_items()
+		check_day_vote_feedback()
+		check_vacancy_inventory()
 	if not arguments.has("--progression-only"):
 		check_bosses()
 	print("FAILED %d" % [fails] if fails else "ALL OK")
