@@ -559,6 +559,8 @@ static func nearest_gather_node(sim: GameSim, p):
 	var best = null
 	var best_d: float = 1.5 * T
 	for nd in sim.nodes:
+		if p.get("replacement", false) and (sim.phase != "day" or not Bots.can_gather(sim, p, nd)):
+			continue
 		if nd.amount > 0:
 			var dist: float = nd.pos.distance_to(p.pos)
 			if dist <= best_d and SimWorld.line_clear(sim, p.pos, nd.pos, nd.pos):
