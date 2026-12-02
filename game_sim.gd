@@ -969,6 +969,12 @@ static func item_name(id) -> Variant:
 static func kind_of(id) -> Variant:
 	return SimInventory.kind_of(id)
 
+static func loaded(s) -> int:
+	return SimInventory.loaded(s)
+
+static func near_bench(pos: Vector2) -> bool:
+	return SimWorld.near_bench(pos)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
