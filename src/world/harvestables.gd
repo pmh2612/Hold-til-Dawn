@@ -42,8 +42,6 @@ class Site:
 	var sprite
 	var type: int
 	var radius: float
-	# placed by hand in maps/island.tscn: the random outside-resource thinning must keep it
-	var manual: bool = false
 
 	func _init(p_pos = Vector2.ZERO, p_sprite = null, p_type = 0, p_radius = 0.0) -> void:
 		pos = p_pos
