@@ -94,6 +94,9 @@ func draw_overlay(c, ph) -> void:
 		col.a = clampf(k * 2.0, 0, 1)
 		main.text(c, sp - Vector2(30, 0), p.text, size, col, 1, 60)
 
+static func match_clock(seconds: int) -> String:
+	return "%d:%02d" % [floori(seconds / 60.0), seconds % 60]
+
 func draw_phase_clock(c, vs, ph) -> void:
 	var tl = "%d:%02d" % [int(maxf(main.snap.t, 0)) / 60, int(maxf(main.snap.t, 0)) % 60]
 	var phase_line = {"day": "DAY %d/5" % [main.snap.k], "dusk": "DUSK", "night": "NIGHT %d/5" % [main.snap.k], "result": "RESULT"}[ph]
