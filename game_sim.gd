@@ -1017,6 +1017,12 @@ static func tactical_description(id) -> Variant:
 func tick_pending_night_spawn() -> void:
 	SimNightSpawns.tick_pending_night_spawn(self)
 
+static func tower_spot_problem(pos: Vector2, world_) -> Variant:
+	return SimTowers.tower_spot_problem(pos, world_)
+
+static func wall_spot_problem(pos, vert: bool, world_, walls_) -> Variant:
+	return SimWalls.wall_spot_problem(pos, vert, world_, walls_)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
