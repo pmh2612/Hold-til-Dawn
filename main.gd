@@ -193,6 +193,12 @@ func _name() -> String:
 func _key(keycode: Key) -> float:
 	return float(self.key(keycode))
 
+func _build_ui() -> void:
+	front_end.build_ui()
+
+func lobby_ui() -> void:
+	front_end.lobby_ui()
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
