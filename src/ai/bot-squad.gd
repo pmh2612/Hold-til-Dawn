@@ -573,8 +573,7 @@ func _lanes(sim, all_doors: bool = false) -> Array[Dictionary]:
 
 
 func _repairable(sim, p, door: int) -> bool:
-	return p.role == 2 and sim.count(p, "hammer") > 0 and sim.count(p, "wood") > 0 and sim.door_pause[door] <= 0 and (
-		not sim.broken[door] or not sim.enemy_inside()) and sim.doors[door] < GameSim.DOOR_HP * (0.3 if sim.broken[door] else 1.0) - 1.0
+	return p.role == 2 and sim.count(p, "repair_kit") > 0 and sim.door_pause[door] <= 0 and sim.field_door_cap(door) > sim.doors[door] + 1.0
 
 
 func rescue_estimate(sim, p, q) -> Dictionary:
