@@ -815,10 +815,6 @@ func _use_ordered_item(sim, p, job: Dictionary, near: float) -> void:
 			return
 		sim.action(p.id, "bandage", 0)
 		used = p.channel > 0
-	elif job.item == "healer_flask":
-		var before: int = p.flasks
-		sim.flask(p, aim, job.target)
-		used = p.flasks < before
 	else:
 		used = sim.use_tactical_item(p, job.item, aim)
 	if used:
