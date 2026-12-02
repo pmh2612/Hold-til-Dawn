@@ -921,6 +921,12 @@ func line_clear(a, b, ignore = null) -> Variant:
 static func wall_dist(pos) -> Variant:
 	return SimWorld.wall_dist(pos)
 
+func any_breach() -> Variant:
+	return SimPhases.any_breach(self)
+
+func at_storage(p) -> bool:
+	return SimInventory.at_storage(self, p)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
