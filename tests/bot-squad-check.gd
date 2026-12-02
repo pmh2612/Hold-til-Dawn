@@ -54,7 +54,45 @@ func _check_replacement_day() -> void:
 		and sim.count(engineer, "hammer") == kit[0] and sim.count(scout, "starter_bow") == kit[1],
 		"Replacement bots neither craft nor build during the simulated day")
 
+func _check_replacement_storage() -> void:
+	var sim := GameSim.new()
+	sim.add_player(1, "Engineer", 2)
+	sim.add_player(2, "Replacement", 0)
+	_check(sim.start_match(37).is_empty(), "Replacement storage fixture starts")
+	var player: Dictionary = sim.players[2]
+	sim.mark_vacant(2)
+	sim.resolve_vacancy(2, true, true)
+	var starts := [
+		Vector2(96, 64), Vector2(-96, 64),
+		GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 3.0 * GameSim.T,
+		GameSim.DOOR_POS[1] + GameSim.DOOR_DIR[1] * 3.0 * GameSim.T,
+	]
+	var all_deposited := true
+	for start in starts:
+		sim.storage = SimInventory.empty_slots(GameSim.STORAGE_SLOTS)
+		player.inv = SimInventory.empty_slots(GameSim.INV_SLOTS)
+		for index in player.inv.size():
+			player.inv[index] = ["wood", SimInventory.stack_of("wood")]
+		player.pos = sim.world.resolve(start, 0.3 * GameSim.T)
+		player.nav_t = 0.0
+		var original_tp: int = player.tp
+		var deposited := false
+		for step in 300:
+			sim.tick(0.1)
+			if SimInventory.count_in(sim.storage, "wood") > 0:
+				deposited = sim.at_storage(player) and player.tp == original_tp
+				break
+		if not deposited:
+			print("Replacement storage probe from ", start, " ended at ", player.pos)
+		all_deposited = all_deposited and deposited
+	_check(all_deposited, "Full replacement bags bank from four starts in 30 seconds at the storage chest")
+
 func _initialize() -> void:
+	if "--replacement-storage-only" in OS.get_cmdline_user_args():
+		_check_replacement_storage()
+		print("bot-squad-check: %d failures" % failures)
+		quit(int(failures > 0))
+		return
 	_run.call_deferred()
 
 
