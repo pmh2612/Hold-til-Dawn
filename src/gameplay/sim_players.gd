@@ -284,7 +284,7 @@ static func revive_target_for(sim: GameSim, p) -> Variant:
 		if state == 2 and SimInventory.count(sim, p, "revive") == 0:
 			continue
 		for q in sim.players.values():
-			if p.bot and p.get("revive_target") != null and q.id != p.revive_target:
+			if p.get("replacement", false) and p.get("revive_target") != null and q.id != p.revive_target:
 				continue
 			if q.id != p.id and q.state == state and q.pos.distance_to(p.pos) <= 1.5 * T and SimWorld.line_clear(sim, p.pos, q.pos):
 				return q
