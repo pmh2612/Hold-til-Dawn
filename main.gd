@@ -503,6 +503,24 @@ func _new_sim() -> GameSim:
 		game.bot_decision_policy = bot_door_policy.choose
 	return game
 
+func _host_worker() -> void:
+	var config: Dictionary = MatchWorker.config_from_environment()
+	if DisplayServer.get_name() != "headless" or config.is_empty():
+		push_error("Invalid managed match worker configuration")
+		get_tree().quit(1)
+		return
+	var peer := ENetMultiplayerPeer.new()
+	if peer.create_server(config.udp, MatchWorker.TRANSPORT_PEERS) != OK:
+		push_error("Could not bind managed match worker UDP port")
+		get_tree().quit(1)
+		return
+	# The dedicated simulation clock follows elapsed time without smoothing against render frames.
+	Engine.physics_jitter_fix = 0.0
+	sim = _new_sim()
+	worker = MatchWorker.new(sim, config, Time.get_ticks_msec())
+	multiplayer.server_relay = false
+	multiplayer.multiplayer_peer = peer
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
