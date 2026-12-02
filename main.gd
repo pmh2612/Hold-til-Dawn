@@ -182,6 +182,11 @@ var chat_ui := TeamChatUi.new(self)
 var player_view := PlayerView.new(self)
 var dev := DevArgs.new(self)
 
+func _set_notice(why: String) -> void:
+	notice = why
+	status.text = why
+	front_end.directory_ui()
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
