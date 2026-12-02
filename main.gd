@@ -365,6 +365,10 @@ func _on_admission_result(code: String) -> void:
 	last_worker_ack = last_worker_packet
 	_set_notice("Entering the crew…")
 
+@rpc("authority", "call_remote", "reliable")
+func s_admission_result(code: String) -> void:
+	_on_admission_result(code)
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
