@@ -607,7 +607,7 @@ func _observe(sim, p) -> void:
 
 func _human_at_radio(sim) -> bool:
 	return sim.phase == "day" and sim.supplies_got() == 3 and not sim.radio_built and sim.players.values().any(
-		func(p): return not p.bot and p.state == 0 and p.inter and p.craft_idx < 0 and sim.at_bench(p))
+		func(p): return not p.bot and p.state == 0 and p.inter and p.craft_idx < 0 and SimSupplies.at_radio(sim, p))
 
 
 func _can_unlock(sim, bot, chest) -> bool:
