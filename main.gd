@@ -605,6 +605,10 @@ func _timeout_ui() -> void:
 func timeout_ui() -> void:
 	self._timeout_ui()
 
+func _advance_direct_smoke() -> void:
+	if direct_autojoin and my_id != 0 and snap.get("ph", "") == "lobby" and my_id == snap.get("leader", -1) and snap.get("ps", {}).has(my_id):
+		self.act("start")
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
