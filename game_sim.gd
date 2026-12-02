@@ -957,6 +957,12 @@ func in_chest_reach(p, c) -> bool:
 static func inside_base(pos, margin = null) -> Variant:
 	return SimWorld.inside_base(pos, margin)
 
+static func is_bow(s) -> bool:
+	return SimInventory.is_bow(s)
+
+static func is_tactical_use(id) -> bool:
+	return SimTacticalItems.is_tactical_use(id)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
