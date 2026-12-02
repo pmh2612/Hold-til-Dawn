@@ -704,7 +704,7 @@ func run(sim, p, dt: float) -> bool:
 		return _finish_job(p, job, "")
 	match job.kind:
 		"radio":
-			return _interact_at(sim, p, job, BENCH, sim.at_bench(p), dt)
+			return Bots.deliver_radio_if_ready(sim, p, dt)
 		"expedition":
 			return _trip(sim, p, job, dt)
 		"prepare":
