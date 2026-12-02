@@ -152,7 +152,7 @@ func draw_status(c, vs, me, ph) -> void:
 		main.panel(c, Rect2(8, y - 16, 150, 32))
 		c.draw_circle(Vector2(24, y), 12, INK)
 		c.draw_circle(Vector2(24, y), 10, col if p[5] == 0 else col.darkened(0.6))
-		main.text(c, Vector2(40, y - 3), Cs.s(p[0]) + (" (you)" if id == main.my_id else ""), 11, Color.WHITE)
+		main.text(c, Vector2(40, y - 3), Cs.s(p[0]) + (" · You" if id == main.my_id else ""), 11, Color.WHITE, 0, 110)
 		if p[5] == 0:
 			c.draw_rect(Rect2(40, y + 3, 110, 5), INK)
 			c.draw_rect(Rect2(40, y + 3, 110 * p[3] / p[4], 5), Color("3DBE5A"))
