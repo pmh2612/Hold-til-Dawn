@@ -83,7 +83,7 @@ var react_prev = {}
 var react_curr = {}
 var local_tp = -1
 var send_acc = 0.0
-var input_sequence = 0
+var input_sequence := 0
 var pending_inputs = {}
 var frame = 0
 # client-side presentation state
