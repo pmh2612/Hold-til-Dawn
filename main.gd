@@ -557,6 +557,45 @@ func _act(kind, arg = null) -> void:
 	if arg == null: arg = 0
 	self.act(kind, arg)
 
+func _track_local_step(dt: float, now: int) -> bool:
+	var prev_map := {}
+	if my_id != 0:
+		for id in sim.players:
+			prev_map[id] = Vector2(sim.players[id].pos)
+		if prev_map.has(my_id):
+			local_sim_prev = prev_map[my_id]
+	if worker:
+		worker.update_control(now, int(Time.get_unix_time_from_system() * 1000.0))
+		for peer in worker.update_game(dt, now):
+			multiplayer.disconnect_peer(peer)
+		if worker.exit_code >= 0:
+			if worker.exit_code != 0:
+				push_error("Managed match worker control authentication failed")
+			multiplayer.multiplayer_peer.close()
+			get_tree().quit(worker.exit_code)
+			return false
+	elif not pause_menu.paused or multiplayer.multiplayer_peer != null:
+		sim.tick(dt)
+	elif sim:
+		return false
+	if my_id == 0:
+		return true
+	react_prev.clear()
+	react_curr.clear()
+	for id in sim.players:
+		var player = sim.players[id]
+		if SimPlayers.is_reacting(player):
+			react_prev[id] = prev_map.get(id, Vector2(player.pos))
+			react_curr[id] = Vector2(player.pos)
+	if sim.players.has(my_id):
+		local_sim_curr = Vector2(sim.players[my_id].pos)
+		if not local_sim_valid:
+			local_sim_prev = local_sim_curr
+		local_sim_valid = true
+	else:
+		local_sim_valid = false
+	return true
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
