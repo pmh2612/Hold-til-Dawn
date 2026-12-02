@@ -809,7 +809,7 @@ static func gather(sim, p, dt, want_type: int = -1, near_base_only: bool = false
 	if not need_new:
 		var cur_nd = sim.nodes[i]
 		var cur_res: String = GameSim.RES[int(cur_nd.type)]
-		if sim.room(p, cur_res) <= 0:
+		if sim.room(p, cur_res) <= 0 or (p.get("replacement", false) and not can_gather(sim, p, cur_nd)):
 			need_new = true
 		elif want_type >= 0 and int(cur_nd.type) != want_type and p.pos.distance_to(cur_nd.pos) > 3.0 * T:
 			need_new = true
