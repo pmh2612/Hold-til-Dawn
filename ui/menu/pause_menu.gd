@@ -57,6 +57,34 @@ func setup_timeout(root: Control) -> void:
 		choices.add_child(button)
 		vote_buttons.append(button)
 
+func timeout_ui() -> void:
+	if not vote_panel.is_inside_tree():
+		return
+	var room: Dictionary = main.snap.get("room", {})
+	var step: String = room.get("timeout", "")
+	vote_panel.visible = not step.is_empty()
+	if not vote_panel.visible:
+		return
+	var seconds: int = ceili(float(room.get("remainingMs", 0)) / 1000.0)
+	var names: String = ", ".join(PackedStringArray(room.get("vacancies", [])))
+	var choosing: bool = step in ["continue", "bot"]
+	if step == "connection":
+		vote_title.text = "Waiting for connection"
+		vote_details.text = "The match is paused while a crew member's connection recovers."
+	else:
+		vote_title.text = ("Technical timeout  ·  %ds" % seconds) if choosing else ("Resume in %ds" % seconds)
+		vote_details.text = "Disconnected players\n" + names
+	vote_warning.visible = room.get("noEngineer", false) and step != "connection"
+	var labels: Array = ["Continue", "End match"] if step == "continue" else ["Bot", "No bot"]
+	var counts: Array = [room.get("votes", 0), int(room.get("votesCast", 0)) - int(room.get("votes", 0))]
+	for i in vote_buttons.size():
+		var button: Button = vote_buttons[i]
+		button.visible = choosing
+		button.text = "%s  (%d)" % [labels[i], counts[i]]
+		button.modulate = Color("E7C27B") if vote_choice == 1 - i else Color.WHITE
+	vote_panel.size.y = 0
+	vote_panel.position = ((main.get_viewport_rect().size - vote_panel.size) * 0.5).round()
+
 func escape_key() -> void:
 	if main.inventory.drop_prompt_open:
 		main.inventory.close_drop_prompt()
