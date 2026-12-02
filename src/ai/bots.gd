@@ -199,19 +199,8 @@ static func think_replacement(sim, p, dt: float, target = null, slot: int = 0) -
 	if sim.phase == "day":
 		var bag_full: bool = not ["wood", "stone", "herb"].any(func(item): return sim.room(p, item) > 0)
 		if bag_full:
-			var bench_slot: Vector2 = BENCH_SPOTS[slot % BENCH_SPOTS.size()] * T
-			if not sim.at_bench(p):
-				move(sim, p, bench_slot, dt)
+			if deposit_surplus(sim, p, slot, -1, dt):
 				return
-			for i in p.inv.size():
-				var item = p.inv[i]
-				if item == null or item[0] not in GameSim.RES:
-					continue
-				for j in sim.storage.size():
-					var stored = sim.storage[j]
-					if stored == null or (stored[0] == item[0] and stored[1] < SimInventory.stack_of(item[0])):
-						sim.move_slot(p, ["inv", i, "sto", j])
-						return
 		else:
 			gather(sim, p, dt, -1, true)
 			if int(p.bot_node) >= 0:
@@ -917,7 +906,7 @@ static func _needed_for_current_goal(sim, p, res_name: String) -> int:
 
 static func deposit_surplus(sim, p, slot: int, want_type: int, dt: float) -> bool:
 	# Find a raw resource slot in inventory that can be moved to shared storage to free bag space.
-	var want_name: String = GameSim.RES[want_type]
+	var want_name: String = GameSim.RES[want_type] if want_type >= 0 else ""
 	var src_slot: int = -1
 	for i in range(p.inv.size() - 1, -1, -1):
 		var s = p.inv[i]
