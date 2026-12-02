@@ -12,6 +12,7 @@ const CHALLENGE_MS := 3000
 const MAX_UNADMITTED_PER_ADDRESS := 5
 const ACTIVE_IDLE_MS := 900
 const MAX_INPUT_SILENCE_MS := 12000
+const MAX_PAUSE_MS_PER_PEER := 20000
 const ENET_PING_MS := 200
 const ENET_TIMEOUT_MIN_MS := 1500
 const ENET_TIMEOUT_MAX_MS := 3000
@@ -33,6 +34,8 @@ var creator_admitted := false
 var admitted := {} # peer -> identity
 var last_input := {}
 var input_acks := {}
+var pause_spent := {}
+var pause_checked_at := 0
 var reservations := {} # ticket -> reservation
 var requests := {} # request ID -> outcome retained until its original expiry
 var started_tickets := {} # tickets invalidated by Start, retained for their original lifetime
@@ -359,6 +362,7 @@ func disconnected(peer: int, now: int) -> void:
 		return
 	last_input.erase(peer)
 	input_acks.erase(peer)
+	pause_spent.erase(peer)
 	ready.erase(peer)
 	votes.erase(peer)
 	_report()
@@ -480,6 +484,8 @@ func action(peer: int, kind: String, arg: Variant, now := 0) -> void:
 					if peer == sim.leader() and (normal_start or development_start):
 						var error := sim.start_match()
 						if error.is_empty():
+							pause_spent.clear()
+							pause_checked_at = now
 							for human in admitted:
 								last_input[human] = now
 							for ticket in reservations.keys():
@@ -504,9 +510,29 @@ func action(peer: int, kind: String, arg: Variant, now := 0) -> void:
 func receive_input(peer: int, sequence: int, now: int) -> bool:
 	if not admitted.has(peer) or sequence <= input_acks.get(peer, 0):
 		return false
+	_charge_pause(now)
 	last_input[peer] = now
 	input_acks[peer] = sequence
 	return true
+
+
+func _charge_pause(now: int) -> void:
+	if now <= pause_checked_at:
+		return
+	var since := pause_checked_at
+	pause_checked_at = now
+	if not timeout.is_empty() or sim.phase not in ["day", "dusk", "night"]:
+		return
+	# The clock stops charging at the point when the last live peer also went silent.
+	var all_silent_at := since
+	for peer in admitted:
+		all_silent_at = maxi(all_silent_at, last_input.get(peer, now) + ACTIVE_IDLE_MS)
+	var until := mini(now, all_silent_at)
+	for peer in admitted:
+		var silent_at: int = last_input.get(peer, now) + ACTIVE_IDLE_MS
+		var charged := until - maxi(since, silent_at)
+		if charged > 0:
+			pause_spent[peer] = mini(MAX_PAUSE_MS_PER_PEER, pause_spent.get(peer, 0) + charged)
 
 
 func update_game(dt: float, now: int) -> Array:
@@ -516,18 +542,21 @@ func update_game(dt: float, now: int) -> Array:
 		if attempts[peer].get("ticket_expired", false) or now >= attempts[peer].until:
 			attempts.erase(peer)
 			timed_out.append(peer)
+	_charge_pause(now)
 	if timeout.is_empty():
-		var silent := sim.phase in ["day", "dusk", "night"] and admitted.keys().any(
-			func(peer): return now - last_input.get(peer, now) >= ACTIVE_IDLE_MS)
-		if silent:
-			connection_paused = true
-			sim.frozen = true
+		if sim.phase in ["day", "dusk", "night"]:
 			var stalled := admitted.keys().filter(
-				func(peer): return now - last_input.get(peer, now) >= MAX_INPUT_SILENCE_MS)
-			for peer in stalled:
-				disconnected(peer, now)
-				timed_out.append(peer)
-			return timed_out
+				func(peer): return now - last_input.get(peer, now) >= MAX_INPUT_SILENCE_MS \
+					or pause_spent.get(peer, 0) >= MAX_PAUSE_MS_PER_PEER)
+			if not stalled.is_empty():
+				for peer in stalled:
+					disconnected(peer, now)
+					timed_out.append(peer)
+				return timed_out
+			if admitted.keys().any(func(peer): return now - last_input.get(peer, now) >= ACTIVE_IDLE_MS):
+				connection_paused = true
+				sim.frozen = true
+				return timed_out
 		if connection_paused:
 			_resume()
 		var was_result: bool = sim.phase == "result"
