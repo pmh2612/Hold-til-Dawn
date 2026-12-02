@@ -74,7 +74,7 @@ static var _direct_join_reported := false
 var bot_door_policy
 
 var snap = {}
-var my_id = 0
+var my_id := 0
 var local_pos = Vector2.ZERO
 var local_sim_prev = Vector2.ZERO
 var local_sim_curr = Vector2.ZERO
