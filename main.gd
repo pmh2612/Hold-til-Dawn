@@ -230,6 +230,29 @@ func _back_to_menu(why: String) -> void:
 func _directory_ui() -> void:
 	front_end.directory_ui()
 
+func _reservation_rejected(code: String) -> void:
+	# an offline crew owns the title screen until it is left; a late directory callback must not touch it
+	if solo:
+		return
+	if connection == Connection.CONNECTING and code == "room_started":
+		_back_to_menu("Match already running")
+		return
+	if connection != Connection.RESERVING:
+		return
+	connection = Connection.DIRECTORY
+	_set_notice(str({
+		"server_full": "Server full",
+		"server_draining": "Server maintenance",
+		"full": "Room full",
+		"expired": "Seat reservation expired",
+		"room_started": "Match already running",
+		"client_incompatible": "Update the game to join this server",
+		"reservation_timeout": "Seat reservation timed out",
+		"lobby_offline": "Server offline",
+		"degraded": "Server offline",
+		"invalid_assignment": "Invalid room assignment",
+	}.get(code, "Room is no longer available")))
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
