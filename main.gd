@@ -284,6 +284,26 @@ func join_managed(host: String, port: int, room: String, generation: String, tic
 		multiplayer.multiplayer_peer = peer
 	return error
 
+func _on_assignment(ticket: Dictionary) -> void:
+	if solo or connection != Connection.RESERVING:
+		return
+	var endpoint = ticket.get("udpEndpoint")
+	var remaining = ticket.get("ttlMs")
+	if not endpoint is Dictionary or not endpoint.get("host") is String \
+			or not MatchWorker.Protocol.integer(endpoint.get("port"), 7778, 7780) \
+			or not MatchWorker.Protocol.integer(remaining, 1, MatchWorker.TICKET_MS) \
+			or not MatchWorker.Protocol.token(ticket.get("roomId")) or not MatchWorker.Protocol.token(ticket.get("generation")) \
+			or not MatchWorker.Protocol.is_hex(ticket.get("ticketId"), 16) or not MatchWorker.Protocol.is_hex(ticket.get("secret"), 32):
+		_back_to_menu("Invalid room assignment")
+		return
+	var deadline := Time.get_ticks_msec() + int(remaining)
+	var error := join_managed(endpoint.host, int(endpoint.port), ticket.roomId, ticket.generation, ticket.ticketId, ticket.secret)
+	if error != OK:
+		_back_to_menu("Could not reach the match worker. UDP may be blocked.")
+		return
+	admission_deadline = mini(admission_deadline, deadline)
+	_set_notice("Connecting to the match worker…")
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
