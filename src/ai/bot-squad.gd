@@ -285,19 +285,22 @@ func _tactical_options(sim, p: Dictionary, base: Dictionary, doors: Array, optio
 func _craft_options(sim, p: Dictionary, base: Dictionary, options: Array[Dictionary]) -> void:
 	var priorities := {}
 	if p.role == 2 and sim.base_hp <= GameSim.BASE_HP - 100:
-		priorities[10] = 62.0
+		priorities[GameSim.recipe_idx("repair_kit")] = 62.0
 	if sim.count(p, "bandage") < 2:
-		priorities[8] = 38.0
+		priorities[GameSim.recipe_idx("bandage")] = 38.0
 	if p.armour == 0:
-		priorities[7] = 37.0
+		priorities[GameSim.recipe_idx("light_armour")] = 37.0
 	if sim.unlock >= 1 and sim.count(p, "long_spear") == 0:
-		priorities[3] = 39.0
+		priorities[GameSim.recipe_idx("long_spear")] = 39.0
 	if sim.unlock >= 1 and p.role == 2 and sim.count(p, "repair_kit") == 0 and sim.count(p, "titanium") >= 1:
-		priorities[14] = 42.0
+		priorities[GameSim.recipe_idx("repair_kit")] = 42.0
 	if sim.players.values().any(func(q): return q.state == 2) and sim.count(p, "revive") == 0 and sim.count(p, "titanium") >= 4:
-		priorities[9] = 50.0
+		priorities[GameSim.recipe_idx("revive")] = 50.0
 	for id in priorities:
 		var recipe: Array = GameSim.RECIPES[id]
+		var role: int = SimPlayers.craft_role(recipe)
+		if (int(recipe[2]) != 3 and int(recipe[2]) > sim.unlock) or (role >= 0 and p.role != role):
+			continue
 		var seconds: float = _travel(sim, p, BENCH) + sim.player_craft_duration(p, id)
 		for item in recipe[1]:
 			seconds += 5.0 * maxi(0, int(recipe[1][item]) - sim.craft_have(p, item))
