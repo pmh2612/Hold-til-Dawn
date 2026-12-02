@@ -874,6 +874,8 @@ static func _scan_nodes(sim, p, taken: Array, skip: Dictionary, now: float, only
 		var nd = sim.nodes[i]
 		if nd.amount <= 0 or i in taken or float(skip.get(i, 0.0)) > now:
 			continue
+		if p.get("replacement", false) and not can_gather(sim, p, nd):
+			continue
 		var ntype: int = int(nd.type)
 		if only_type >= 0 and ntype != only_type:
 			continue
