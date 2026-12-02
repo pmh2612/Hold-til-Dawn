@@ -344,6 +344,27 @@ func _on_peer_connected(id: int) -> void:
 		_configure_enet_timeout((multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(id))
 		worker.connected(id, Time.get_ticks_msec())
 
+func _on_admission_result(code: String) -> void:
+	if connection != Connection.CONNECTING:
+		return
+	admission.clear()
+	admission_deadline = 0
+	if code != "admitted" or not proof_sent:
+		_back_to_menu(str({
+			"incompatible_content": "Game build does not match the worker",
+			"room_unavailable": "Room closed to admission",
+			"room_started": "Match already running",
+			"invalid_ticket": "Seat reservation is no longer valid",
+			"invalid_proof": "Worker rejected the seat credential",
+		}.get(code, "Could not join the room")))
+		return
+	if directory:
+		directory.finish_request()
+	connection = Connection.ADMITTED
+	last_worker_packet = Time.get_ticks_msec()
+	last_worker_ack = last_worker_packet
+	_set_notice("Entering the crew…")
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
