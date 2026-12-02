@@ -234,6 +234,20 @@ func _recovery(crews: Array, observer: Client) -> void:
 	print("All 5 affected clients returned to menu in ", roundi(lost_ms), " ms")
 	assert(lost_ms <= 5000 and crews[0].all(func(client): return client.notice.contains("Connection to the match worker lost")))
 	assert(_state(crews[1][0], "playing") and _state(crews[2][0], "playing"))
+	# The night load can end the match while a different crew runs through its results.
+	var stranded: Client = crews[2][0]
+	var survivor: Client = crews[2][1]
+	assert(_state(stranded, "playing") and _state(survivor, "playing"),
+		"Uplink outage requires an active match. Phase: %s, result: %s" % [survivor.snap.get("ph"), survivor.snap.get("result_info")])
+	_write("blackhole", stranded.proxy_base + stranded.port - 7778)
+	await _wait_for("UDP uplink silently blocked", func(): return FileAccess.file_exists(directory + "/blackholed-at"))
+	var blocked_at := float(FileAccess.get_file_as_string(directory + "/blackholed-at"))
+	await _wait_for("teammates freeze on silent UDP uplink outage", func(): return _state(survivor, "timeout"))
+	var freeze_on_outage := Time.get_unix_time_from_system() * 1000.0 - blocked_at
+	await _wait_for("isolated client leaves after its UDP uplink fails", func(): return stranded.connection == Client.Connection.DIRECTORY)
+	var outage_ms := Time.get_unix_time_from_system() * 1000.0 - blocked_at
+	print("One-way UDP freeze_ms=", roundi(freeze_on_outage), " client_return_ms=", roundi(outage_ms))
+	assert(freeze_on_outage <= 1000 and outage_ms <= 5000 and _state(crews[1][1], "playing"))
 	await _wait_for("dead room removed", func(): return observer.directory.rooms.size() == 2)
 	_write("reopen", true)
 	await _wait_for("capacity is available after drain", func(): return observer.directory.create_available)
@@ -278,14 +292,3 @@ func _recovery(crews: Array, observer: Client) -> void:
 	)
 	assert(crew[1].snap.match_id != match_ids[1])
 	print("Voted End, return to crew, and shared new match ID passed")
-	var stranded: Client = crews[2][0]
-	var survivor: Client = crews[2][1]
-	_write("blackhole", stranded.proxy_base + stranded.port - 7778)
-	await _wait_for("UDP uplink silently blocked", func(): return FileAccess.file_exists(directory + "/blackholed-at"))
-	var blocked_at := float(FileAccess.get_file_as_string(directory + "/blackholed-at"))
-	await _wait_for("teammates freeze on silent UDP uplink outage", func(): return _state(survivor, "timeout"))
-	var freeze_on_outage := Time.get_unix_time_from_system() * 1000.0 - blocked_at
-	await _wait_for("isolated client leaves after its UDP uplink fails", func(): return stranded.connection == Client.Connection.DIRECTORY)
-	var outage_ms := Time.get_unix_time_from_system() * 1000.0 - blocked_at
-	print("One-way UDP freeze_ms=", roundi(freeze_on_outage), " client_return_ms=", roundi(outage_ms))
-	assert(freeze_on_outage <= 1000 and outage_ms <= 5000 and _state(crew[1], "playing"))
