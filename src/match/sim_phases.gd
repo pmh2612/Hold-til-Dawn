@@ -111,6 +111,12 @@ static func end(sim: GameSim, win, why) -> void:
 	sim.acid_pools.clear()
 	sim.boss_fx.clear()
 
+static func end_without_winner(sim: GameSim, why) -> void:
+	end(sim, false, why)
+	if sim.managed:
+		sim.result = "no_winner"
+	sim.msg = why
+
 static func to_lobby(sim: GameSim) -> void:
 	SimConstruction.cancel_all_construction(sim)
 	SimTacticalItems.reset_tactical_items(sim)
