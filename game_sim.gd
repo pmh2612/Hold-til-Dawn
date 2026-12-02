@@ -289,8 +289,11 @@ var harvest_snapshot_source
 var harvest_snapshot = []
 var harvest_snapshot_state = []
 
-func leader() -> Variant:
-	return order[0] if order.size() > 0 else 0
+func leader() -> int:
+	for id in order:
+		if not players[id].bot:
+			return id
+	return 0
 
 func add_player(id, pname, role) -> void:
 	# ponytail: no joining mid-match (GDD: rejoin is out of scope).
