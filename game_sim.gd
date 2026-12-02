@@ -951,6 +951,12 @@ static func empty_slots(n: int) -> Variant:
 func field_door_cap(i: int) -> float:
 	return SimTacticalItems.field_door_cap(self, i)
 
+func in_chest_reach(p, c) -> bool:
+	return SimSupplies.in_chest_reach(self, p, c)
+
+static func inside_base(pos, margin = null) -> Variant:
+	return SimWorld.inside_base(pos, margin)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
