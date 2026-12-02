@@ -20,6 +20,12 @@ func _init(host: Main) -> void:
 	main = host
 
 # Esc closes an open panel first, then toggles the pause overlay.
+func cast_timeout_vote(yes: bool) -> void:
+	var step: String = main.snap.get("room", {}).get("timeout", "")
+	if step in ["continue", "bot"]:
+		vote_choice = 1 if yes else 0
+		main.act("timeout_vote", [step, yes])
+
 func escape_key() -> void:
 	if main.inventory.drop_prompt_open:
 		main.inventory.close_drop_prompt()
