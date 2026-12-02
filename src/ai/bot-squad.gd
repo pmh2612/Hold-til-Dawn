@@ -4,7 +4,7 @@ const T := GameSim.T
 const BENCH := GameSim.WORKBENCH_POS + Vector2(0, 24)
 const STORAGE := GameSim.STORAGE_POS + Vector2(0, 24)
 const SEARCH_RADIUS := 10.0 * T
-const CHEST_KEY := 17
+static var CHEST_KEY := GameSim.recipe_idx("chest_key")
 const REPAIR_AT := 0.95
 const MODEL_WAIT_MS := 2500
 
@@ -164,7 +164,7 @@ func match_context(sim: GameSim) -> Dictionary:
 				if amount > 0:
 					row.supplies[item] = amount
 			if p.role == 1:
-				row.healer_flasks = p.flasks
+				row.healing_flasks = sim.count(p, "healing_flask")
 		var slot := slots.find(p.id)
 		if slot >= 0:
 			row.crew_slot = slot + 1
@@ -229,7 +229,7 @@ func _tactical_event(sim, crew: Array) -> Array:
 	return crew.map(func(p):
 		var nearby = _near_foe(sim, p)
 		return [nearby != null, p.hp < 0.65 * p.maxhp, _channeling(sim, p),
-			sim.count(p, "bandage") > 0, sim.count(p, "herb") >= 6, sim.count(p, "wood") >= _wood_goal(sim), p.flasks > 0])
+			sim.count(p, "bandage") > 0, sim.count(p, "herb") >= 6, sim.count(p, "wood") >= _wood_goal(sim), sim.count(p, "healing_flask") > 0])
 
 
 func _near_foe(sim, p):
@@ -270,13 +270,12 @@ func _tactical_options(sim, p: Dictionary, base: Dictionary, doors: Array, optio
 		_offer_item(sim, options, base, p, "bandage", "self", p.id, 40.0)
 	for ally: Dictionary in sim.players.values():
 		if ally.state == 0 and ally.hp < 0.7 * ally.maxhp and p.pos.distance_to(ally.pos) <= 3.0 * T:
-			_offer_item(sim, options, base, p, "healer_flask", "ally", ally.id, 44.0)
 			_offer_item(sim, options, base, p, "healing_flask", "ally", ally.id, 40.0)
 	for door: Dictionary in doors:
 		if p.role != 2 or door.hp > 0.85 * GameSim.DOOR_HP:
 			continue
 		if sim.phase == "day" and _repairable(sim, p, door.id):
-			_offer(options, base, p, {"kind": "repair", "target": door.id, "wood_available": sim.count(p, "wood")}, 39.0)
+			_offer(options, base, p, {"kind": "repair", "target": door.id, "kits_available": sim.count(p, "repair_kit")}, 39.0)
 		if p.pos.distance_to(GameSim.DOOR_POS[door.id]) <= 3.0 * T:
 			_offer_item(sim, options, base, p, "repair_kit", "door", door.id, 41.0)
 	if sim.phase == "day":
@@ -286,19 +285,22 @@ func _tactical_options(sim, p: Dictionary, base: Dictionary, doors: Array, optio
 func _craft_options(sim, p: Dictionary, base: Dictionary, options: Array[Dictionary]) -> void:
 	var priorities := {}
 	if p.role == 2 and sim.base_hp <= GameSim.BASE_HP - 100:
-		priorities[10] = 62.0
+		priorities[GameSim.recipe_idx("repair_kit")] = 62.0
 	if sim.count(p, "bandage") < 2:
-		priorities[8] = 38.0
+		priorities[GameSim.recipe_idx("bandage")] = 38.0
 	if p.armour == 0:
-		priorities[7] = 37.0
+		priorities[GameSim.recipe_idx("light_armour")] = 37.0
 	if sim.unlock >= 1 and sim.count(p, "long_spear") == 0:
-		priorities[3] = 39.0
+		priorities[GameSim.recipe_idx("long_spear")] = 39.0
 	if sim.unlock >= 1 and p.role == 2 and sim.count(p, "repair_kit") == 0 and sim.count(p, "titanium") >= 1:
-		priorities[14] = 42.0
+		priorities[GameSim.recipe_idx("repair_kit")] = 42.0
 	if sim.players.values().any(func(q): return q.state == 2) and sim.count(p, "revive") == 0 and sim.count(p, "titanium") >= 4:
-		priorities[9] = 50.0
+		priorities[GameSim.recipe_idx("revive")] = 50.0
 	for id in priorities:
 		var recipe: Array = GameSim.RECIPES[id]
+		var role: int = SimPlayers.craft_role(recipe)
+		if (int(recipe[2]) != 3 and int(recipe[2]) > sim.unlock) or (role >= 0 and p.role != role):
+			continue
 		var seconds: float = _travel(sim, p, BENCH) + sim.player_craft_duration(p, id)
 		for item in recipe[1]:
 			seconds += 5.0 * maxi(0, int(recipe[1][item]) - sim.craft_have(p, item))
@@ -320,20 +322,17 @@ func _offer_item(sim, options: Array[Dictionary], base: Dictionary, p: Dictionar
 
 func _item_aim(sim, p, job: Dictionary) -> Vector2:
 	var item: String = job.item
-	if item == "healer_flask":
-		if p.role != 1 or p.flasks <= 0:
-			return Vector2.INF
-	elif sim.count(p, item) <= 0:
+	if sim.count(p, item) <= 0:
 		return Vector2.INF
 	if item == "bandage":
 		var foe = _near_foe(sim, p)
 		return p.pos if p.hp < p.maxhp and (foe == null or p.pos.distance_to(foe.pos) > 3.0 * T) else Vector2.INF
-	if item != "healer_flask" and (p.inside or p.get("item_cd", 0.0) > sim.clock):
+	if (p.inside and item != "repair_kit") or p.get("item_cd", 0.0) > sim.clock:
 		return Vector2.INF
 	match job.recipient:
 		"ally":
 			var ally = sim.players.get(job.target)
-			return ally.pos if ally != null and ally.state == 0 and ally.hp < ally.maxhp and p.pos.distance_to(ally.pos) <= 3.0 * T else Vector2.INF
+			return ally.pos if ally != null and ally.state == 0 and ally.hp < ally.maxhp and p.pos.distance_to(ally.pos) <= 5.5 * T and sim.line_clear(p.pos, ally.pos) else Vector2.INF
 		"enemy":
 			var foe = _enemy(sim, job.target)
 			var limit := 5.0 * T if item == "poison_flask" else 7.0 * T
@@ -348,7 +347,8 @@ func _valid(sim, p, job: Dictionary) -> bool:
 	match job.kind:
 		"radio":
 			return sim.phase == "day" and sim.supplies_got() == 3 and not sim.radio_built and (
-				sim.radio_builder == p.id or sim.radio_builder == null and not _human_at_radio(sim))
+				sim.radio_builder == p.id or sim.radio_builder == null and not _human_at_radio(sim)) and (
+			sim.radio_parts_placed.count(1) == 3 or p.inv.any(func(slot): return slot != null and slot[0] in GameSim.COMPONENT_IDS))
 		"expedition":
 			if sim.phase != "day" or sim.radio_built or sim.supplies_got() == 3:
 				return false
@@ -368,7 +368,8 @@ func _valid(sim, p, job: Dictionary) -> bool:
 			return enemy != null and p.pos.distance_to(enemy.pos) <= 8.0 * T
 		"craft":
 			var recipe: Array = GameSim.RECIPES[job.target]
-			return sim.phase == "day" and _day_left(sim) > _return_time(sim, p) and recipe[2] <= sim.unlock and (not recipe[5] or p.role == 2)
+			var role: int = SimPlayers.craft_role(recipe)
+			return sim.phase == "day" and _day_left(sim) > _return_time(sim, p) and (recipe[2] == 3 or recipe[2] <= sim.unlock) and (role < 0 or p.role == role)
 		"item":
 			return _item_aim(sim, p, job).is_finite()
 	return sim.phase == "day"
@@ -395,7 +396,7 @@ func _options(sim, crew: Array, doors: Array) -> Array[Dictionary]:
 	if sim.phase == "day":
 		for p: Dictionary in crew:
 			if _valid(sim, p, {"kind": "radio"}):
-				var seconds := _travel(sim, p, BENCH) + GameSim.RADIO_BUILD_TIME
+				var seconds := _travel(sim, p, BENCH) + SimSupplies.RADIO_BUILD_TIME
 				if seconds < _day_left(sim):
 					_offer(options, base, p, {"kind": "radio", "target": -1, "seconds": ceili(seconds)}, 120.0 - seconds)
 			elif not sim.radio_built and sim.supplies_got() < 3 and p.hp >= 0.55 * p.maxhp:
@@ -413,7 +414,7 @@ func _options(sim, crew: Array, doors: Array) -> Array[Dictionary]:
 			for door: Dictionary in doors:
 				if _repairable(sim, p, door.id) and door.hp <= REPAIR_AT * GameSim.DOOR_HP:
 					var repair := {"kind": "repair", "target": door.id, "estimated_travel_seconds": ceili(_travel(sim, p, GameSim.DOOR_POS[door.id])),
-						"wood_available": sim.count(p, "wood")}
+						"kits_available": sim.count(p, "repair_kit")}
 					_offer(options, _cover(base, p.id, door.id), p, repair, 25.0 + (1.0 - door.hp / GameSim.DOOR_HP) * 38.0 - 2.0 * door.pressure)
 		if crew.size() >= 2 and doors.size() >= 2 and base[crew[1].id].kind == "guard":
 			var reinforce := base.duplicate(true)
@@ -573,18 +574,20 @@ func _lanes(sim, all_doors: bool = false) -> Array[Dictionary]:
 
 
 func _repairable(sim, p, door: int) -> bool:
-	return p.role == 2 and sim.count(p, "hammer") > 0 and sim.count(p, "wood") > 0 and sim.door_pause[door] <= 0 and (
-		not sim.broken[door] or not sim.enemy_inside()) and sim.doors[door] < GameSim.DOOR_HP * (0.3 if sim.broken[door] else 1.0) - 1.0
+	return p.role == 2 and sim.count(p, "repair_kit") > 0 and sim.door_pause[door] <= 0 and sim.field_door_cap(door) > sim.doors[door] + 1.0
 
 
 func rescue_estimate(sim, p, q) -> Dictionary:
 	if q == null or q.id == p.id or q.state == 0:
 		return {"reason": "no_target"}
+	var reach: float = (200.0 if int(q.state) == 2 or sim.phase == "day" else 25.0) * T
+	if Vector2(p.pos).distance_to(Vector2(q.pos)) > reach:
+		return {"reason": "outside_rescue_reach"}
 	if q.state == 2 and sim.count(p, "revive") == 0:
 		return {"reason": "no_kit"}
 	if sim.phase == "night" and GameSim.inside_base(q.pos) != GameSim.inside_base(p.pos) and not sim.any_breach():
 		return {"reason": "closed_wall"}
-	var duration := GameSim.REVIVE_KIT_TIME if q.state == 2 else (10.0 if p.role == 1 else 20.0)
+	var duration := SimPlayers.REVIVE_KIT_TIME if q.state == 2 else (10.0 if p.role == 1 else 20.0)
 	if model_first and p.revive_p > 0 and p.activity == "revive" and p.activity_target == q.pos:
 		duration *= 1.0 - p.revive_p
 	var seconds: float = _travel(sim, p, q.pos) + duration
@@ -604,7 +607,7 @@ func _observe(sim, p) -> void:
 
 func _human_at_radio(sim) -> bool:
 	return sim.phase == "day" and sim.supplies_got() == 3 and not sim.radio_built and sim.players.values().any(
-		func(p): return not p.bot and p.state == 0 and p.inter and p.craft_idx < 0 and sim.at_bench(p))
+		func(p): return not p.bot and p.state == 0 and p.inter and p.craft_idx < 0 and SimSupplies.at_radio(sim, p))
 
 
 func _can_unlock(sim, bot, chest) -> bool:
@@ -678,7 +681,7 @@ func run_priority(sim, p, dt: float, near_enemy: float) -> bool:
 	if job.kind == "repair":
 		return GameSim.Bots.repair_door(sim, p, dt, job.target)
 	var q: Dictionary = sim.players[job.target]
-	p.bot_rescue_id = q.id
+	p.revive_target = q.id
 	return _interact_at(sim, p, job, q.pos, p.pos.distance_to(q.pos) <= T and sim.line_clear(p.pos, q.pos), dt)
 
 
@@ -701,7 +704,7 @@ func run(sim, p, dt: float) -> bool:
 		return _finish_job(p, job, "")
 	match job.kind:
 		"radio":
-			return _interact_at(sim, p, job, BENCH, sim.at_bench(p), dt)
+			return Bots.deliver_radio_if_ready(sim, p, dt)
 		"expedition":
 			return _trip(sim, p, job, dt)
 		"prepare":
@@ -717,10 +720,10 @@ func run_first(sim, p, post_: Vector2, foe, dt: float) -> void:
 	var job: Dictionary = jobs.get(p.id, {})
 	var near: float = INF if foe == null else p.pos.distance_to(foe.pos)
 	if local_survival and job.get("kind", "") in ["", "expedition", "stockpile", "hold", "craft"] and not _channeling(sim, p):
-		var flasks: int = p.flasks
-		var bandaging := GameSim.Bots.heal_nearby(sim, p, near, true)
-		if p.flasks < flasks:
-			_survival_event(sim, p, job, "flask")
+		var healing_count: int = sim.count(p, "healing_flask")
+		var bandaging := Bots.heal_nearby(sim, p, near, true)
+		if sim.count(p, "healing_flask") < healing_count:
+			_survival_event(sim, p, job, "area_heal")
 		if bandaging:
 			_survival_event(sim, p, job, "bandage")
 			job.erase("checked_at")
@@ -812,10 +815,6 @@ func _use_ordered_item(sim, p, job: Dictionary, near: float) -> void:
 			return
 		sim.action(p.id, "bandage", 0)
 		used = p.channel > 0
-	elif job.item == "healer_flask":
-		var before: int = p.flasks
-		sim.flask(p, aim, job.target)
-		used = p.flasks < before
 	else:
 		used = sim.use_tactical_item(p, job.item, aim)
 	if used:
@@ -850,8 +849,12 @@ func _trip(sim, p, job: Dictionary, dt: float) -> bool:
 			for i in open.slots.size():
 				var slot = open.slots[i]
 				if slot != null and slot[0] in GameSim.COMPONENT_IDS:
-					sim.move_slot(p, ["chest:" + str(open.id), i, "inv", 0])
-					_count("radio_parts_looted")
+					var destination := Bots._find_inv_slot_for(p, slot[0], false)
+					if destination >= 0:
+						var before: int = sim.count(p, slot[0])
+						sim.move_slot(p, ["chest:" + str(open.id), i, "inv", destination])
+						if sim.count(p, slot[0]) > before:
+							_count("radio_parts_looted")
 			_visited[job.target] = true
 			_count("chests_opened")
 			job.returning = true
@@ -892,11 +895,13 @@ func _trip(sim, p, job: Dictionary, dt: float) -> bool:
 func _prepare(sim, p, job: Dictionary, dt: float) -> bool:
 	if _day_left(sim) <= _return_time(sim, p) + 10.0:
 		return _go(sim, p, job, BENCH, dt) if GameSim.wall_dist(p.pos) > 3.0 * T else true
+	if Bots.deliver_radio_if_ready(sim, p, dt):
+		return true
 	if p.role == 2:
-		if sim.count(p, "wood") > 0 and GameSim.Bots.repair(sim, p, dt):
+		if sim.count(p, "repair_kit") > 0 and Bots.repair(sim, p, dt):
 			return true
-		if sim.base_hp <= GameSim.BASE_HP - 100:
-			return _craft(sim, p, job, 10, dt) if sim.count(p, "stone") >= 5 else _material(sim, p, job, "stone", dt)
+		if sim.base_hp <= GameSim.BASE_HP - 100 and sim.count(p, "repair_kit") == 0:
+			return _gather_for_craft(sim, p, {"target": GameSim.recipe_idx("repair_kit")}, dt)
 		if sim.count(p, "wood") < _wood_goal(sim):
 			for i in sim.storage.size():
 				var slot = sim.storage[i]
@@ -910,33 +915,26 @@ func _prepare(sim, p, job: Dictionary, dt: float) -> bool:
 	if sim.count(p, "bandage") < 2:
 		if sim.count(p, "herb") < 2:
 			return _material(sim, p, job, "herb", dt)
-		return _craft(sim, p, job, 8, dt)
+		return _craft(sim, p, job, GameSim.recipe_idx("bandage"), dt)
 	if p.armour == 0:
 		var reserve := _wood_goal(sim) if p.role == 2 else 0
 		if sim.count(p, "wood") < reserve + 6:
 			return _material(sim, p, job, "wood", dt)
-		return _craft(sim, p, job, 7, dt)
+		return _craft(sim, p, job, GameSim.recipe_idx("light_armour"), dt)
 	if sim.unlock >= 1 and sim.count(p, "long_spear") + sim.count(p, "stone_spear") == 0:
 		var reserve := _wood_goal(sim) if p.role == 2 else 0
 		if sim.count(p, "wood") < reserve + 10:
 			return _material(sim, p, job, "wood", dt)
 		if sim.count(p, "stone") < 8:
 			return _material(sim, p, job, "stone", dt)
-		return _craft(sim, p, job, 3, dt)
+		return _craft(sim, p, job, GameSim.recipe_idx("long_spear"), dt)
 	if p.role == 1:
 		if sim.count(p, "herb") < 8 and sim.count(p, "wood") < 6:
 			return _material(sim, p, job, "herb" if sim.count(p, "herb") < 6 else "wood", dt)
-		for i in p.inv.size():
-			var slot = p.inv[i]
-			if slot == null or slot[0] not in ["herb", "wood"] or (slot[0] == "herb" and slot[1] < 6):
-				continue
-			var dest := _room_slot(sim, sim.storage, slot[0])
-			if dest < 0:
-				continue
-			if not sim.at_storage(p):
-				return _go(sim, p, job, STORAGE, dt)
-			sim.move_slot(p, ["inv", i, "sto", dest])
-			_count("supplies_deposited")
+		var before: int = sim.count(p, "herb") + sim.count(p, "wood")
+		if Bots.deposit_surplus(sim, p, absi(p.id), 3, dt):
+			if sim.count(p, "herb") + sim.count(p, "wood") < before:
+				_count("supplies_deposited")
 			return true
 	return _go(sim, p, job, BENCH, dt)
 

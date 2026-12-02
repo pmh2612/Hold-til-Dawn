@@ -9,8 +9,8 @@ class DrivenGame extends Main:
 	var decision_wait_ms := 0
 	var _wait_started_at := -1
 
-	func _move(_dt: float) -> void:
-		pass # The playtest driver submits the same authoritative input as the local player.
+	func move(_dt) -> void:
+		pass # The playtest driver submits the authoritative input itself.
 
 	func _physics_process(dt: float) -> void:
 		if decision_lockstep and sim != null and sim.bot_squad.decision_pending():
@@ -24,7 +24,7 @@ class DrivenGame extends Main:
 			_wait_started_at = -1
 		super._physics_process(dt)
 
-var game: Main
+var game
 var sim: GameSim
 var mode := "legacy"
 var match_seed := SEED
@@ -82,7 +82,7 @@ func _ready() -> void:
 	if not requested.is_empty():
 		var actual := "legacy"
 		if sim.bot_squad != null:
-			actual = "local" if game.bot_door_policy == null else game.bot_door_policy.mode
+			actual = "local" if game.get("bot_door_policy") == null else game.get("bot_door_policy").mode
 			if sim.bot_squad.model_first:
 				actual = "openrouter-survival" if sim.bot_squad.local_survival else "openrouter-first"
 		if requested != actual:
@@ -97,7 +97,7 @@ func _ready() -> void:
 			get_tree().quit(1)
 			return
 		game.decision_lockstep = true
-		sim.bot_squad.decision_wait_budget_ms = game.BotDoorPolicy.SQUAD_INTERVAL_MS + game.BotDoorPolicy.MAX_AGE_MS
+		sim.bot_squad.decision_wait_budget_ms = preload("res://src/ai/bot-door-policy.gd").SQUAD_INTERVAL_MS + preload("res://src/ai/bot-door-policy.gd").MAX_AGE_MS
 	if DisplayServer.get_name() == "headless":
 		game.hide()
 		game.set_process(false)
@@ -106,8 +106,8 @@ func _ready() -> void:
 	if full_match and "--double-speed" in args:
 		Engine.time_scale = 2.0
 		Engine.physics_ticks_per_second *= 2
-	game.solo = true
-	seed(match_seed)
+	if "solo" in game:
+		game.set("solo", true)
 	sim.start_match(match_seed)
 	if not full_match:
 		# A day-three checkpoint exercises all three doors with the ordinary night director.
@@ -115,12 +115,12 @@ func _ready() -> void:
 		sim.unlock = 2
 		sim.dawn()
 	gather_goal = _gather_goal(sim.players[1].pos)
-	if game.bot_door_policy:
-		mode = game.bot_door_policy.mode
-		game.bot_door_policy.advice_used.connect(_advice_used)
-		game.bot_door_policy.batch_completed.connect(_batch_completed)
+	if game.get("bot_door_policy"):
+		mode = game.get("bot_door_policy").mode
+		game.get("bot_door_policy").advice_used.connect(_advice_used)
+		game.get("bot_door_policy").batch_completed.connect(_batch_completed)
 	if sim.bot_squad != null:
-		mode = "squad_" + ("local" if game.bot_door_policy == null else game.bot_door_policy.mode)
+		mode = "squad_" + ("local" if game.get("bot_door_policy") == null else game.get("bot_door_policy").mode)
 		sim.bot_squad.trace_rescue = true
 		sim.rescue_progress.connect(_rescue_progress)
 		if sim.bot_squad.model_first:
@@ -223,14 +223,19 @@ func _full_match_goal(player: Dictionary, guard_post: Vector2) -> Vector2:
 						game.act("move_item", ["chest:" + str(chest.id), i, "inv", j])
 						break
 	if not sim.radio_built:
-		if sim.supplies_got() == 3:
-			return bench
+		var carries_part: bool = player.inv.any(func(slot): return slot != null and slot[0] in GameSim.COMPONENT_IDS)
+		if carries_part or sim.radio_parts_placed.count(1) == 3:
+			if SimSupplies.at_radio(sim, player):
+				game.act("radio_insert", -1)
+				if sim.radio_parts_placed.count(1) == 3:
+					game.act("radio_repair", 0)
+			return GameSim.RADIO_POS + Vector2(0, 24)
 		if sim.count(player, "chest_key") == 0:
 			for material in ["wood", "stone"]:
 				if sim.count(player, material) < 2:
 					return _resource_goal(pos, GameSim.RES.find(material))
 			if sim.at_bench(player) and player.craft_idx < 0:
-				game.act("craft", 17)
+				game.act("craft", GameSim.recipe_idx("chest_key"))
 			return bench
 		var chosen = sim.chest_by_id(expedition_chest)
 		if chosen == null or chosen.opened:
@@ -353,7 +358,7 @@ func _outcome() -> Dictionary:
 				"damage": roundi(p.dmg), "taken": roundi(p.taken), "downs": downs_by_actor.get(p.id, 0),
 				"deaths": deaths_by_actor.get(p.id, 0), "revives": p.revives, "wood": sim.count(p, "wood"),
 				"stone": sim.count(p, "stone"), "herb": sim.count(p, "herb"), "armour": p.armour,
-				"wood_used_for_door_repair": p.get("door_wood_used", 0),
+				"repair_kits_carried": sim.count(p, "repair_kit"),
 				"job": sim.bot_squad.jobs.get(p.id, {}).get("kind", "") if sim.bot_squad != null else ""})
 	return {"seconds": roundi(sim.clock), "phase": sim.phase, "night": sim.k, "base": roundi(sim.base_hp),
 		"radio_parts": sim.supplies_got(), "radio_built": sim.radio_built, "chests_opened": sim.exploration_chests.filter(func(c): return c.opened).size(),

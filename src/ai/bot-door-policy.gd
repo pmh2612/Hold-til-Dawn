@@ -130,7 +130,7 @@ func _rank(sim: GameSim, bot: Dictionary, task: String, target: int) -> Dictiona
 		var distance := Vector2(bot.pos).distance_to(node.pos) / GameSim.T
 		var material: String = GameSim.RES[node.type]
 		var available: int = mini(node.amount, sim.room(bot, material))
-		var preferred: bool = node.type == GameSim.Bots.GATHER[bot.role]
+		var preferred: bool = node.type == Bots.GATHER[bot.role]
 		var threats := _nearby_enemies(sim, node.pos)
 		return {"score": 2.0 * available + 3.0 * int(preferred) - distance - 4.0 * threats,
 			"state": {"material": material, "available_units": available, "preferred": preferred,
@@ -138,7 +138,7 @@ func _rank(sim: GameSim, bot: Dictionary, task: String, target: int) -> Dictiona
 	if task == "rescue":
 		var ally: Dictionary = sim.players[target]
 		var travel: float = maxf(0.0, Vector2(bot.pos).distance_to(ally.pos) - GameSim.T) / sim.player_speed(bot)
-		var revive_time := float(GameSim.REVIVE_KIT_TIME) if ally.state == 2 else (10.0 if bot.role == 1 else 20.0)
+		var revive_time := float(SimPlayers.REVIVE_KIT_TIME) if ally.state == 2 else (10.0 if bot.role == 1 else 20.0)
 		var margin: float = ally.bleed - travel - revive_time
 		var reachable: bool = ally.state == 2 or margin > 0.0
 		return {"score": 50.0 * int(reachable) - travel - revive_time + 3.0 * int(ally.role == 2) + (clampf(20.0 - margin, 0.0, 20.0) * 0.4 if ally.state == 1 else 0.0),

@@ -5,11 +5,100 @@ const Policy = preload("res://src/ai/bot-door-policy.gd")
 var failures := 0
 
 
+func _check_replacement_day() -> void:
+	var sim := GameSim.new()
+	sim.add_player(1, "Crew", 2)
+	sim.add_player(2, "Replacement Engineer", 2)
+	sim.add_player(3, "Replacement Scout", 0)
+	sim.action(1, "add_bot", 0)
+	_check(sim.start_match(37).is_empty(), "Replacement day fixture starts")
+	for id in [2, 3]:
+		sim.mark_vacant(id)
+		sim.resolve_vacancy(id, true, true)
+	var engineer: Dictionary = sim.players[2]
+	var scout: Dictionary = sim.players[3]
+	var ordinary: Dictionary = sim.players[-1]
+	var human: Dictionary = sim.players[1]
+	sim.set_count(engineer, "titanium", 2)
+	human.state = 1
+	human.bleed = 30.0
+	human.pos = scout.pos + Vector2(12, 0)
+	ordinary.pos = scout.pos + Vector2(24, 0)
+	var assigned := Bots.assign_rescuers(sim)
+	_check(assigned.get(ordinary.id) == human and not assigned.has(scout.id),
+		"A nearby downed teammate goes to the ordinary bot instead of the replacement Scout")
+	human.state = 0
+	var initial_towers: Array = sim.towers.duplicate(true)
+	var kit := [sim.count(engineer, "hammer"), sim.count(scout, "starter_bow")]
+	var last := {2: engineer.pos, 3: scout.pos}
+	var still := {2: 0.0, 3: 0.0}
+	var mobile := true
+	var did_move := {2: false, 3: false}
+	var did_work := false
+	while sim.phase == "day":
+		sim.tick(0.1)
+		for actor in [engineer, scout]:
+			var id: int = actor.id
+			var origin: Vector2 = last[id]
+			var moving: bool = origin.distance_to(actor.pos) > 4.0
+			if moving:
+				last[id] = actor.pos
+				did_move[id] = true
+			var working: bool = actor.activity in ["gather", "heal", "repair", "revive"] or actor.atk
+			var holding: bool = Vector2(actor.pos).distance_to(Bots.replacement_post(sim, actor)) <= GameSim.T
+			still[id] = 0.0 if moving or working or holding else still[id] + 0.1
+			mobile = mobile and still[id] <= 10.0
+			did_work = did_work or actor.craft_idx >= 0 or actor.tower_build_t > 0.0
+	_check(mobile and did_move[2] and did_move[3], "Replacement Engineer and Scout keep working or move to a safe hold point")
+	_check(not did_work and sim.towers == initial_towers and sim.count(engineer, "titanium") == 2
+		and sim.count(engineer, "hammer") == kit[0] and sim.count(scout, "starter_bow") == kit[1],
+		"Replacement bots neither craft nor build during the simulated day")
+
+func _check_replacement_storage() -> void:
+	var sim := GameSim.new()
+	sim.add_player(1, "Engineer", 2)
+	sim.add_player(2, "Replacement", 0)
+	_check(sim.start_match(37).is_empty(), "Replacement storage fixture starts")
+	var player: Dictionary = sim.players[2]
+	sim.mark_vacant(2)
+	sim.resolve_vacancy(2, true, true)
+	var starts := [
+		Vector2(96, 64), Vector2(-96, 64),
+		GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 3.0 * GameSim.T,
+		GameSim.DOOR_POS[1] + GameSim.DOOR_DIR[1] * 3.0 * GameSim.T,
+	]
+	var all_deposited := true
+	for start in starts:
+		sim.storage = SimInventory.empty_slots(GameSim.STORAGE_SLOTS)
+		player.inv = SimInventory.empty_slots(GameSim.INV_SLOTS)
+		for index in player.inv.size():
+			player.inv[index] = ["wood", SimInventory.stack_of("wood")]
+		player.pos = sim.world.resolve(start, 0.3 * GameSim.T)
+		player.nav_t = 0.0
+		var original_tp: int = player.tp
+		var deposited := false
+		for step in 300:
+			sim.tick(0.1)
+			if SimInventory.count_in(sim.storage, "wood") > 0:
+				deposited = sim.at_storage(player) and player.tp == original_tp
+				break
+		if not deposited:
+			print("Replacement storage probe from ", start, " ended at ", player.pos)
+		all_deposited = all_deposited and deposited
+	_check(all_deposited, "Full replacement bags bank from four starts in 30 seconds at the storage chest")
+
 func _initialize() -> void:
+	if "--replacement-storage-only" in OS.get_cmdline_user_args():
+		_check_replacement_storage()
+		print("bot-squad-check: %d failures" % failures)
+		quit(int(failures > 0))
+		return
 	_run.call_deferred()
 
 
 func _run() -> void:
+	_check_replacement_day()
+	_check_replacement_storage()
 	var sim := GameSim.new()
 	sim.bot_squad = Squad.new()
 	var squad: RefCounted = sim.bot_squad
@@ -34,7 +123,7 @@ func _run() -> void:
 	_check(squad.metrics.get("chests_opened", 0) > 0, "A bot gathers, crafts a key and opens a real chest while the Scout stands still")
 	_check(sim.count(engineer, "wood") >= 8, "Engineer prepares a wood reserve using real gathering")
 	for i in sim.rescue_components.size():
-		sim.rescue_components[i] = 1
+		sim.radio_parts_placed[i] = 1
 	for step in 60 * 40:
 		sim.tick(1.0 / 60.0)
 		if sim.radio_built:
@@ -47,15 +136,17 @@ func _run() -> void:
 	sim.night()
 	sim.active = [0, 1]
 	sim.doors[0] = 210.0
-	sim.set_count(engineer, "wood", 10)
+	sim.set_count(engineer, "repair_kit", 1)
 	sim.teleport(engineer, GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * GameSim.T)
 	sim.teleport(healer, GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 2.0 * GameSim.T)
 	sim.enemies.clear()
 	var before: float = sim.doors[0]
-	for step in 60 * 2:
+	var covered := false
+	for step in 60 * 4:
 		sim.tick(1.0 / 60.0)
-	_check(sim.doors[0] > before and engineer.door_wood_used > 0, "Assigned engineer repairs the damaged gate and spends real wood")
-	_check(squad.jobs[healer.id].kind == "cover", "The second bot covers the repair")
+		covered = covered or (engineer.repair_kit_t > 0 and squad.jobs.get(healer.id, {}).get("kind") == "cover")
+	_check(sim.doors[0] > before and sim.count(engineer, "repair_kit") == 0, "Assigned Engineer repairs the damaged gate and spends a real kit")
+	_check(covered, "The second bot covers the repair")
 	sim.k = 2
 	sim.night()
 	var night_context: Dictionary = squad.match_context(sim)
@@ -80,7 +171,7 @@ func _check_reply(squad: RefCounted, sim: GameSim) -> void:
 	var replace: Dictionary = keep.duplicate(true)
 	replace[actor.id] = {"kind": "prepare", "target": -1}
 	var craft: int = actor.craft_idx
-	actor.craft_idx = 17
+	actor.craft_idx = GameSim.recipe_idx("chest_key")
 	_check(squad._can_switch(sim, keep) and not squad._can_switch(sim, replace), "A reply cannot reassign a bot that is already channeling a task")
 	actor.craft_idx = craft
 	var policy := Policy.new("local")
@@ -162,7 +253,7 @@ func _check_model_first(squad: RefCounted, sim: GameSim) -> void:
 	sim.active = [0, 1]
 	sim.enemies.clear()
 	sim.doors[0] = 275.0
-	sim.set_count(engineer, "wood", 12)
+	sim.set_count(engineer, "repair_kit", 2)
 	var gate: Vector2 = GameSim.DOOR_POS[0]
 	engineer.pos = gate + Vector2(-GameSim.T, 0)
 	healer.pos = gate + Vector2(-GameSim.T * 2, GameSim.T)
@@ -181,7 +272,7 @@ func _check_model_first(squad: RefCounted, sim: GameSim) -> void:
 	_check(squad.decision_pending() and is_same(squad.jobs[engineer.id], repair) and not squad.jobs.has(healer.id), "Model-first waits without assigning the locally ranked plan")
 	var before: float = sim.doors[0]
 	GameSim.Bots.tick(sim, 0.05)
-	sim.interact(engineer, 0.05)
+	sim.tick_field_repair(engineer, 3.1)
 	_check(sim.doors[0] > before, "Engineer continues a valid repair while the model decides")
 	sim.doors[1] = 0.9 * GameSim.DOOR_HP
 	sim.clock += 0.6
@@ -235,7 +326,7 @@ func _check_ordered_supplies(squad: RefCounted, sim: GameSim, healer: Dictionary
 	squad.update(sim)
 	next_choice.index = squad._plans.find_custom(func(option):
 		var job: Dictionary = option.jobs[healer.id]
-		return job.kind == "craft" and job.target == 8)
+		return job.kind == "craft" and job.target == GameSim.recipe_idx("bandage"))
 	_check(next_choice.index >= 0, "The model can select a specific recipe for the Healer")
 	for step in 60 * 4:
 		sim.tick(1.0 / 60.0)
@@ -291,18 +382,30 @@ func _check_local_survival(squad, sim: GameSim) -> void:
 	sim.players[1].hp = sim.players[1].maxhp
 	engineer.hp = engineer.maxhp
 	healer.hp = 20
-	healer.flasks = 1
+	sim.set_count(healer, "healing_flask", 1)
 	healer.bot_cd = 0.0
 	GameSim.Bots.think(sim, healer, 0, 0.05)
-	_check(healer.flasks == 0 and healer.hp == 60 and squad.metrics.get("survival_flask") == 1, "A wounded Healer can heal itself beside a full-health teammate")
+	sim.clock += 0.6
+	sim.tick_tactical_items()
+	_check(sim.count(healer, "healing_flask") == 0 and healer.hp > 20 and squad.metrics.get("survival_area_heal") == 1,
+		"A wounded Healer heals itself from the normal area item")
+	sim.tactical_areas.clear()
+	healer.channel = 0.0
+	healer.item_cd = 0.0
 	var scout: Dictionary = sim.players[1]
 	scout.pos = engineer.pos
 	scout.hp = 20
-	healer.flasks = 1
-	var order := {"kind": "item", "item": "healer_flask", "target": scout.id, "recipient": "ally", "source": "openrouter"}
+	sim.set_count(healer, "healing_flask", 1)
+	var order := {"kind": "item", "item": "healing_flask", "target": scout.id, "recipient": "ally", "source": "openrouter"}
 	squad.jobs[healer.id] = order
 	squad.run_first(sim, healer, healer.pos, null, 0.05)
-	_check(scout.hp == 60 and healer.flasks == 0, "An ordered flask heals the chosen ally even with another teammate on the same tile")
+	var heal_centred: bool = sim.tactical_areas.any(func(area):
+		return area.kind == "heal" and Vector2(area.pos).distance_to(Vector2(scout.pos)) <= 1.8 * GameSim.T
+	)
+	sim.clock += 0.6
+	sim.tick_tactical_items()
+	_check(heal_centred and scout.hp > 20 and sim.count(healer, "healing_flask") == 0,
+		"An ordered heal creates an area at the named ally and raises their HP")
 	squad.local_survival = false
 
 
@@ -317,12 +420,16 @@ func _check_rescue_log(squad, sim: GameSim) -> void:
 	target.bleed = 30
 	recorder._observe_rescues()
 	_check(recorder.rescue_counts.feasible_at_down == 1, "One feasible casualty is counted when the Engineer falls")
+	healer.channel = 0.0
+	healer.atk = false
+	healer.inter = true
 	sim.interact(healer, 0.5)
-	_check(recorder.rescue_attempts[healer.id].target == target.id, "The ledger records the actual revive target")
+	_check(recorder.rescue_attempts.get(healer.id, {}).get("target") == target.id, "The ledger records the actual revive target")
 	healer.inter = false
 	sim.tick_players(0.05)
 	recorder._observe_rescues()
 	_check(recorder.rescue_attempts.is_empty(), "An interrupted rescue clears the attempt")
+	healer.inter = true
 	for i in 11:
 		if target.state == 1:
 			sim.interact(healer, 1.0)
@@ -336,6 +443,8 @@ func _check_rescue_log(squad, sim: GameSim) -> void:
 	recorder._observe_rescues()
 	var scout: Dictionary = sim.players[1]
 	scout.pos = target.pos
+	scout.atk = false
+	scout.inter = true
 	sim.interact(scout, 20.0)
 	recorder._observe_rescues()
 	_check(recorder.rescue_counts.rescued_before_bleedout == 2 and recorder.rescue_counts.rescued_from_feasible == 1, "A Scout revive counts for the team but not for the bot success rate")
