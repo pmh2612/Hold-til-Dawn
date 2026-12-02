@@ -580,9 +580,12 @@ func _ready() -> void:
 # --- local match (multiplayer removed for now; GameSim keeps the same API for adding it back) ---------
 func start_local() -> void:
 	chat_ui.reset()
-	sim = GameSim.new()
+	multiplayer.multiplayer_peer = null
+	sim = _new_sim()
+	if headless_session or geometry == null:
+		geometry = sim.world
 	my_id = 1
-	sim.add_player(1, front_end.get_player_name(), role_opt.selected)
+	sim.add_player(1, self._name(), role_opt.selected if role_opt.item_count > 0 else 2)
 
 func back_to_menu(why) -> void:
 	chat_ui.reset()
