@@ -142,6 +142,68 @@ static func replacement_post(sim, p) -> Vector2:
 	best = choose_target(sim, p, "guard", active, best)
 	return GameSim.DOOR_POS[best] + GameSim.DOOR_DIR[best] * 2.0 * T
 
+static func think_replacement(sim, p, dt: float, target = null, slot: int = 0) -> void:
+	if sim.phase == "night" and SimWorld.inside_base(p.pos, BODY):
+		var door: int = sim.nearest_door(p.pos)
+		sim.teleport(p, GameSim.DOOR_POS[door] + GameSim.DOOR_DIR[door] * T)
+		p.inside = false
+		return
+	if SimWorld.wall_dist(p.pos) > GameSim.SAFE_D:
+		var nearest_wall: Vector2 = p.pos.clamp(-GameSim.HALF, GameSim.HALF)
+		move(sim, p, nearest_wall + (p.pos - nearest_wall).limit_length(GameSim.SAFE_D - T), dt)
+		return
+	var dodge = dodge_goal(sim, p)
+	if dodge != null:
+		move(sim, p, dodge, dt)
+		return
+	if target == null and int(p.role) == 1:
+		var assignments := assign_rescuers(sim)
+		target = assignments.get(p.id)
+	if target != null and int(p.role) == 1:
+		p.revive_target = target.id
+		p.inter = p.pos.distance_to(target.pos) <= T and sim.line_clear(p.pos, target.pos)
+		if not p.inter:
+			move(sim, p, target.pos, dt)
+		return
+	var hold := replacement_post(sim, p)
+	var enemy = foe(sim, p, hold)
+	if enemy != null and SimWorld.wall_dist(enemy.pos) > GameSim.SAFE_D:
+		enemy = null
+	equip(sim, p, enemy)
+	if p.hp < 0.4 * p.maxhp and sim.count(p, "bandage") > 0 and p.channel <= 0.0 and (enemy == null or p.pos.distance_to(enemy.pos) > 2.6 * T):
+		sim.action(p.id, "bandage", 0)
+	if p.channel > 0.0 or p.get("repair_kit_t", 0.0) > 0:
+		return
+	if int(p.role) == 2 and sim.count(p, "repair_kit") > 0 and repair(sim, p, dt, enemy != null):
+		return
+	if enemy != null:
+		fight_foe(sim, p, enemy, p.pos.distance_to(enemy.pos), dt)
+		return
+	if sim.phase == "day":
+		var bag_full: bool = not ["wood", "stone", "herb"].any(func(item): return sim.room(p, item) > 0)
+		if bag_full:
+			var bench_slot: Vector2 = BENCH_SPOTS[slot % BENCH_SPOTS.size()] * T
+			if not sim.at_bench(p):
+				move(sim, p, bench_slot, dt)
+				return
+			for i in p.inv.size():
+				var item = p.inv[i]
+				if item == null or item[0] not in GameSim.RES:
+					continue
+				for j in sim.storage.size():
+					var stored = sim.storage[j]
+					if stored == null or (stored[0] == item[0] and stored[1] < SimInventory.stack_of(item[0])):
+						sim.move_slot(p, ["inv", i, "sto", j])
+						return
+		else:
+			gather(sim, p, dt, -1, true)
+			if int(p.bot_node) >= 0:
+				return
+	if p.pos.distance_to(hold) > 0.3 * T:
+		move(sim, p, hold, dt)
+	else:
+		p.aim = hold.angle()
+
 static func tick(sim, dt) -> void:
 	var playing: bool = sim.phase in ["day", "dusk", "night"]
 	var rescuers: Dictionary = assign_rescuers(sim) if playing else {}
