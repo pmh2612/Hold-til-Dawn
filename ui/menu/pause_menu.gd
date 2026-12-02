@@ -38,4 +38,7 @@ func escape_key() -> void:
 		return
 	if main.snap.get("ph", "") == "result":
 		return
+	if main.multiplayer.multiplayer_peer != null:
+		main.back_to_menu("Left the room")
+		return
 	paused = not paused
