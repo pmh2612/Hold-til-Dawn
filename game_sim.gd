@@ -993,6 +993,12 @@ func plan_night_quota() -> void:
 func plan_night_wave() -> void:
 	SimNightSpawns.plan_night_wave(self)
 
+static func push_out(pos, margin) -> Variant:
+	return SimWorld.push_out(pos, margin)
+
+static func rescue_kind(id) -> int:
+	return SimSupplies.rescue_kind(id)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
