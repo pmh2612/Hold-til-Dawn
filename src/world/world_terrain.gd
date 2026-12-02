@@ -133,11 +133,8 @@ static func terrain_at(world: WorldGeometry, p: Vector2, margin: float = 0) -> i
 	for pd in world.ponds:
 		if p.distance_to(pd.centre) < pd.radius * 1.6 + margin and IslandMap.in_polygon(pd.edge, p):
 			return 1
-	for _it2 in world.trails:
-		var path = _it2[0]
-		var width = _it2[1]
-		if IslandMap.path_dist(p, path) < width / 2 + margin:
-			return 5
+	if near_path(world, p, margin):
+		return 5
 	if p.distance_to(world.swamp_centre) < world.swamp_r:
 		return 9
 	for h in IslandMap.hills:
