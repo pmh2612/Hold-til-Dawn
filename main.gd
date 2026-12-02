@@ -415,6 +415,14 @@ func _on_connected() -> void:
 	elif connection == Connection.DIRECTORY and OS.is_debug_build():
 		c_join.rpc_id(1, _name(), 2 if direct_autojoin else role_opt.selected if role_opt.item_count > 0 else 2)
 
+func _join() -> void:
+	var peer := ENetMultiplayerPeer.new()
+	if peer.create_client("127.0.0.1", PORT) != OK:
+		_set_notice("Could not connect to the local server")
+		return
+	multiplayer.multiplayer_peer = peer
+	_set_notice("Connecting…")
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
