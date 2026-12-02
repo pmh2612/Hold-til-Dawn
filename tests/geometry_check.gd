@@ -22,9 +22,37 @@ func _ready() -> void:
 	run_checks()
 	# catch (Exception error) dropped
 
+func check_prediction(full: WorldGeometry) -> void:
+	var predicted := WorldGeometry.for_prediction()
+	var other := WorldGeometry.for_prediction()
+	var radius: float = 0.3 * GameSim.T
+	var cave_wall: Vector2 = Vector2(full.cave_floor[3]).lerp(full.cave_floor[4], 0.5)
+	var weather_wall: Vector2 = Vector2(full.weather_walls[0][0]).lerp(full.weather_walls[0][1], 0.5)
+	var samples := [
+		[cave_wall + Vector2(0, 65), cave_wall],
+		[weather_wall + Vector2(0, 65), weather_wall],
+		[full.cave_entrance + Vector2(48, 0), full.cave_entrance],
+	]
+	var equal_moves := predicted.cave_walls == full.cave_walls and predicted.weather_walls == full.weather_walls
+	for sample in samples:
+		var expected := full.move_body_fast(sample[0], sample[1], radius, [])
+		equal_moves = equal_moves and predicted.move_body_fast(sample[0], sample[1], radius, []).is_equal_approx(expected)
+	self.check(equal_moves, "prediction collision matches generation at cave and weather walls")
+	# The first two destinations must actually exercise collision.
+	self.check(not full.move_body_fast(samples[0][0], cave_wall, radius, []).is_equal_approx(cave_wall)
+		and not full.move_body_fast(samples[1][0], weather_wall, radius, []).is_equal_approx(weather_wall),
+		"prediction probes hit both generated walls")
+	var tower_pos := Vector2(123, 204)
+	var clear := other.resolve_fast(tower_pos, radius)
+	predicted.rebuild([], [{"pos": tower_pos}], [])
+	self.check(other.resolve_fast(tower_pos, radius).is_equal_approx(clear)
+		and predicted.resolve_fast(tower_pos, radius).distance_to(clear) > 0.01,
+		"prediction instances have independent dynamic colliders")
+
 func run_checks() -> void:
 	var first = WorldGeometry.new()
 	var second = WorldGeometry.new()
+	self.check_prediction(first)
 	self.check(first.deco == second.deco and first.solids == second.solids, "server and renderer build identical scenery/colliders")
 	self.check(first.harvest_sites.any(func(s): return s.pos == Vector2(960, 320)), "Godot map scene supplies a harvestable hand-placed rock")
 	self.check(first.harvest_sites.any(func(s): return s.pos == Vector2(960, 320) and s.radius == 18), "Inspector collider radius is preserved for the harvestable rock")

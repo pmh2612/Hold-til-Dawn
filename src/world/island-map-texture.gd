@@ -73,7 +73,7 @@ static func paint(world) -> Image:
 				for soil in WorldGeometry.landmark_soils:
 					if not terrain.lm_at.has(soil.id):
 						continue
-					var coverage: float = WorldGeometry.soil_coverage(soil, p - terrain.soil_centre(soil))
+					var coverage: float = WorldLandmarkDetails.soil_coverage(soil, p - terrain.soil_centre(soil))
 					if coverage > 0 and ground_mask.can_paint(p, 3, true, false):
 						col = col.lerp(terrain.cave_ground_colour(p) if soil.id == 16 else Color(soil.hex), coverage)
 			# the rivers, and their bridges across them
