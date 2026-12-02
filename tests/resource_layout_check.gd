@@ -2,6 +2,11 @@ class_name ResourceLayoutCheck
 extends Node
 
 func _ready() -> void:
+	var previous_failures := Cs.failures
+	check_layout()
+	get_tree().quit(1 if Cs.failures > previous_failures else 0)
+
+func check_layout() -> void:
 	# try (GDScript has no exceptions; the body runs unguarded)
 	var s = GameSim.new()
 	s.add_player(1, "Engineer", 2)
@@ -159,5 +164,4 @@ func _ready() -> void:
 	print("LOOKOUT RESOURCE ACCESS ALL OK: both observation decks remain accessible with all resources present")
 	print("EXPEDITION RESOURCE ACCESS ALL OK: titanium follows rebuilt scenes and every passage remains clear with all resources present")
 	print("RESOURCE LAYOUT ALL OK")
-	get_tree().quit()
 	# catch (Exception E) dropped
