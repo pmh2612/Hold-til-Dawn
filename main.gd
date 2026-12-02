@@ -651,6 +651,8 @@ func act(kind, arg = null) -> void:
 	if arg == null: arg = 0
 	if sim:
 		sim.action(my_id, kind, arg)
+	elif my_id != 0 and (connection >= Connection.ADMITTED or (connection == Connection.DIRECTORY and OS.is_debug_build())):
+		c_action.rpc_id(1, kind, arg)
 
 func _physics_process(delta: float) -> void:
 	var dt = delta
