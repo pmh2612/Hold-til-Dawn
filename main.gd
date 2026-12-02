@@ -436,6 +436,13 @@ func c_action(kind: String, arg: Variant) -> void:
 	elif sim:
 		sim.action(multiplayer.get_remote_sender_id(), kind, arg)
 
+func _snapshot_wire(d: Dictionary, recipient: int) -> Dictionary:
+	var scoped := GameSim.snapshot_for(d, recipient)
+	if not worker:
+		return scoped
+	var bytes := var_to_bytes(scoped)
+	return {"snapshot": bytes.compress(FileAccess.COMPRESSION_FASTLZ), "size": bytes.size()}
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
