@@ -10,10 +10,127 @@ Godot **4.7.2** (the standard editor; no .NET needed). All game scripts, tests a
 The C# version is kept on the `csharp-demo` branch.
 
 ## Run
-- Open the project in the Godot 4.7 editor (the standard or the .NET build both work). Commands below use the Godot executable as `godot`.
-- **Play:** open the project in Godot, press Play, choose a role, click **PLAY**, add bot teammates in the lobby, then **Start**.
-- **Multiplayer is removed for now** so the team can finish the gameplay first. The networked version (ENet host/join, dedicated server, network test) is kept in git commit `cf44b5f` ("Port to C#"). `GameSim` still exposes the same API (`AddPlayer`, `RemovePlayer`, `Input`, `Action`, `Tick`, `Snapshot`) so the network layer can be added back on top.
+
+- Open the project in the Godot 4.7.2 editor (the standard build; no .NET needed). Commands below use the Godot executable as `godot`.
+- **Play solo.** Choose **Play Solo** on the title screen. In a debug build, `godot --path . -- --autoplay` also starts a solo match.
+- **Host locally.** In a debug build, run `godot --path . -- --autolobby` to open an ENet crew lobby on UDP 7777 with two bots. Use `--autohost` to start the hosted match immediately. From another instance, run `godot --path . -- --autojoin` to connect to `127.0.0.1` and join while the lobby is waiting.
+- **Play online:** open the desktop build, set your callsign and role, then choose **Play** to browse the hosted directory (see [Play](#play)).
 - The lobby leader (first to join) picks the mode and presses **Start** (needs at least one Engineer).
+
+## Play
+
+Start with the [gameplay guide](docs/gameplay-guide.md) for the first day, radio expeditions, night defense and default controls.
+
+Open the desktop build and set your callsign and role. **Play Solo** starts a match with two AI teammates who fill the other roles, even if the directory is offline. Esc closes any open panel first, then opens the solo pause screen. **Leave Match** returns you to the title screen.
+
+To play online, choose **Play**, then create a room or join a waiting room with an open seat. The creator leads the crew. Every human marks Ready and at least one chooses Engineer before the leader can start; there is no minimum crew size (up to 5). When all three rooms are occupied, use **Refresh** to check for openings or join a waiting crew with space. The direct lobby labels your row **You**, other players **Crew**, and bots **AI teammate**. Hosted lobbies show each human player's Ready state.
+
+Esc leaves the room. During a match, a departure pauses play and transfers leadership to the next human if the leader left. The remaining crew votes to continue or end, then whether to assign replacements. After a result, the crew can play again in the same room.
+
+### Development and LAN
+
+Install Godot 4.7.2 and Node 26.13.0. From the repository root, import the project, install the locked dependencies and build the service.
+
+```sh
+git submodule update --init
+python3 tools/fetch-colyseus-sdk.py
+godot --headless --path . --import
+npm ci --prefix multiplayer-server
+npm run build --prefix multiplayer-server
+```
+
+Run the local service in its own terminal. It owns the temporary worker processes and closes them on Ctrl-C. Use a fresh directory for an independent rehearsal. Keep the same directory and key across directory-only restarts.
+
+```sh
+run_dir=$(mktemp -d)
+(umask 077; openssl rand -hex 32 > "$run_dir/worker.key")
+env WORKER_EXECUTABLE="$(command -v godot)" WORKER_PROJECT="$PWD"   ADMISSION_SECRET_FILE="$run_dir/worker.key" WORKER_STATE_DIR="$run_dir/workers"   npm start --prefix multiplayer-server
+```
+
+Launch a client with `godot --path . -- --lobby-url=ws://127.0.0.1:2567`. The argument takes precedence over `LOBBY_URL`. For a private LAN, set `WORKER_HOST` on the service to its LAN IP, use a LAN-only HTTP/WebSocket reverse proxy for loopback TCP 2567, and pass `--lobby-url=ws://<LAN-proxy-address>` to debug clients. Allow UDP 7778–7780 from the LAN. An exported release client requires WSS. The direct debug server uses `godot --headless --path . -- --server` on UDP 7777. Run a local debug client with `godot --path . -- --autojoin` to connect directly to that server.
+
+Run `python3 tests/release-verification.py` for clean and impaired UDP load. It starts a real directory, three workers and fifteen headless Godot client peers, then releases the processes and ports. Use `--mode clean` or `--mode lossy` to run one network. `GODOT_BIN` overrides the Godot executable. Pair it with `npm test --prefix multiplayer-server`, `python3 tests/hosted-client-integration.py`, `python3 tests/match-worker-integration.py "$(command -v godot)"`, and the simulation and geometry checks below.
+
+See the [deployment guide](docs/deployment-guide.md) for Docker and systemd deployment.
+
+#### Experimental bot decisions
+
+In a debug build, set `HTD_BOT_POLICY=local` to try local scoring or `HTD_BOT_POLICY=openrouter` to try Perplexity Decider. Set it on the process that runs `GameSim` (the solo or direct host game, or the process that launches local debug workers). Leave it unset for the original policy. The older `HTD_BOT_DOOR_POLICY` setting still works. The experiment can choose a guard post, repair target, gathering spot, or teammate to revive when at least two eligible targets are available.
+
+The OpenRouter mode reads `OPENROUTER_API_KEY` from that process's environment and sends typed choices to [Perplexity Decider V1.3 (free)](https://openrouter.ai/perplexity/pplx-decider-v1.3:free) through OpenRouter Decisions. It runs locally while waiting for up to 2.5 seconds and falls back to local scoring if advice is unavailable or stale.
+
+For a repeatable playtest, run the actual game scene from the day-three checkpoint with a scripted Scout and two AI teammates. The day advances after one minute, then the normal wave director runs the first 95 seconds of night. Look for `BOT_PLAYTEST_RESULT` in the console. It includes door and generator health, bot inventory, damage and revives, and the number of OpenRouter choices the bot used or followed over the local choice. Run with `local` or with both policy variables unset for comparison. Add `--headless` for a run without rendering.
+
+```sh
+HTD_BOT_POLICY=openrouter godot --path . tools/PlaytestSession.tscn -- --bot-playtest
+```
+
+Use `--full-bot-playtest` for one continuous match from day one to the game's result. The scripted Scout gathers materials, crafts keys, loots radio parts and defends alongside the bots. `--double-speed` runs the full match at twice the wall-clock speed while preserving the simulation step. The log records phase transitions, radio progress, bot outcomes and OpenRouter advice use.
+
+To try coordinated bot missions, set `HTD_BOT_SQUAD=local` on the debug process that runs GameSim. Use `HTD_BOT_SQUAD=openrouter` and set `OPENROUTER_API_KEY` to let Decider choose among the same valid whole-team assignments. Squad mode takes precedence over the earlier target-selection experiment. It coordinates expeditions, preparation, radio assembly, guard posts, repairs and rescues. Bots start on the local plan while the request runs. Regular release replacement bots keep their existing behavior.
+
+OpenRouter decisions include the shared rules from the [gameplay guide](docs/gameplay-guide.md#rules-every-teammate-needs). Squad requests also include the current clock, objective progress, door pressure, boss status, crew supplies and anonymous assignments.
+
+Use `HTD_BOT_SQUAD=openrouter-first` to let the model choose missions and tactics. The crew keeps legal work or holds position while the request is pending. GameSim handles immediate dodges, executes the selected tasks and falls back at a 2.5-second wall-clock decision deadline. The model can choose team assignments for combat, retreat, rescue, repairs, item use and specific recipes.
+
+```sh
+HTD_BOT_SQUAD=local godot --path . tools/PlaytestSession.tscn -- --full-bot-playtest --double-speed --seed=37
+HTD_BOT_SQUAD=openrouter-first godot --path . tools/PlaytestSession.tscn -- --full-bot-playtest --seed=53
+godot --headless --path . --script res://tests/bot-squad-check.gd
+```
+
+Use the same scene, seed and speed for comparisons. Unset both experimental settings and the older alias for the original bot. `BOT_SQUAD_TASK` shows assignments and their source. `BOT_SQUAD_REPLY` shows the plan revision and choice returned by OpenRouter. `BOT_PLAYTEST_RESULT` includes bot-opened chests, radio timing, dusk inventory, repair wood spent and the number of assignments changed by OpenRouter.
+Set `HTD_BOT_SQUAD=openrouter-survival` to compare the same model and assignments with local self-defense. While gathering, exploring, holding position, preparing to craft or waiting for orders, a bot can use a flask, bandage when safe or engage an attacker within 2.5 tiles. Ongoing craft, bandage, revive, radio and unlock interactions keep their existing interruption rules. Rescue assignments remain team decisions. Use the same seed and Scout at 1× for both variants. In squad playtests, `BOT_RESCUE` records downs, candidate arrival estimates, nearby threats and actual revive attempts. `BOT_RESCUE_OPTIONS` records the candidate plans by revision during casualties. The result counts bot revives among casualties estimated reachable when they fell. Travel time is approximate and nearby enemies are logged separately. Scout revives count in the team total. `BOT_SURVIVAL` logs actual defensive engagements, flask uses and bandage starts with the interrupted assignment. A driven test exits with an error if the requested squad mode could not be configured.
+
+For a separate diagnostic run, add `--headless` before the scene and `--decision-lockstep` after `--` with `openrouter-first`. This pauses GameSim and the scripted Scout at decision boundaries while the network keeps running. Its wait budget includes the request cooldown and response deadline. Keep lockstep results separate from ordinary real-time playtests. `BOT_SQUAD_EXECUTE` shows when an order starts, and `BOT_SQUAD_BLOCKED` and `BOT_SQUAD_FALLBACK` show why a choice was held or replaced.
+Append `-- --live-openrouter` to the squad check to send one real request using the configured key.
+
+The door smoke check runs locally by default. With `OPENROUTER_API_KEY` set, append `-- --live-openrouter` to send one real batched request.
+
+```sh
+godot --headless --path . --script res://tests/bot-door-policy-check.gd
+```
+
+## Operate the hosted service
+
+### Build a matched release
+
+Use one source revision, the Godot 4.7.2 editor and matching export templates, and the pinned Node 26.13.0 Linux x64 distribution. In the command below, supply the paths to the extracted `linux_release.x86_64` export template and the extracted Linux Node distribution. The script imports assets in a staging project and generates the worker PCK. The headless executable loads the PCK beside it. The worker pack omits the client native SDK binary. Desktop exports include the SDK and a baked-in directory hostname. Keep the `RELEASE` manifest and previous matched artifacts for rollback. Verify upstream export-template and SDK binary notices and platform signing requirements before distributing desktop builds.
+
+```sh
+PACKAGE_DESKTOP=1 multiplayer-server/deploy/package-release.sh   /absolute/output/0.1.0 0.1.0 play.example.net   /absolute/templates/linux_release.x86_64 /absolute/node-v26.13.0-linux-x64
+```
+
+With three arguments the script builds the service and worker PCK for local inspection. Omit `PACKAGE_DESKTOP=1` if the desktop export templates are unavailable. For a local smoke test of the packaged service and worker PCK, run `python3 tests/hosted-client-integration.py --release /absolute/output/0.1.0`. Validate the Windows and macOS release exports on their target machines.
+
+### Provision the Singapore VM
+
+1. Use a Linux x86-64 VM with 4 vCPU and 4 GB RAM. Create the system account and group `htd`, then create `/var/lib/hold-til-dawn/workers` owned by `htd:htd` with mode 0700. Copy the release into `/opt/hold-til-dawn-releases/<release-id>` and initially point `/opt/hold-til-dawn` at it with an absolute symlink. Keep the releases owned by root.
+2. Install the directory, worker, DDNS service and DDNS timer from the release's [deployment templates](https://github.com/nangsontay/hold-til-dawn-server/tree/main/deploy) in `/etc/systemd/system/`. Install `50-hold-til-dawn.rules` in `/etc/polkit-1/rules.d/`. Copy the release's `multiplayer.conf.example` to `/etc/hold-til-dawn/multiplayer.conf` and verify both public endpoints use the same hostname. Generate the worker key on the host with `openssl rand -hex 32` redirected to the configured file using a 077 umask. Set ownership to `htd:htd` and mode 0600. Keep it and the worker state directory across restarts and releases.
+3. Delegate the public name to a DNS provider supporting RFC 2136 updates. Provision a TSIG key with permission to update only that hostname's A record. Install `nsupdate` (usually `bind9-dnsutils`), `curl` and Python 3. Copy the release's `ddns.conf.example` to `/etc/hold-til-dawn/ddns.conf`. Set the zone, authoritative update server, and TSIG key file. Keep that file root-owned with mode 0600. Use a VM public IPv4 that matches the HTTPS IP discovery response. Remove a stale AAAA record unless you provision IPv6 separately. Run `systemctl daemon-reload`, `systemctl enable --now hold-til-dawn-dns.timer` and `systemctl start hold-til-dawn-dns.service`. Verify the authoritative answer with `dig @<authoritative-server> <game-hostname> A +short`.
+4. Allow inbound TCP 443 and UDP 7778–7780. For HTTP-01 certificate issuance and renewal allow TCP 80. Keep the service HTTP listener TCP 2567, the worker management listener TCP 2569 and the development UDP 7777 private. Before enabling the TLS vhost, obtain the first certificate with `certbot certonly --standalone -d <game-hostname>` while TCP 80 is free. Then install the release's `nginx.conf.example` in the nginx HTTP configuration and create `/var/www/letsencrypt`. Validate with `nginx -t`. The proxy must forward `/health`, `POST /matchmake/joinOrCreate/directory`, and WebSocket upgrades at `/<processId>/<roomId>`.
+5. Enable nginx and `hold-til-dawn-multiplayer.service`. Check `curl -fsS http://127.0.0.1:2567/health` on the VM and `curl -fsS https://<game-hostname>/health` from another network. A healthy service returns HTTP 200 including when full or draining. HTTP 503 means the directory is reconciling worker ownership or stopping.
+
+### DNS and certificate rehearsal
+
+Power down the VM after draining, obtain a new public IPv4, and boot. Watch `journalctl -u hold-til-dawn-dns.service`. Compare the authoritative and a public resolver's A records before and after boot. Honor the old record's TTL. Use an already exported client on an external network to open Play and join a match over the same hostname. Check a valid certificate, then verify the client refuses an untrusted certificate and a trusted certificate for a different name on isolated test endpoints.
+
+Keep TCP 80 and the nginx challenge path available for HTTP-01. Reconfigure the original standalone certificate for ongoing webroot renewal while nginx is running. Run `certbot reconfigure --cert-name <game-hostname> --webroot-path /var/www/letsencrypt --authenticator webroot`, then `certbot renew --dry-run`. Set the Certbot deploy hook to `/opt/hold-til-dawn/deploy/reload-certificate.sh` and confirm the Certbot timer is enabled. After a renewal, check the served chain and expiry from another network and confirm that active matches continue through the nginx reload.
+
+### Recovery, drain and rollback
+
+- Read directory logs with `journalctl -u hold-til-dawn-multiplayer.service` and worker logs with `journalctl -u hold-til-dawn-worker@7778.service` (or 7779/7780). Allocation and release log lines include room ID, worker generation and UDP port. Keep admission credentials and TSIG material private.
+- For a compatible directory-only restart, run `systemctl kill --kill-whom=main --signal=HUP hold-til-dawn-multiplayer.service`. Recheck health and confirm the existing rooms return with the same worker PIDs and occupancy. ENet matches continue while the directory restarts.
+- For an incompatible release, run `/opt/hold-til-dawn/deploy/drain.sh on` as an operator. Confirm health shows `"draining":true`. Existing crews can finish their match. Previously issued tickets can settle or expire. Ask waiting crews and crews at results to leave. `drain.sh wait` waits for all three leases to clear, including the 60-second empty-room timer. If you changed the ports or state path, pass the matching `LOBBY_PORT` and `WORKER_STATE_DIR` to the operator scripts.
+- Rehearse by placing the new and preceding matched bundles under `/opt/hold-til-dawn-releases/`. With the drained flag still set, run `/opt/hold-til-dawn/deploy/activate-release.sh <release-id>`. The script verifies the pinned versions (Node `v26.13.0`, Godot `4.7.2.stable.official.ed1daf0bf`, and the package manifest checksums), switches the symlink with `flock`/`mv -Tf` and starts the directory. Rehearsal requires both a compatible and an incompatible loopback directory peer to be rejected correctly, and an authenticated worker launch and close-acknowledged exit on all three slots while drained. It restores the preceding target if health or rehearsal fails; if the restored release cannot complete the same rehearsal, keep admissions drained until it is verified manually. Confirm the service versions and manifest, then use an isolated staging instance with admissions open to test the matched client against the directory and worker, plus signed worker registration. Reopen production admissions with `drain.sh off` only after confirming the matched exported client over public WSS and ENet in staging. To roll back, repeat the drain and activate the previous release ID. Distribute the corresponding client builds together. Rehearse this drain-and-rollback, including a deliberately failed activation, on the target Linux host; it has not run there yet.
+- Before a planned VM shutdown, run `drain.sh on` and then `drain.sh shutdown`. Confirm the three worker units are inactive and UDP 7778–7780 are free before powering down. The drain flag persists across cold boots. Run `drain.sh off` after DNS, health and the release have been checked. An ordinary service stop sends authenticated close to existing workers immediately and is appropriate when you intend to end those rooms.
+
+### Accepted risks and decisions for the three-room test
+
+- **Anonymous room and seat hoarding is an accepted risk (user decision).** The lobby has no per-IP limits — neither nginx (`limit_conn`/`limit_req`) nor the directory applies them; only per-socket caps exist (10 messages/second, 256 clients). A few scripted sessions can occupy all three rooms or hold seats indefinitely. No code change is planned for the three-room test; add per-IP limits only if abuse occurs.
+- **Departure policy (user decision).** Lost upstream traffic freezes the affected match within 1 s (after 900 ms of input silence), but the departure is final only once ENet confirms the loss through its own disconnect/timeout. If the player's traffic returns first, the crew resumes with the same seats and no vote. A player whose connection stays up but who sends no input for 12 s is removed as a departure, so the crew gets the same vote. The client retains its 4,800 ms liveness watchdog inside the 5-second budget.
+- **Native-SDK WSS has only been proven locally**, through a temporary CA configured in the project's `network/tls/certificate_bundle_override` (repeatable check: `python3 tests/match-worker-wss.py /path/to/Godot`, run after importing the project and building the service; the CA must be set before the GDExtension loads). It has not run against public certificates or exported clients.
+- The vendored `addons/colyseus/plugin.cfg` reports version `0.18.0` while `addons/colyseus/version.json` pins the SDK at `0.18.10`; both are upstream layout, preserved as-is. The five SDK binaries are fetched by `tools/fetch-colyseus-sdk.py`, not committed; their SHA-256 digests are recorded in `addons/colyseus/SHA256SUMS` and verified by the script and during packaging.
 
 ## Controls
 WASD move, mouse aim, LMB attack with the selected weapon (bows shoot toward the cursor), E hold 2 s with a crafted key to unlock an expedition chest, then select loot / C at the radio table opens its panel, then press E once to repair it over 5 s / gather / repair door or tower (Engineer, needs the hammer) / revive / pick up a dropped item, 1-4 or mouse wheel select a hotbar slot, Tab inventory and (at the base chest) base storage / (at an unlocked island chest) its eight storage slots with drag and drop, G give the selected stack to a teammate in reach or drop it, Q bandage, C workbench (number keys or click; most crafts take 3 s), RMB healing flask (Healer), F (hold 2 s, Engineer at night) enter or leave the base through a closed door, V skip-day vote, T choose a tower position (Engineer), LMB confirm, RMB/Esc cancel; construction takes 6 seconds, M large map (the minimap in the top left follows you), Ctrl + wheel zoom, H show/hide controls, Esc pause menu (closes open panels first).
