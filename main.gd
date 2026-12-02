@@ -311,6 +311,13 @@ func _setup_directory(args: PackedStringArray) -> void:
 	directory.assigned.connect(_on_assignment)
 	directory.rejected.connect(_reservation_rejected)
 
+func _open_directory() -> void:
+	directory_open = true
+	_set_notice("")
+	if directory.state in [LobbyClient.State.CLOSED, LobbyClient.State.OFFLINE, LobbyClient.State.DEGRADED]:
+		directory.open(directory_url)
+	_directory_ui()
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
