@@ -25,7 +25,7 @@ Open the desktop build and set your callsign and role. **Play Solo** starts a ma
 
 To play online, choose **Play**, then create a room or join a waiting room with an open seat. The creator leads the crew. Every human marks Ready and at least one chooses Engineer before the leader can start; there is no minimum crew size (up to 5). When all three rooms are occupied, use **Refresh** to check for openings or join a waiting crew with space. The direct lobby labels your row **You**, other players **Crew**, and bots **AI teammate**. Hosted lobbies show each human player's Ready state.
 
-Esc leaves the room. During a match, a departure pauses play and transfers leadership to the next human if the leader left. The remaining crew votes to continue or end, then whether to assign replacements. After a result, the crew can play again in the same room.
+After closing any open panels, Esc leaves the online crew lobby or result screen. During play, Esc opens the pause overlay, where you can leave the room. A departure pauses play and transfers leadership to the next human if the leader left. The remaining crew votes to continue or end, then whether to assign replacements. After a result, the crew can play again in the same room.
 
 ### Development and LAN
 

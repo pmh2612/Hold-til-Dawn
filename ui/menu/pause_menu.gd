@@ -101,7 +101,12 @@ func escape_key() -> void:
 		main.build_menu.close_build()
 		main.inventory.drag_from = null
 		return
-	# Online, the overlay also opens on the result screen so its Leave button can exit the room.
-	if main.snap.get("ph", "") == "result" and not main.networked():
+	var phase: String = main.snap.get("ph", "")
+	# Esc leaves online lobbies and results. During play, the pause overlay provides the Leave button.
+	if main.networked():
+		if phase not in ["day", "dusk", "night"]:
+			main.back_to_menu("Left the room")
+			return
+	elif phase == "result":
 		return
 	paused = not paused
