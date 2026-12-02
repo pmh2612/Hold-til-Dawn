@@ -945,6 +945,12 @@ static func count_in(slots, id) -> int:
 func craft_have(p, id) -> int:
 	return SimSupplies.craft_have(self, p, id)
 
+static func empty_slots(n: int) -> Variant:
+	return SimInventory.empty_slots(n)
+
+func field_door_cap(i: int) -> float:
+	return SimTacticalItems.field_door_cap(self, i)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
