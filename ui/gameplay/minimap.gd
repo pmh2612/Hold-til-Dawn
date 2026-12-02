@@ -32,7 +32,7 @@ func _init(host: Main) -> void:
 
 # world half-width covered by the map: the island plus a strip of sea
 static func map_reach() -> float:
-	return 82.0 * IslandMap.SCALE * float(T)
+	return IslandMapTexture.reach()
 
 # world half-width the small map shows round you
 const MINI_VIEW: float = 41.0
