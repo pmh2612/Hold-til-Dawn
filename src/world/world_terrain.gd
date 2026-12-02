@@ -18,6 +18,7 @@ static func tiles(x: float, y: float) -> Vector2:
 static func build_terrain(world: WorldGeometry) -> void:
 	world.ponds.clear()
 	world.trails.clear()
+	world._trail_boxes.clear()
 	world.crags.clear()
 	var r = CsRandom.new(23)
 	# dirt roads out along the door axes to where the bosses land (the cross on the design map)

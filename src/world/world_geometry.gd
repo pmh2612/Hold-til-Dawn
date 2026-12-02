@@ -192,6 +192,7 @@ var weather_visibility: Rect2:
 var weather_walls = []
 var weather_wall_faces = []
 static var prediction_template: WorldGeometry
+var _trail_boxes: Dictionary = {}
 
 func _init(static_layout: Array = []) -> void:
 	if static_layout.is_empty():
