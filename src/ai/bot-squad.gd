@@ -681,7 +681,7 @@ func run_priority(sim, p, dt: float, near_enemy: float) -> bool:
 	if job.kind == "repair":
 		return GameSim.Bots.repair_door(sim, p, dt, job.target)
 	var q: Dictionary = sim.players[job.target]
-	p.bot_rescue_id = q.id
+	p.revive_target = q.id
 	return _interact_at(sim, p, job, q.pos, p.pos.distance_to(q.pos) <= T and sim.line_clear(p.pos, q.pos), dt)
 
 
