@@ -177,7 +177,8 @@ func close_chat() -> void:
 		release_pending = true
 	composing = false
 	quick_open = false
-	entry.release_focus()
+	if entry.is_inside_tree():
+		entry.release_focus()
 	entry.text = ""
 	refresh_log()
 	update_layout()
