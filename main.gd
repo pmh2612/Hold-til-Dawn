@@ -475,6 +475,34 @@ func s_snap(d: Dictionary) -> void:
 		print("DIRECT MATCH SNAPSHOT peer=%d" % my_id)
 	self._on_snap(d)
 
+func _new_sim() -> GameSim:
+	var game := GameSim.new()
+	if not OS.is_debug_build():
+		return game
+	var squad_mode := OS.get_environment("HTD_BOT_SQUAD")
+	if squad_mode in ["local", "openrouter", "openrouter-first", "openrouter-survival"]:
+		if bot_door_policy:
+			bot_door_policy.queue_free()
+			bot_door_policy = null
+		game.bot_squad = load("res://src/ai/bot-squad.gd").new()
+		if squad_mode != "local":
+			bot_door_policy = load(BOT_POLICY_PATH).new("openrouter")
+			add_child(bot_door_policy)
+			game.bot_squad.advice = bot_door_policy.choose_squad
+			game.bot_squad.model_first = squad_mode in ["openrouter-first", "openrouter-survival"] and bot_door_policy.mode == "openrouter"
+			game.bot_squad.local_survival = game.bot_squad.model_first and squad_mode == "openrouter-survival"
+		return game
+	var policy := OS.get_environment("HTD_BOT_POLICY")
+	if policy.is_empty():
+		policy = OS.get_environment("HTD_BOT_DOOR_POLICY")
+	if policy in ["local", "openrouter"]:
+		if bot_door_policy:
+			bot_door_policy.queue_free()
+		bot_door_policy = load(BOT_POLICY_PATH).new(policy)
+		add_child(bot_door_policy)
+		game.bot_decision_policy = bot_door_policy.choose
+	return game
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
