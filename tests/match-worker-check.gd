@@ -27,6 +27,7 @@ var failures := 0
 func _initialize() -> void:
 	_check_admission()
 	_check_address_admission_limit()
+	_check_admission_networks()
 	_check_demo_bots()
 	check(_check_lobby_labels(), "lobby and result UI check reached its end")
 	_check_sim_action_guards()
@@ -311,6 +312,39 @@ func _check_address_admission_limit() -> void:
 		"ticket expiry rejects the proof")
 	check(expiring.update_game(0, 100) == [2], "ticket expiry retires the expired handshake")
 	check(not expiring.connected(8, 100, shared), "expiry releases only its own slot")
+
+
+func _check_admission_networks() -> void:
+	var w := _worker()
+	for peer in range(2, 7):
+		check(w.connected(peer, 0, "2001:db8::%x" % peer), "five different IPv6 peers in one network can connect")
+	check(not w.connected(7, 0, "2001:db8::7"), "sixth pending IPv6 peer in the same /64 is refused")
+	check(not w.connected(8, 0, "2001:0DB8:0000:0:0:0:0:8"), "expanded IPv6 uses the same /64 as compressed IPv6")
+	check(not w.connected(9, 0, "2001:db8::9%en0"), "an IPv6 zone suffix does not change the /64")
+	check(w.connected(10, 0, "2001:db8:0:1::1"), "another IPv6 /64 can connect")
+	var nonce := Protocol.random_hex(32)
+	for peer in range(2, 7):
+		var ticket := w.reserve(_request(peer, not w.creator_admitted), 100, WALL + 100)
+		var challenge := w.challenge(peer, Worker.PROTOCOL, Worker.CLIENT_BUILD, ticket.ticketId, nonce, 100)
+		check(w.admit(peer, _proof(w, peer, ticket, nonce, challenge.challenge), 100) == "admitted",
+			"all five pending IPv6 peers can admit")
+	w.disconnected(10, 100)
+	check(w.attempts.is_empty(), "IPv6 admission and disconnect clear pending attempts")
+	for peer in range(11, 16):
+		check(w.connected(peer, 200, "2001:db8::1"), "admitting the crew releases all five network slots")
+	for peer in range(11, 16):
+		w.disconnected(peer, 300)
+	for peer in range(16, 21):
+		check(w.connected(peer, 400, "2001:0db8:0:0:0:0:0:1"), "disconnecting pending peers releases all five network slots")
+
+	var mapped := _worker()
+	check(mapped.connected(2, 0, "::FFFF:203.0.113.7"), "an IPv4-mapped peer can connect")
+	check(mapped.connected(3, 0, "0:0:0:0:0:ffff:cb00:7107"), "a hex-encoded IPv4-mapped peer uses the same address")
+	for peer in range(4, 7):
+		check(mapped.connected(peer, 0, "203.0.113.7"), "plain IPv4 peers can fill the remaining mapped slots")
+	check(not mapped.connected(7, 0, "203.0.113.7"), "mapped and plain IPv4 share an admission bucket")
+	check(not mapped.connected(8, 0, "::ffff:203.0.113.7"), "a mapped spelling cannot bypass a full IPv4 bucket")
+	check(mapped.connected(9, 0, "203.0.113.8"), "a different IPv4 address can still connect")
 
 
 func _ready_all(w: Worker) -> void:
