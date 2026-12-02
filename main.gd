@@ -221,6 +221,9 @@ func result_triple() -> Array:
 	var local = snap.get("result")
 	return local if local is Array and local.size() >= 3 else []
 
+func phase_banner_visible(ph: String) -> bool:
+	return not pause_menu.paused and not gameplay_hud.help_open and (ph in ["day", "dusk", "night"] or (ph == "result" and result_without_winner()))
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
