@@ -11,3 +11,5 @@ obj/
 # downloaded asset packs (raw, some licences forbid redistribution)
 .tmp/
 __pycache__/
+
+/addons/ziva_agent/
