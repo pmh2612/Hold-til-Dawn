@@ -24,7 +24,7 @@ class DrivenGame extends Main:
 			_wait_started_at = -1
 		super._physics_process(dt)
 
-var game: Main
+var game
 var sim: GameSim
 var mode := "legacy"
 var match_seed := SEED
