@@ -1005,6 +1005,12 @@ func reset_night_spawns() -> void:
 static func snap_to_tile(pos: Vector2) -> Vector2:
 	return SimWalls.snap_to_tile(pos)
 
+static func stack_of(id) -> int:
+	return SimInventory.stack_of(id)
+
+func take(p, id, n) -> bool:
+	return SimInventory.take(self, p, id, n)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
