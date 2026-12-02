@@ -443,6 +443,38 @@ func _snapshot_wire(d: Dictionary, recipient: int) -> Dictionary:
 	var bytes := var_to_bytes(scoped)
 	return {"snapshot": bytes.compress(FileAccess.COMPRESSION_FASTLZ), "size": bytes.size()}
 
+@rpc("authority", "call_remote", "unreliable_ordered")
+func s_snap(d: Dictionary) -> void:
+	if my_id == 0 or connection in [Connection.RESERVING, Connection.CONNECTING]:
+		return
+	if d.has("snapshot"):
+		var payload = d.snapshot
+		var size = d.get("size")
+		if not payload is PackedByteArray or not size is int or size <= 0 or size > MAX_SNAPSHOT_BYTES:
+			return
+		var decoded = bytes_to_var(payload.decompress(size, FileAccess.COMPRESSION_FASTLZ))
+		if not decoded is Dictionary:
+			return
+		d = decoded
+	if connection >= Connection.ADMITTED:
+		if not d.get("room") is Dictionary or not d.get("ps") is Dictionary or not d.ps.has(my_id):
+			return
+		var room: Dictionary = d.room
+		if room.get("state") not in ["waiting", "playing", "timeout", "result"] or not room.get("inputAcks") is Dictionary:
+			return
+		var now := Time.get_ticks_msec()
+		last_worker_packet = now
+		var ack: int = room.inputAcks.get(my_id, 0)
+		if ack > worker_ack and ack <= input_sequence:
+			last_worker_ack = now
+			worker_ack = ack
+		connection = Connection.CREW if room.state == "waiting" else Connection.MATCH
+	if OS.is_debug_build() and direct_autojoin and not _direct_join_reported \
+			and d.get("ph", "") in ["day", "dusk", "night"] and d.get("ps", {}).has(my_id):
+		_direct_join_reported = true
+		print("DIRECT MATCH SNAPSHOT peer=%d" % my_id)
+	self._on_snap(d)
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
