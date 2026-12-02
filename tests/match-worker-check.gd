@@ -11,6 +11,12 @@ class LocalWorker extends Worker:
 		events.append({"kind": kind, "data": data})
 		return true
 
+class ActionSim extends GameSim:
+	var actions := []
+
+	func action(peer, kind, arg) -> void:
+		actions.append([peer, kind, arg])
+
 var failures := 0
 
 
@@ -19,6 +25,7 @@ func _initialize() -> void:
 	_check_demo_bots()
 	check(_check_lobby_labels(), "lobby and result UI check reached its end")
 	_check_sim_action_guards()
+	_check_worker_actions()
 	_check_match()
 	_check_chest_snapshots()
 	_check_timeout_paths()
@@ -39,8 +46,8 @@ func check(ok: bool, label: String) -> void:
 		push_error(label)
 
 
-func _worker() -> Worker:
-	var worker := LocalWorker.new(GameSim.new(), {"roomId": "crew", "generation": "new", "udp": 7778, "tcp": 2569,
+func _worker(game: GameSim = null) -> Worker:
+	var worker := LocalWorker.new(GameSim.new() if game == null else game, {"roomId": "crew", "generation": "new", "udp": 7778, "tcp": 2569,
 		"key": Crypto.new().generate_random_bytes(32), "name": "Created room"}, 0)
 	worker.control.status = "online"
 	worker.started = true
@@ -93,6 +100,75 @@ func _check_sim_action_guards() -> void:
 	bot.pos = GameSim.WORKBENCH_POS
 	sim.action(2, "craft", 0)
 	check(bot.craft_idx == 0, "the craft request is valid for an ordinary Engineer")
+
+
+func _check_worker_actions() -> void:
+	var sim := ActionSim.new()
+	var w := _worker(sim)
+	_join(w, 2)
+	_join(w, 3)
+	w.action(3, "mode", 0)
+	w.action(2, "mode", false)
+	w.action(2, "role", 3)
+	w.action(2, "pickup", 0)
+	check(sim.actions.is_empty(), "lobby rejects invalid arguments, play actions and non-leader mode changes")
+	w.action(2, "mode", 0)
+	w.action(3, "role", 1)
+	check(sim.actions == [[2, "mode", 0], [3, "role", 1]], "lobby forwards valid mode and role changes")
+	_ready_all(w)
+	w.action(2, "start", "0")
+	check(w.state() == "waiting", "lobby rejects malformed start")
+	w.action(2, "start", 0)
+	check(w.state() == "playing", "lobby accepts a valid start")
+	var cases := [
+		["craft", 0, [-1, GameSim.RECIPES.size(), "0"]],
+		["cancel_craft", 0, [false, 1]],
+		["tower", 0, [{}]],
+		["build", ["tower", Vector2.ZERO, false], [["wood", Vector2.ZERO, false], ["tower", Vector2.INF, false], ["tower", Vector2.ZERO, 0]]],
+		["bandage", null, [false]],
+		["use_item", Vector2.ZERO, [Vector2.INF, 0]],
+		["select", GameSim.HOTBAR - 1, [GameSim.HOTBAR, -1, 1.0]],
+		["move_item", ["inv", 0, "sto", GameSim.STORAGE_SLOTS - 1], [["inv", 0, "bad", 0], ["inv", -1, "sto", 0], ["inv", 0, "sto", GameSim.STORAGE_SLOTS], ["inv", 0, "chest:bad", 0]]],
+		["move_item", ["inv", 0, "radio", 0], [["sto", 0, "radio", 0], ["inv", 0, "radio", 1]]],
+		["move_item", ["chest:0", 0, "inv", 0], [["chest:-1", 0, "inv", 0], ["chest:0", GameSim.EXPLORATION_CHEST_SLOTS, "inv", 0]]],
+		["open_chest", 0, [-1, str(0), sim.exploration_chests.size()]],
+		["vote", 0, [true]],
+		["chat", "Hello crew", [0, "", "x".repeat(SimChat.MAX_LENGTH + 1)]],
+		["quick_chat", "help", [[], "unknown"]],
+		["radio_open", 0, ["open"]],
+		["radio_insert", -1, [-2, GameSim.COMPONENT_IDS.size(), "0"]],
+		["radio_insert", 0, [Vector2.ZERO]],
+		["radio_repair", 0, [true]],
+		["pickup", 0, [[]]],
+		["drop_slot", 0, [-1, sim.players[2].inv.size(), "0"]],
+		["drop_slot", [0, 1], [[0, 0], [0, -1], [0, "1"], [0, 2147483648]]],
+		["toggle_bow_ammo", 0, [-2, sim.players[2].inv.size(), "0"]],
+		["interact_tap", 0, [{}]],
+		["use_healing_flask", Vector2.ONE, [Vector2.INF, [0, 0]]],
+	]
+	if OS.is_debug_build():
+		cases.append(["skip", 0, [false]])
+	for entry in cases:
+		var kind: String = entry[0]
+		sim.actions.clear()
+		w.action(2, kind, entry[1])
+		check(sim.actions == [[2, kind, entry[1]]], kind + " forwards its valid argument")
+		sim.actions.clear()
+		for arg in entry[2]:
+			w.action(2, kind, arg)
+			check(sim.actions.is_empty(), kind + " rejects malformed argument " + str(arg))
+	for kind in ["flask", "give", "unknown", "role", "mode", "start", "add_bot", "remove_bot", "lobby", "ready", "timeout_vote"]:
+		sim.actions.clear()
+		w.action(2, kind, 0)
+		check(sim.actions.is_empty(), kind + " is absent from the playing action set")
+	w.action(99, "chat", "Hello")
+	check(sim.actions.is_empty(), "unadmitted peers cannot dispatch actions")
+	sim.end_without_winner("Result")
+	w.action(3, "lobby", 0)
+	w.action(2, "lobby", true)
+	check(w.state() == "result", "result rejects malformed and non-leader lobby requests")
+	w.action(2, "lobby", 0)
+	check(w.state() == "waiting" and w.ready.is_empty(), "leader can return the room to the lobby")
 
 
 func _check_chest_snapshots() -> void:
