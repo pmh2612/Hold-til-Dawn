@@ -395,7 +395,7 @@ func _options(sim, crew: Array, doors: Array) -> Array[Dictionary]:
 	if sim.phase == "day":
 		for p: Dictionary in crew:
 			if _valid(sim, p, {"kind": "radio"}):
-				var seconds := _travel(sim, p, BENCH) + GameSim.RADIO_BUILD_TIME
+				var seconds := _travel(sim, p, BENCH) + SimSupplies.RADIO_BUILD_TIME
 				if seconds < _day_left(sim):
 					_offer(options, base, p, {"kind": "radio", "target": -1, "seconds": ceili(seconds)}, 120.0 - seconds)
 			elif not sim.radio_built and sim.supplies_got() < 3 and p.hp >= 0.55 * p.maxhp:
@@ -413,7 +413,7 @@ func _options(sim, crew: Array, doors: Array) -> Array[Dictionary]:
 			for door: Dictionary in doors:
 				if _repairable(sim, p, door.id) and door.hp <= REPAIR_AT * GameSim.DOOR_HP:
 					var repair := {"kind": "repair", "target": door.id, "estimated_travel_seconds": ceili(_travel(sim, p, GameSim.DOOR_POS[door.id])),
-						"wood_available": sim.count(p, "wood")}
+						"kits_available": sim.count(p, "repair_kit")}
 					_offer(options, _cover(base, p.id, door.id), p, repair, 25.0 + (1.0 - door.hp / GameSim.DOOR_HP) * 38.0 - 2.0 * door.pressure)
 		if crew.size() >= 2 and doors.size() >= 2 and base[crew[1].id].kind == "guard":
 			var reinforce := base.duplicate(true)
@@ -580,11 +580,14 @@ func _repairable(sim, p, door: int) -> bool:
 func rescue_estimate(sim, p, q) -> Dictionary:
 	if q == null or q.id == p.id or q.state == 0:
 		return {"reason": "no_target"}
+	var reach: float = (200.0 if int(q.state) == 2 or sim.phase == "day" else 25.0) * T
+	if Vector2(p.pos).distance_to(Vector2(q.pos)) > reach:
+		return {"reason": "outside_rescue_reach"}
 	if q.state == 2 and sim.count(p, "revive") == 0:
 		return {"reason": "no_kit"}
 	if sim.phase == "night" and GameSim.inside_base(q.pos) != GameSim.inside_base(p.pos) and not sim.any_breach():
 		return {"reason": "closed_wall"}
-	var duration := GameSim.REVIVE_KIT_TIME if q.state == 2 else (10.0 if p.role == 1 else 20.0)
+	var duration := SimPlayers.REVIVE_KIT_TIME if q.state == 2 else (10.0 if p.role == 1 else 20.0)
 	if model_first and p.revive_p > 0 and p.activity == "revive" and p.activity_target == q.pos:
 		duration *= 1.0 - p.revive_p
 	var seconds: float = _travel(sim, p, q.pos) + duration
