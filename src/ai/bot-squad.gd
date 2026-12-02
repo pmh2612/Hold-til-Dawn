@@ -319,20 +319,17 @@ func _offer_item(sim, options: Array[Dictionary], base: Dictionary, p: Dictionar
 
 func _item_aim(sim, p, job: Dictionary) -> Vector2:
 	var item: String = job.item
-	if item == "healer_flask":
-		if p.role != 1 or p.flasks <= 0:
-			return Vector2.INF
-	elif sim.count(p, item) <= 0:
+	if sim.count(p, item) <= 0:
 		return Vector2.INF
 	if item == "bandage":
 		var foe = _near_foe(sim, p)
 		return p.pos if p.hp < p.maxhp and (foe == null or p.pos.distance_to(foe.pos) > 3.0 * T) else Vector2.INF
-	if item != "healer_flask" and (p.inside or p.get("item_cd", 0.0) > sim.clock):
+	if (p.inside and item != "repair_kit") or p.get("item_cd", 0.0) > sim.clock:
 		return Vector2.INF
 	match job.recipient:
 		"ally":
 			var ally = sim.players.get(job.target)
-			return ally.pos if ally != null and ally.state == 0 and ally.hp < ally.maxhp and p.pos.distance_to(ally.pos) <= 3.0 * T else Vector2.INF
+			return ally.pos if ally != null and ally.state == 0 and ally.hp < ally.maxhp and p.pos.distance_to(ally.pos) <= 5.5 * T and sim.line_clear(p.pos, ally.pos) else Vector2.INF
 		"enemy":
 			var foe = _enemy(sim, job.target)
 			var limit := 5.0 * T if item == "poison_flask" else 7.0 * T
