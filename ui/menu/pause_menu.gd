@@ -7,6 +7,13 @@ extends RefCounted
 # A solo match pauses while the overlay is open; a network match will keep running (FTR-04).
 var paused = false
 
+var vote_panel := PanelContainer.new()
+var vote_title := Label.new()
+var vote_details := Label.new()
+var vote_warning := Label.new()
+var vote_buttons: Array[Button] = []
+var vote_choice := -1
+
 var main: Main
 
 func _init(host: Main) -> void:
