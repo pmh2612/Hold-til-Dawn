@@ -390,6 +390,17 @@ func _on_admission_challenge(room: String, generation: String, challenge: String
 func s_admission_challenge(room: String, generation: String, challenge: String) -> void:
 	_on_admission_challenge(room, generation, challenge)
 
+@rpc("any_peer", "call_remote", "reliable")
+func c_admission_begin(protocol: int, content: String, ticket: String, nonce: String) -> void:
+	if not worker:
+		return
+	var id := multiplayer.get_remote_sender_id()
+	var reply: Dictionary = worker.challenge(id, protocol, content, ticket, nonce, Time.get_ticks_msec())
+	if reply.code == "challenge":
+		s_admission_challenge.rpc_id(id, reply.roomId, reply.generation, reply.challenge)
+	else:
+		s_admission_result.rpc_id(id, reply.code)
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
