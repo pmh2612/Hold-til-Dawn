@@ -4,7 +4,7 @@ const T := GameSim.T
 const BENCH := GameSim.WORKBENCH_POS + Vector2(0, 24)
 const STORAGE := GameSim.STORAGE_POS + Vector2(0, 24)
 const SEARCH_RADIUS := 10.0 * T
-const CHEST_KEY := 17
+static var CHEST_KEY := GameSim.recipe_idx("chest_key")
 const REPAIR_AT := 0.95
 const MODEL_WAIT_MS := 2500
 
