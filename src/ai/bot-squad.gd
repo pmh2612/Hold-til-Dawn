@@ -347,7 +347,8 @@ func _valid(sim, p, job: Dictionary) -> bool:
 	match job.kind:
 		"radio":
 			return sim.phase == "day" and sim.supplies_got() == 3 and not sim.radio_built and (
-				sim.radio_builder == p.id or sim.radio_builder == null and not _human_at_radio(sim))
+				sim.radio_builder == p.id or sim.radio_builder == null and not _human_at_radio(sim)) and (
+			sim.radio_parts_placed.count(1) == 3 or p.inv.any(func(slot): return slot != null and slot[0] in GameSim.COMPONENT_IDS))
 		"expedition":
 			if sim.phase != "day" or sim.radio_built or sim.supplies_got() == 3:
 				return false
@@ -367,7 +368,8 @@ func _valid(sim, p, job: Dictionary) -> bool:
 			return enemy != null and p.pos.distance_to(enemy.pos) <= 8.0 * T
 		"craft":
 			var recipe: Array = GameSim.RECIPES[job.target]
-			return sim.phase == "day" and _day_left(sim) > _return_time(sim, p) and recipe[2] <= sim.unlock and (not recipe[5] or p.role == 2)
+			var role: int = SimPlayers.craft_role(recipe)
+			return sim.phase == "day" and _day_left(sim) > _return_time(sim, p) and (recipe[2] == 3 or recipe[2] <= sim.unlock) and (role < 0 or p.role == role)
 		"item":
 			return _item_aim(sim, p, job).is_finite()
 	return sim.phase == "day"
