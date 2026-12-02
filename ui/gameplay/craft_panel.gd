@@ -180,7 +180,7 @@ func craft_block(me, i: int) -> Variant:
 	if radio != null and float(radio[2]) > 0 and Cs.s(me[22]) == "craft" and int(me[26]) < 0:
 		return "Radio repair in progress"
 	if tier != 3 and tier > main.snap.get("unlock", 0):
-		return "Clear night 1" if tier == 1 else "Defeat first boss"
+		return craft_unlock_hint(tier)
 	var role: int = SimPlayers.craft_role(r)
 	if role >= 0 and int(me[1]) != role:
 		return "%s only" % GameSim.ROLES[role]
