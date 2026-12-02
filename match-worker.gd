@@ -19,6 +19,12 @@ const TICKET_MS := 30000
 const EMPTY_MS := 60000
 const VOTE_MS := 30000
 const COUNTDOWN_MS := 3000
+const WAITING_ACTIONS := ["ready", "role", "mode", "start", "add_bot", "remove_bot"]
+const PLAYING_ACTIONS := ["craft", "cancel_craft", "tower", "build", "bandage", "use_item",
+	"select", "move_item", "open_chest", "vote", "chat", "quick_chat", "radio_open", "radio_insert",
+	"radio_repair", "pickup", "drop_slot", "toggle_bow_ammo", "interact_tap", "use_healing_flask", "skip"]
+const TIMEOUT_ACTIONS := ["timeout_vote"]
+const RESULT_ACTIONS := ["lobby"]
 
 var sim: GameSim
 var control: Protocol
@@ -364,11 +370,73 @@ func disconnected(peer: int, now: int) -> void:
 	_report()
 
 
+static func _no_action_arg(arg: Variant) -> bool:
+	return arg == null or (arg is int and arg == 0)
+
+
+static func _valid_index(arg: Variant, count: int, first := 0) -> bool:
+	return arg is int and arg >= first and arg < count
+
+
+func _box_slots(box: String, inv_size: int) -> int:
+	match box:
+		"inv":
+			return inv_size
+		"sto":
+			return GameSim.STORAGE_SLOTS
+	if box.begins_with("chest:"):
+		var id := box.substr(6)
+		if id.is_valid_int() and _valid_index(id.to_int(), sim.exploration_chests.size()):
+			return GameSim.EXPLORATION_CHEST_SLOTS
+	return 0
+
+
+func _valid_playing_arg(peer: int, kind: String, arg: Variant) -> bool:
+	var inv_size: int = sim.players[peer].inv.size()
+	match kind:
+		"craft":
+			return _valid_index(arg, GameSim.RECIPES.size())
+		"select":
+			return _valid_index(arg, GameSim.HOTBAR)
+		"open_chest":
+			return _valid_index(arg, sim.exploration_chests.size())
+		"radio_insert":
+			return arg == null or _valid_index(arg, GameSim.COMPONENT_IDS.size(), -1)
+		"toggle_bow_ammo":
+			return arg == null or _valid_index(arg, inv_size, -1)
+		"drop_slot":
+			if arg is Array:
+				return arg.size() == 2 and _valid_index(arg[0], inv_size) and _valid_index(arg[1], SimInventory.STACK + 1, 1)
+			return _valid_index(arg, inv_size)
+		"move_item":
+			if not arg is Array or arg.size() != 4 or not arg[0] is String or not arg[2] is String:
+				return false
+			if arg[2] == "radio":
+				return arg[0] == "inv" and _valid_index(arg[1], inv_size) and _valid_index(arg[3], 1)
+			return _valid_index(arg[1], _box_slots(arg[0], inv_size)) and _valid_index(arg[3], _box_slots(arg[2], inv_size))
+		"build":
+			return arg is Array and arg.size() == 3 and arg[0] is String and arg[0] == "tower" \
+				and arg[1] is Vector2 and arg[1].is_finite() and arg[2] is bool
+		"use_item", "use_healing_flask":
+			return arg is Vector2 and arg.is_finite()
+		"chat":
+			return arg is String and not arg.is_empty() and arg.length() <= SimChat.MAX_LENGTH
+		"quick_chat":
+			return arg is String and SimChat.QUICK.any(func(entry): return entry[0] == arg)
+		"skip":
+			return OS.is_debug_build() and _no_action_arg(arg)
+		"cancel_craft", "tower", "bandage", "vote", "radio_open", "radio_repair", "pickup", "interact_tap":
+			return _no_action_arg(arg)
+	return false
+
+
 func action(peer: int, kind: String, arg: Variant, now := 0) -> void:
 	if not admitted.has(peer):
 		return
 	match state():
 		"waiting":
+			if kind not in WAITING_ACTIONS:
+				return
 			match kind:
 				"ready":
 					if arg is bool:
@@ -385,9 +453,11 @@ func action(peer: int, kind: String, arg: Variant, now := 0) -> void:
 						sim.action(peer, kind, arg)
 						ready.clear()
 				"add_bot", "remove_bot":
-					if development and peer == sim.leader() and (kind == "remove_bot" or _report().available > 0):
+					if _no_action_arg(arg) and development and peer == sim.leader() and (kind == "remove_bot" or _report().available > 0):
 						sim.action(peer, kind, arg)
 				"start":
+					if not _no_action_arg(arg):
+						return
 					var normal_start := ready.size() == admitted.size() and admitted.size() >= 1
 					var development_start := development and ready.size() >= 1 and sim.players.values().any(func(p): return p.bot)
 					if peer == sim.leader() and (normal_start or development_start):
@@ -402,13 +472,16 @@ func action(peer: int, kind: String, arg: Variant, now := 0) -> void:
 						else:
 							sim.say(error)
 		"playing":
-			if kind in ["craft", "cancel_craft", "tower", "build", "bandage", "flask", "use_item", "select",
-					"move_item", "open_chest", "give", "vote"]:
+			if kind in PLAYING_ACTIONS and _valid_playing_arg(peer, kind, arg):
 				sim.action(peer, kind, arg)
 		"timeout":
-			if kind == "timeout_vote" and arg is Array and arg.size() == 2 and timeout in ["continue", "bot"] \
-					and arg[0] == timeout and arg[1] is bool and now < deadline:
+			if kind in TIMEOUT_ACTIONS and arg is Array and arg.size() == 2 and timeout in ["continue", "bot"] \
+					and arg[0] is String and arg[0] == timeout and arg[1] is bool and now < deadline:
 				votes[peer] = arg[1]
+		"result":
+			if kind in RESULT_ACTIONS and peer == sim.leader() and _no_action_arg(arg):
+				sim.to_lobby()
+				ready.clear()
 
 
 func receive_input(peer: int, sequence: int, now: int) -> bool:
