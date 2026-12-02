@@ -199,6 +199,12 @@ func _build_ui() -> void:
 func lobby_ui() -> void:
 	front_end.lobby_ui()
 
+func _lobby_ui() -> void:
+	self.lobby_ui()
+
+func _on_snap(data: Dictionary) -> void:
+	self.on_snap(data)
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
