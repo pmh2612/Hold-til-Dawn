@@ -269,8 +269,18 @@ static func gen_nodes(sim: GameSim) -> void:
 				continue
 			spot = p
 			break
-		# a crowded site: anywhere in the right zone
-		if spot == null: spot = rand_zone_point(sim, SAFE_D + 3 * T, ISLAND)
+		# A crowded site still needs the same clear ground and spacing as a randomly sampled vein.
+		if spot == null:
+			for step in range(1, 60):
+				for direction in 24:
+					var candidate: Vector2 = centre + Vector2.from_angle(direction * TAU / 24.0) * ((3.0 + step) * T)
+					if titanium_spot_valid(sim, candidate, site, centre):
+						spot = candidate
+						break
+				if spot != null:
+					break
+		if spot == null:
+			continue
 		sim.nodes.append({"type": 3, "pos": spot, "amount": 5})
 	# Extra outer-island titanium outcrops scaled by team size so every player can craft endgame gear
 	# without dawn resource refills, while keeping the 5 salvage-site primary veins intact.
