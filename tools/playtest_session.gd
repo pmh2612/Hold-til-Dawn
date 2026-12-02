@@ -358,7 +358,7 @@ func _outcome() -> Dictionary:
 				"damage": roundi(p.dmg), "taken": roundi(p.taken), "downs": downs_by_actor.get(p.id, 0),
 				"deaths": deaths_by_actor.get(p.id, 0), "revives": p.revives, "wood": sim.count(p, "wood"),
 				"stone": sim.count(p, "stone"), "herb": sim.count(p, "herb"), "armour": p.armour,
-				"wood_used_for_door_repair": p.get("door_wood_used", 0),
+				"repair_kits_carried": sim.count(p, "repair_kit"),
 				"job": sim.bot_squad.jobs.get(p.id, {}).get("kind", "") if sim.bot_squad != null else ""})
 	return {"seconds": roundi(sim.clock), "phase": sim.phase, "night": sim.k, "base": roundi(sim.base_hp),
 		"radio_parts": sim.supplies_got(), "radio_built": sim.radio_built, "chests_opened": sim.exploration_chests.filter(func(c): return c.opened).size(),
