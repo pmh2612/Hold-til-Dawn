@@ -363,8 +363,9 @@ func resolve_vacancy(id, replace, drop_inventory = true) -> void:
 	var p = players.get(id)
 	if p == null:
 		return
-	if drop_inventory:
-		_drop_leaver_inventory(p, not replace)
+	# Replacement bots cannot install radio parts, so the parts always go back to the crew.
+	if drop_inventory or replace:
+		_drop_leaver_inventory(p, drop_inventory and not replace)
 	if replace:
 		p.awaiting_resume_input = false
 		Bots.replace(p)
