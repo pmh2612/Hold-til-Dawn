@@ -1,6 +1,8 @@
 class_name GameSim
 extends RefCounted
 
+signal rescue_progress(actor_id: int, target_id: int, progress: float)
+
 # ---- GameSim.cs
 # Owner: Pham Minh Hieu. Server-only match rules (GDD chapters 2-3): the public API used by the network
 # (AddPlayer, RemovePlayer, Input, Action, Tick, Snapshot), core constants, match state and crafting.
@@ -60,47 +62,102 @@ var msg = ""
 var last_door = -1
 # [win, cause, night reached] while the result screen shows
 var result
-var msg_t = 0.0
+# managed (MatchWorker) mode: result is "won"/"lost"/"no_winner" and result_info holds [win, cause, night]
+var result_info = null
+var seed_at_start: int = 0
+var managed: bool = false
+var frozen: bool = false
+var msg_t: float = 0.0
 var next_id = 0
 var n0 = 1
 var rng = RandomNumberGenerator.new()
+# bot teammates (src/ai/bots.gd) drive themselves through this reference
+const Bots = preload("res://src/ai/bots.gd")
+var bot_decision_policy: Callable
+var bot_squad
 
-func leader() -> Variant:
-	return order[0] if order.size() > 0 else 0
+func leader() -> int:
+	for id in order:
+		if not players[id].bot:
+			return id
+	return 0
 
-func add_player(id, pname, role) -> void:
+func add_player(id, pname, role) -> bool:
 	# ponytail: no joining mid-match (GDD: rejoin is out of scope).
 	if phase != "lobby" or players.size() >= 5 or players.has(id):
-		return
+		return false
 	players[id] = {"id": id, "name": pname.substr(0, 16), "role": clampi(role, 0, 2), "pos": Vector2.ZERO, "tp": 0, "bot": false}
 	order.append(id)
 	self.reset_player(players[id])
+	return true
 
 func remove_player(id) -> void:
-	var leaving = players.get(id, null)
-	if leaving != null:
-		cancel_chest_unlock(leaving)
-	players.erase(id)
-	order.erase(id)
-	votes.erase(id)
-	if self.humans() == 0:
+	remove_character(id)
+	# demo bots do not play on alone
+	if not managed and self.humans() == 0:
 		for b in players.keys():
 			players.erase(b)
 			order.erase(b)
 		if phase != "lobby":
 			self.to_lobby()
 
+func remove_character(id) -> void:
+	var leaving = players.get(id, null)
+	if leaving != null:
+		cancel_chest_unlock(leaving)
+	players.erase(id)
+	order.erase(id)
+	votes.erase(id)
+
+func mark_vacant(id) -> void:
+	var p: Dictionary = players[id]
+	cancel_chest_unlock(p)
+	construction = construction.filter(func(job): return job.owner != id)
+	p.tower_build_t = 0.0
+	p.craft_idx = -1
+	order.erase(id)
+	votes.erase(id)
+	p.atk = false
+	p.inter = false
+	p.ent = false
+
+# A departed player becomes a replacement bot or drops what they carried at their feet.
+func resolve_vacancy(id, replace, drop_inventory = true) -> void:
+	var p = players.get(id)
+	if p == null:
+		return
+	if replace:
+		p.awaiting_resume_input = false
+		Bots.replace(p)
+		return
+	if drop_inventory:
+		for slot in p.inv:
+			if slot == null:
+				continue
+			self.add_drop(p.pos, slot[0], int(slot[1]))
+			drops.back().from_leaver = true
+			var arrows_loaded := loaded(slot)
+			if arrows_loaded > 0:
+				self.add_drop(p.pos, "arrow", arrows_loaded)
+				drops.back().from_leaver = true
+	remove_character(id)
+
 func humans() -> Variant:
 	return players.values().filter(func(p): return not p.bot).size()
 
 func input(id, pos, aim, atk, inter, ent, tp, sequence = null) -> void:
 	if sequence == null: sequence = 0
+	if frozen or (managed and (phase not in ["day", "dusk", "night"] or int(sequence) <= 0)):
+		return
 	var p = players.get(id)
 	if p == null or not pos.is_finite() or not is_finite(aim):
+		return
+	if managed and tp != p.tp:
 		return
 	if sequence > 0 and sequence <= p.input_sequence:
 		return
 	p.input_sequence = sequence
+	p.awaiting_resume_input = false
 	p.aim = aim
 	p.atk = atk
 	p.inter = inter
@@ -122,28 +179,34 @@ func input(id, pos, aim, atk, inter, ent, tp, sequence = null) -> void:
 
 func action(id, kind, arg) -> void:
 	var p = players.get(id)
-	if p == null:
+	if p == null or frozen:
+		return
+	if managed and phase not in ["day", "dusk", "night"] and kind not in ["role", "mode", "add_bot", "remove_bot"]:
+		return
+	# replacement bots never act for the crew on structures they did not pay for
+	if p.get("replacement", false) and kind in ["craft", "tower", "build"]:
 		return
 	if kind == "role":
-		if phase == "lobby":
-			p.role = clampi(int(arg), 0, 2)
+		if phase == "lobby" and arg is int:
+			p.role = clampi(arg, 0, 2)
 			self.reset_player(p)
 	elif kind == "mode":
-		if phase == "lobby" and id == self.leader():
-			mode = clampi(int(arg), 0, 2)
+		if phase == "lobby" and id == self.leader() and arg is int:
+			mode = clampi(arg, 0, 2)
 	elif kind == "start":
 		if phase == "lobby" and id == self.leader():
 			var err = self.start_match()
 			if err != "":
 				self.say(err)
 	elif kind == "add_bot":
-		if id == self.leader():
+		if id == self.leader() and (not managed or OS.is_debug_build()):
 			Bots.add(self)
 	elif kind == "remove_bot":
-		if id == self.leader():
+		if id == self.leader() and (not managed or OS.is_debug_build()):
 			Bots.remove(self)
 	elif kind == "craft":
-		self.craft(p, int(arg))
+		if arg is int:
+			self.craft(p, arg)
 	elif kind == "tower":
 		self.build_tower(p)
 	elif kind == "build":
@@ -156,11 +219,13 @@ func action(id, kind, arg) -> void:
 		if p.state == 0 and self.count(p, "bandage") > 0 and p.hp < p.maxhp and p.channel <= 0:
 			p.channel = 2.0
 	elif kind == "select":
-		p.sel = clampi(int(arg), 0, HOTBAR - 1)
+		if arg is int:
+			p.sel = clampi(arg, 0, HOTBAR - 1)
 	elif kind == "move_item":
 		self.move_slot(p, arg)
 	elif kind == "open_chest":
-		open_chest_panel(p, int(arg))
+		if arg is int:
+			open_chest_panel(p, arg)
 	elif kind == "give":
 		self.give_or_drop(p)
 	elif kind == "cancel_craft":
@@ -178,19 +243,25 @@ func action(id, kind, arg) -> void:
 			else:
 				votes[id] = true
 	elif kind == "skip":
-		if id == 1 and OS.is_debug_build() and phase in ["day", "dusk", "night"]:
+		if not managed and id == 1 and OS.is_debug_build() and phase in ["day", "dusk", "night"]:
 			enemies.clear()
 			t = 0.0
 
-func start_match() -> Variant:
+func start_match(replay_seed: Variant = null) -> String:
 	var eng = false
 	for p in players.values():
 		if p.role == 2:
 			eng = true
 	if not eng:
 		return "Need at least one Engineer"
+	if bot_squad != null:
+		bot_squad.reset()
 	# ponytail: GDD wants 3-5 players, all Ready (BAL-01, card H08); 1+ allowed until the Ready lobby exists.
-	rng.randomize()
+	if replay_seed == null:
+		rng.randomize()
+	else:
+		rng.seed = int(replay_seed)
+	seed_at_start = int(rng.seed)
 	n0 = players.size()
 	k = 1
 	base_hp = BASE_HP
@@ -211,6 +282,13 @@ func start_match() -> Variant:
 	built_walls = []
 	clock = 0.0
 	last_door = -1
+	if managed:
+		result = ""
+		result_info = null
+		door_pause = [0.0, 0.0, 0.0]
+		ext = -1.0
+		pad_clear = [0.0, 0.0, 0.0]
+		next_id = 0
 	self.draw_bosses()
 	self.gen_nodes()
 	for p in players.values():
@@ -222,12 +300,15 @@ func start_match() -> Variant:
 var collider_check_left: float = 0.0
 
 func tick(dt) -> void:
-	if phase == "lobby":
+	if frozen or phase == "lobby":
 		return
 	t -= dt
 	msg_t -= dt
 	clock += dt
 	if phase == "result":
+		if managed:
+			if t <= 0:
+				self.to_lobby()
 		return
 	for i in 3:
 		door_pause[i] -= dt
@@ -271,7 +352,7 @@ func snapshot() -> Variant:
 	for id in players:
 		var p = players[id]
 		ps[id] = [p.name, p.role, p.pos, p.hp, p.maxhp, p.state, p.bleed, p.inv, p.weapon, p.armour, p.flasks, p.swing > 0, p.aim, p.channel, p.revive_p, p.tp, p.note if p.note_t > 0 else "", p.kills, p.dmg, p.inside, p.entry, p.gather_acc, p.activity, p.activity_target, p.input_sequence, p.sel, p.craft_idx, p.craft_t / player_craft_duration(p, int(p.craft_idx)) if p.craft_idx >= 0 else 0.0, p.revives, p.taken, p.get("haste_until", 0.0) > clock, p.get("repair_kit_t", 0.0), p.open_chest, p.unlock_chest, float(p.unlock_t) / CHEST_UNLOCK_TIME, p.chest_use_seq]
-	return {"ph": phase, "t": t, "k": k, "base": base_hp, "doors": doors, "active": active, "ps": ps, "en": enemies.map(func(e): return [e.id, e.type, e.pos, e.hp, e.maxhp, e.r, e.get("kind", -1), self.boss_look(e), e.get("face", 0.0), e.get("swing", 0.0) > 0, e.get("stun_until", 0.0) > clock, e.get("slow_until", 0.0) > clock]), "proj": proj.map(func(b): return [b.pos, b.get("kind", "spit")]), "tele": tele.map(func(tl): return [tl.pos, tl.r, tl.t / tl.dur, tl.kind, tl.end, tl.ang, tl.spread]), "nodes": snapshot_nodes(), "drops": drops.map(func(d): return [d.pos, d.item, d.n, d.ttl]), "msg": msg if msg_t > 0 or phase == "result" else "", "unlock": unlock, "votes": votes.size(), "need": ceili(0.6 * self.humans()), "leader": self.leader(), "mode": mode, "ext": ext, "pads": pad_clear, "broken": broken, "dpause": door_pause.map(func(v): return v > 0), "inside_en": self.enemy_inside(), "tw": towers.filter(func(tw): return tw != null).map(func(tw): return [tw.slot, tw.pos, tw.hp, tw.wrecked, tw.target != null, tw.target if tw.target != null else Vector2.ZERO]), "free_tower": free_tower, "nq": [night_killed(), night_quota], "sup": supply_snapshot(), "chests": chest_contents_snapshot(), "rescue": rescue_snapshot(), "construction": construction_snapshot(), "boss_next": self.boss_kind_for(k) if k == 2 or k == 4 else -1, "sto": storage, "walls": built_walls.map(func(w): return [w.pos, w.vert, w.hp, w.maxhp, w.kind]), "result": result, "tactical": tactical_snapshot(), "arrows": arrows.map(func(a): return [a.pos, a.vel.angle(), a.get("explosive", false)])}
+	return {"ph": phase, "t": t, "k": k, "base": base_hp, "doors": doors, "active": active, "ps": ps, "en": enemies.map(func(e): return [e.id, e.type, e.pos, e.hp, e.maxhp, e.r, e.get("kind", -1), self.boss_look(e), e.get("face", 0.0), e.get("swing", 0.0) > 0, e.get("stun_until", 0.0) > clock, e.get("slow_until", 0.0) > clock]), "proj": proj.map(func(b): return [b.pos, b.get("kind", "spit")]), "tele": tele.map(func(tl): return [tl.pos, tl.r, tl.t / tl.dur, tl.kind, tl.end, tl.ang, tl.spread]), "nodes": snapshot_nodes(), "drops": drops.map(func(d): return [d.pos, d.item, d.n, d.ttl]), "msg": msg if msg_t > 0 or phase == "result" else "", "unlock": unlock, "votes": votes.size(), "need": ceili(0.6 * self.humans()), "voters": votes.keys(), "leader": self.leader(), "mode": mode, "ext": ext, "pads": pad_clear, "broken": broken, "dpause": door_pause.map(func(v): return v > 0), "inside_en": self.enemy_inside(), "tw": towers.filter(func(tw): return tw != null).map(func(tw): return [tw.slot, tw.pos, tw.hp, tw.wrecked, tw.target != null, tw.target if tw.target != null else Vector2.ZERO]), "free_tower": free_tower, "nq": [night_killed(), night_quota], "sup": supply_snapshot(), "chests": chest_contents_snapshot(), "rescue": rescue_snapshot(), "construction": construction_snapshot(), "boss_next": self.boss_kind_for(k) if k == 2 or k == 4 else -1, "sto": storage, "walls": built_walls.map(func(w): return [w.pos, w.vert, w.hp, w.maxhp, w.kind]), "result": result, "result_info": result_info, "tactical": tactical_snapshot(), "arrows": arrows.map(func(a): return [a.pos, a.vel.angle(), a.get("explosive", false)])}
 const WALL_IN = 12.0
 const WALL_OUT = 6.0
 const DOOR_GAP = 1.2 * T
@@ -608,8 +689,10 @@ func tick_drops(dt) -> void:
 			continue
 		d.ttl -= dt
 		for p in players.values():
-			# MEC-23: walk over it with free inventory space, never from inside the base
-			if d.ttl > 0 and p.state == 0 and not inside_base(p.pos) and p.pos.distance_to(d.pos) <= 0.8 * T and self.room(p, d.item) > 0:
+			# MEC-23: walk over it with free inventory space, never from inside the base, except what a
+			# departed teammate left at their feet there
+			if d.ttl > 0 and p.state == 0 and (d.get("from_leaver", false) or not inside_base(p.pos)) \
+					and p.pos.distance_to(d.pos) <= 0.8 * T and self.room(p, d.item) > 0:
 				var left: int = add_to(p.inv, d.item, int(d.n))
 				self.note(p, "+%d %s" % [d.n - left, item_name(d.item)])
 				d.n = left
@@ -1630,7 +1713,7 @@ func inventory_box(p, box) -> Variant:
 
 # Drag and drop between the inventory ("inv") and storage ("sto"): swaps, or merges equal stacks.
 func move_slot(p, arg) -> void:
-	if p.state != 0 or not arg is Array or arg.size() < 4:
+	if p.state != 0 or not arg is Array or arg.size() < 4 or not arg[0] is String or not arg[1] is int or not arg[2] is String or not arg[3] is int:
 		return
 	var from_box = Cs.s(arg[0])
 	var to_box = Cs.s(arg[2])
@@ -1842,6 +1925,7 @@ func reset_player(p) -> void:
 	p.revive_p = 0.0
 	p.gather_acc = 0.0
 	p.repair_acc = 0.0
+	p.door_wood_used = 0
 	p.aim = 0.0
 	p.atk = false
 	p.inter = false
@@ -1864,8 +1948,11 @@ func reset_player(p) -> void:
 	p.activity_target = Vector2.ZERO
 	p.move_credit = SPEED * 0.1
 	p.input_sequence = 0
+	p.awaiting_resume_input = false
 	# index of the resource node a bot is gathering
 	p.bot_node = -1
+	p.erase("gather_candidates")
+	p.erase("bot_rescue_id")
 	# spawn beside the lighthouse, left or right (behind it the sprite hides you), in front of the workbench
 	# and the storage chest by the north wall
 	var side: float = -1.0 if rng.randf() < 0.5 else 1.0
@@ -1905,6 +1992,9 @@ func tick_players(dt) -> void:
 				p.channel -= dt
 				if p.channel <= 0 and self.take(p, "bandage", 1):
 					p.hp = minf(p.maxhp, p.hp + 30.0 * (1.5 if p.role == 1 else 1.0))
+		# a resumed player stays still until a fresh input arrives (queued inputs are fenced by tp)
+		if p.get("awaiting_resume_input", false):
+			continue
 		if tick_tower_construction(p, float(dt)):
 			continue
 		if tick_field_repair(p, float(dt)):
@@ -2053,11 +2143,15 @@ func hit(e, dmg, p) -> void:
 			boss_dead = true
 
 func interact(p, dt) -> void:
+	var replacement: bool = p.get("replacement", false)
+	var rescue_id = p.get("bot_rescue_id") if p.bot else null
 	for q in players.values():
-		if q.state == 1 and q.id != p.id and q.pos.distance_to(p.pos) <= 1.5 * T and self.line_clear(p.pos, q.pos):
+		# a replacement only revives when it is the Healer; the crew's own bots are free to revive
+		if (rescue_id == null or rescue_id == q.id) and (not replacement or p.role == 1) and q.state == 1 and q.id != p.id and q.pos.distance_to(p.pos) <= 1.5 * T and self.line_clear(p.pos, q.pos):
 			p.activity = "revive"
 			p.activity_target = q.pos
 			p.revive_p += dt / (10.0 if p.role == 1 else 20.0)
+			rescue_progress.emit(p.id, q.id, p.revive_p)
 			if p.revive_p >= 1.0:
 				p.revive_p = 0.0
 				q.state = 0
@@ -2067,12 +2161,13 @@ func interact(p, dt) -> void:
 				self.say("%s revived %s" % [p.name, q.name])
 			return
 	# a Revival kit is carried to a dead teammate's body and used there: hold E for REVIVE_KIT_TIME
-	if self.count(p, "revive") > 0:
+	if (not replacement or p.role == 1) and self.count(p, "revive") > 0:
 		for q in players.values():
-			if q.state == 2 and q.id != p.id and q.pos.distance_to(p.pos) <= 1.5 * T and self.line_clear(p.pos, q.pos):
+			if (rescue_id == null or rescue_id == q.id) and q.state == 2 and q.id != p.id and q.pos.distance_to(p.pos) <= 1.5 * T and self.line_clear(p.pos, q.pos):
 				p.activity = "revive"
 				p.activity_target = q.pos
 				p.revive_p += dt / REVIVE_KIT_TIME
+				rescue_progress.emit(p.id, q.id, p.revive_p)
 				if p.revive_p >= 1.0 and self.take(p, "revive", 1):
 					# MEC-07: back where they fell, with 50% HP
 					p.revive_p = 0.0
@@ -2086,7 +2181,7 @@ func interact(p, dt) -> void:
 	if self.pick_up(p):
 		p.inter = false
 		return
-	if try_loot_chest(p, float(dt)) or try_build_radio(p, float(dt)):
+	if not replacement and (try_loot_chest(p, float(dt)) or try_build_radio(p, float(dt))):
 		return
 	# repairs need the Engineer's hammer (ITM-04) and wood (BAL-23)
 	if p.role == 2 and not inside_base(p.pos) and self.count(p, "hammer") > 0:
@@ -2103,7 +2198,8 @@ func interact(p, dt) -> void:
 				p.repair_acc += amt
 				if p.repair_acc >= 10.0:
 					p.repair_acc -= 10.0
-					self.take(p, "wood", 1)
+					if self.take(p, "wood", 1):
+						p.door_wood_used = int(p.get("door_wood_used", 0)) + 1
 				return
 		for tw in towers:
 			if tw != null and p.pos.distance_to(tw.pos) <= 1.5 * T:
@@ -2120,6 +2216,8 @@ func interact(p, dt) -> void:
 					self.take(p, "wood", 1)
 				return
 	for nd in nodes:
+		if replacement and (phase != "day" or not Bots.can_gather(self, p, nd)):
+			continue
 		if nd.amount > 0 and nd.pos.distance_to(p.pos) <= 1.5 * T and self.line_clear(p.pos, nd.pos, nd.pos):
 			if self.room(p, RES[nd.type]) <= 0:
 				self.note(p, "Bag full")
@@ -2165,13 +2263,18 @@ func hurt(p, dmg) -> void:
 		p.bleed = 30.0
 		self.say("%s is down" % [p.name])
 
-func flask(p, aim_point) -> void:
+func flask(p, aim_point, recipient = null) -> void:
 	if p.role != 1 or p.flasks <= 0 or p.state != 0:
 		return
 	var target = p
 	for q in players.values():
-		if q.state == 0 and q.id != p.id and q.pos.distance_to(p.pos) <= 3 * T and q.pos.distance_to(aim_point) < T:
+		if q.state == 0 and q.id != p.id and (recipient == null or q.id == recipient) and q.pos.distance_to(p.pos) <= 3 * T and q.pos.distance_to(aim_point) < T:
 			target = q
+	if recipient != null and recipient != target.id:
+		return
+	if target.hp >= target.maxhp:
+		note(p, "At full health")
+		return
 	target.hp = minf(target.maxhp, target.hp + 40.0)
 	p.flasks -= 1
 
@@ -2182,6 +2285,32 @@ func say(s) -> void:
 func note(p, s) -> void:
 	p.note = s
 	p.note_t = 3.0
+
+# --- compatibility aliases ----------------------------------------------
+# The managed worker, the load harness and the worker checks call these spellings.
+func _say(s) -> void:
+	self.say(s)
+
+func _spawn(ty, door, dist_tiles, any_side = null) -> Variant:
+	return self.spawn(ty, door, dist_tiles, any_side)
+
+func _spawn_wave() -> void:
+	self.spawn_wave()
+
+func _spawn_boss() -> void:
+	self.spawn_boss()
+
+func _boss() -> Variant:
+	return self.boss()
+
+func _tick_players(dt) -> void:
+	self.tick_players(dt)
+
+func _remove_character(id) -> void:
+	self.remove_character(id)
+
+func _enemy_inside() -> Variant:
+	return self.enemy_inside()
 
 # ---- src/gameplay/GameSim.TacticalItems.cs
 # Small bounded lists, checked at 4 Hz (traps) / 2 Hz (areas), without physics nodes or navigation changes.
@@ -2588,7 +2717,7 @@ static func snap_to_tile(pos: Vector2) -> Vector2:
 
 # Action "build": [kind, position, vertical]; kind is "wood", "stone" or "tower".
 func build(p, arg) -> void:
-	if not arg is Array or arg.size() < 3 or not arg[1] is Vector2:
+	if not arg is Array or arg.size() < 3 or not arg[0] is String or not arg[1] is Vector2 or not arg[1].is_finite() or not arg[2] is bool:
 		return
 	var kind = Cs.s(arg[0])
 	var pos: Vector2 = Vector2(arg[1])
@@ -2678,7 +2807,15 @@ func dawn() -> void:
 		if p.role == 1:
 			p.flasks = 3
 	var idx = [0, 1, 2]
-	idx.shuffle()
+	if managed:
+		# the worker and every replay share one seed, so the door order must come from it too
+		for i in range(idx.size() - 1, 0, -1):
+			var j := rng.randi_range(0, i)
+			var door = idx[j]
+			idx[j] = idx[i]
+			idx[i] = door
+	else:
+		idx.shuffle()
 	active = idx.slice(0, mini(3, k))
 	active.sort()
 	var names = PackedStringArray(active.map(func(i): return DOOR_NAMES[i]))
@@ -2753,12 +2890,24 @@ func end(win, why) -> void:
 	clear_supplies()
 	# section 2.5: the result screen stays until the players go back to the lobby
 	phase = "result"
-	t = 0.0
-	result = [win, why, k]
+	result_info = [win, why, k]
+	if managed:
+		# the worker returns the room to the lobby on its own after a bounded result screen
+		t = 10.0
+		result = "won" if win else "lost"
+	else:
+		t = 0.0
+		result = [win, why, k]
 	msg = ("MISSION COMPLETE - " if win else "BEACON LOST - ") + Cs.s(why) + " (night %d)" % [k]
 	enemies.clear()
 	proj.clear()
 	tele.clear()
+
+func end_without_winner(why) -> void:
+	self.end(false, why)
+	if managed:
+		result = "no_winner"
+	msg = why
 
 func to_lobby() -> void:
 	cancel_all_construction()
@@ -2767,11 +2916,20 @@ func to_lobby() -> void:
 	clear_supplies()
 	phase = "lobby"
 	msg = ""
-	result = null
+	result = null if not managed else ""
+	result_info = null
 	drops.clear()
 	enemies.clear()
 	proj.clear()
 	tele.clear()
+	if managed:
+		for id in players.keys():
+			if players[id].bot:
+				remove_character(id)
+		nodes.clear()
+		towers = [null, null, null]
+		built_walls.clear()
+		world.rebuild(nodes, towers, built_walls)
 	for p in players.values():
 		self.reset_player(p)
 
@@ -3153,6 +3311,12 @@ func chest_contents_snapshot() -> Variant:
 			)).duplicate()]
 	return views
 
+static func snapshot_for(data: Dictionary, recipient: int) -> Dictionary:
+	var scoped := data.duplicate()
+	var views: Dictionary = data.chests
+	scoped.chests = {recipient: views[recipient]} if views.has(recipient) else {}
+	return scoped
+
 func try_build_radio(p, dt: float) -> bool:
 	if radio_built or p.state != 0 or not at_bench(p):
 		return false
@@ -3457,8 +3621,19 @@ func gen_nodes() -> void:
 				continue
 			spot = p
 			break
-		# a crowded site: anywhere in the right zone
-		if spot == null: spot = self.rand_zone_point(SAFE_D + 3 * T, ISLAND)
+		# A crowded site: keep the vein next to its landmark so the salvage site still has titanium, walking
+		# outwards from the structure until the ground accepts it.
+		if spot == null:
+			for step in range(1, 60):
+				for k in 8:
+					var cand: Vector2 = centre + Vector2.from_angle(k * TAU / 8.0) * (3.0 * T + step * T)
+					if IslandMap.on_land(cand, 1.5 * T) and wall_dist(cand) >= SAFE_D + 3 * T and not in_door_lane(cand):
+						spot = cand
+						break
+				if spot != null:
+					break
+		if spot == null:
+			spot = centre
 		nodes.append({"type": 3, "pos": spot, "amount": 5})
 	# The visible forest, rocks and herbs use the same gathering rules as the original resource clusters.
 	nodes.append_array(ambient)

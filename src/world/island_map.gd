@@ -64,9 +64,6 @@ static func _static_init():
 		box = box.expand(p)
 	# signed distance to the coast and to the edge of the grass, one sample per tile
 	N = int(2 * REACH / STEP) + 1
-	coast_depth = depth_grid(coast)
-	grass_depth = depth_grid(grass)
-	# the two rivers and their bridges (src/world/IslandRivers.cs)
 	build_rivers()
 
 static func pt(v) -> Vector2:
@@ -124,14 +121,51 @@ static func path_dist(p: Vector2, path, closed: bool = false) -> float:
 		best = minf(best, seg_dist(p, path[-1], path[0]))
 	return best
 
+# For each block, discard edges that cannot be nearest to any sample in it. Distance to an edge varies
+# by at most the distance travelled, so only edges within twice the block radius of the nearest edge
+# at the centre can win. Use the same segment distance and scanline crossings for the final samples.
 static func depth_grid(poly_) -> Variant:
-	var g = Cs.arr(N * N, 0.0)
-	for y in range(N):
-		for x in range(N):
-			var p = Vector2((x * STEP - REACH) * TL, (y * STEP - REACH) * TL)
-			var d: float = path_dist(p, poly_, true)
-			g[y * N + x] = d if in_polygon(poly_, p) else -d
-	return g
+	var count: int = poly_.size()
+	var grid = Cs.arr(N * N, 0.0)
+	var block_size := 5
+	var span := STEP * TL
+	var block_count := ceili(float(N) / block_size)
+	var extra := sqrt(2.0) * block_size * span
+	var candidates: Array[PackedInt32Array] = []
+	for by in block_count:
+		for bx in block_count:
+			var centre := Vector2(bx * block_size + (block_size - 1) * 0.5, by * block_size + (block_size - 1) * 0.5) * span - Vector2.ONE * REACH * TL
+			var distances := PackedFloat64Array()
+			var nearest := INF
+			for i in count:
+				var d := seg_dist(centre, poly_[i], poly_[(i + 1) % count])
+				distances.append(d)
+				nearest = minf(nearest, d)
+			var nearby := PackedInt32Array()
+			for i in count:
+				if distances[i] <= nearest + extra:
+					nearby.append(i)
+			candidates.append(nearby)
+	for y in N:
+		var py := y * span - REACH * TL
+		var crossings := PackedFloat64Array()
+		for i in count:
+			var a: Vector2 = poly_[i]
+			var b: Vector2 = poly_[(i + 1) % count]
+			if (a.y > py) != (b.y > py):
+				crossings.append((b.x - a.x) * (py - a.y) / (b.y - a.y) + a.x)
+		var block_row := floori(float(y) / block_size) * block_count
+		for x in N:
+			var p := Vector2(x * span - REACH * TL, py)
+			var inside := false
+			for crossing in crossings:
+				if crossing > p.x:
+					inside = not inside
+			var distance := INF
+			for i in candidates[block_row + floori(float(x) / block_size)]:
+				distance = minf(distance, seg_dist(p, poly_[i], poly_[(i + 1) % count]))
+			grid[y * N + x] = distance if inside else -distance
+	return grid
 
 static func sample(g, p: Vector2) -> float:
 	var fx: float = (p.x / TL + REACH) / STEP
@@ -148,6 +182,9 @@ static func sample(g, p: Vector2) -> float:
 
 # pixels inland from the waterline (negative out at sea)
 static func depth(p: Vector2) -> float:
+	# Admission clients load game scripts without needing the sampled terrain.
+	if coast_depth == null:
+		coast_depth = depth_grid(coast)
 	return sample(coast_depth, p)
 
 # the rivers are water like the sea: only their bridges cross them (src/world/IslandRivers.cs)
@@ -162,10 +199,12 @@ static func on_dock(p: Vector2, margin: float) -> bool:
 
 # grass stops at the rivers' banks too
 static func on_grass(p: Vector2, margin: float = 0) -> bool:
-	return sample(grass_depth, p) >= margin and not in_river(p, RIVER_BANK + margin)
+	return grass_in(p) >= margin and not in_river(p, RIVER_BANK + margin)
 
 # pixels in from the edge of the grass (negative on the beach and at sea)
 static func grass_in(p: Vector2) -> float:
+	if grass_depth == null:
+		grass_depth = depth_grid(grass)
 	return sample(grass_depth, p)
 
 # the nearest point at least Margin inland, walking in toward the outpost
@@ -258,6 +297,8 @@ static func build_rivers() -> void:
 		Cs.sort_cmp(ctrl, func(a, b): return Cs.compare(a.y, b.y))
 		rivers.append(smooth(Array(ctrl.map(func(c): return c * TL)).duplicate()))
 		k += 1
+
+static func build_river_grid() -> void:
 	RN = int(2 * REACH / RSTEP) + 1
 	river_grid = Cs.arr(RN * RN, 0.0)
 	river_grid.fill(1e6)
@@ -280,7 +321,7 @@ static func build_rivers() -> void:
 # pixels from P to the middle of the nearest river
 static func river_dist(p: Vector2) -> float:
 	if river_grid == null:
-		return 1e6
+		build_river_grid()
 	var fx: float = (p.x / TL + REACH) / RSTEP
 	var fy: float = (p.y / TL + REACH) / RSTEP
 	if fx < 0 or fy < 0 or fx >= RN - 1 or fy >= RN - 1:

@@ -167,9 +167,41 @@ func _ready() -> void:
 		if w.bare_landmark_ground(Vector2(row[0])):
 			Cs.fail("Grass tufts on bare landmark ground")
 			return
+	if not check_map_texture(w):
+		get_tree().quit(1)
+		return
 	print("LANDMARK GROUND ALL OK: %s queries match existing terrain; average %s nearby path segments per location" % [compared, segments / w.lm_at.size()])
 	get_tree().quit()
 	# catch (Exception Error) dropped
+
+# The packaged minimap terrain must still be exactly what the current geometry paints (no runtime bake any more).
+static func check_map_texture(w) -> bool:
+	var baked: Image = IslandMapTexture.paint(w)
+	# Compare against the imported resource the packaged game draws, so a missing import is caught as well.
+	var texture: Texture2D = load(IslandMapTexture.PATH)
+	var shipped: Image = texture.get_image() if texture != null else null
+	if shipped == null:
+		Cs.fail("The packaged map image %s is missing or not imported; run %s, then godot --headless --path . --import" % [IslandMapTexture.PATH, IslandMapTexture.REGENERATE])
+		return false
+	shipped.convert(Image.FORMAT_RGBA8)
+	if shipped.get_size() != Vector2i(IslandMapTexture.SIZE, IslandMapTexture.SIZE):
+		Cs.fail("The packaged map image is %s, expected %sx%s; run %s" % [shipped.get_size(), IslandMapTexture.SIZE, IslandMapTexture.SIZE, IslandMapTexture.REGENERATE])
+		return false
+	var stale: int = 0
+	var first: String = ""
+	for y in range(IslandMapTexture.SIZE):
+		for x in range(IslandMapTexture.SIZE):
+			var fresh: Color = baked.get_pixel(x, y)
+			var old: Color = shipped.get_pixel(x, y)
+			if fresh != old:
+				stale += 1
+				if first == "":
+					first = "(%d, %d) %s vs %s" % [x, y, old.to_html(), fresh.to_html()]
+	if stale > 0:
+		Cs.fail("The packaged map image is stale at %s pixels, first %s; run %s" % [stale, first, IslandMapTexture.REGENERATE])
+		return false
+	print("MAP TEXTURE ALL OK: %s packaged pixels match a fresh bake of the current terrain" % [IslandMapTexture.SIZE * IslandMapTexture.SIZE])
+	return true
 
 static func check_expedition_sites(w) -> void:
 	for id in [5, 7, 11]:

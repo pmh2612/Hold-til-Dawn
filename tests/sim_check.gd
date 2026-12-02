@@ -38,7 +38,11 @@ func run_checks() -> void:
 	if not arguments.has("--progression-only"):
 		check_bots()
 	if not arguments.has("--progression-only"):
+		check_healing()
+	if not arguments.has("--progression-only"):
 		check_items()
+	if not arguments.has("--progression-only"):
+		check_day_vote_feedback()
 	if not arguments.has("--progression-only"):
 		check_bosses()
 	print("FAILED %d" % [fails] if fails else "ALL OK")
@@ -77,7 +81,10 @@ func check_progression() -> void:
 	self.check(s.count(eng, "arrow") == 5 and s.count(eng, "wood") == 0, "combat ammo crafted at workbench")
 	s.add_item(eng, "light_armour", 1)
 	self.check(eng.armour == 1 and s.count(eng, "light_armour") == 0, "looted armour is worn and takes no bag slot")
-	self.check(GameSim.RECIPES.all(func(r): return GameSim.kind_of(r[3]) == "weapon" or GameSim.kind_of(r[3]) == "ammo"), "only combat weapons and ammo are craftable")
+	# every recipe must name a real item; combat ones are weapons or ammo (BAL-19, 18 recipes in 3 tabs)
+	self.check(GameSim.RECIPES.all(func(r): return GameSim.ITEMS.has(r[3]) or r[3] == "base"), "every recipe crafts a known item")
+	var combat = GameSim.RECIPES.filter(func(r): return GameSim.kind_of(r[3]) == "weapon" or GameSim.kind_of(r[3]) == "ammo")
+	self.check(combat.size() == 7 and GameSim.RECIPES.size() == 18, "7 combat recipes among the 18 craftable items")
 	s.set_count(eng, "wood", 8)
 	s.set_count(eng, "stone", 12)
 	s.action(1, "craft", 1)
@@ -476,6 +483,34 @@ func check_mechanics() -> void:
 	var ft = s.towers[0]
 	self.check(ft != null and ft.pos.distance_to(GameSim.pad_pos(d0)) < 12 * 32 and ft.pos.distance_to(GameSim.pad_pos(d0)) > GameSim.PAD_R + GameSim.TOWER_R * 32 and not s.free_tower, "an unplaced free tower appears beside night 1's landing pad at dusk, not on it")
 
+func check_day_vote_feedback() -> void:
+	var s := GameSim.new()
+	s.add_player(1, "Eng", 2)
+	s.add_player(2, "Scout", 0)
+	s.add_player(3, "Healer", 1)
+	s.action(1, "start", 0)
+	var snap: Dictionary = s.snapshot()
+	self.check(snap.ps.size() == 3 and snap.need == 2 and snap.voters.is_empty(), "three humans need two votes and start with an empty voter list")
+	s.action(1, "vote", 0)
+	snap = s.snapshot()
+	self.check(snap.votes == 1 and snap.voters == [1], "one vote appears in both the aggregate and the voter list")
+	s.action(1, "vote", 0)
+	snap = s.snapshot()
+	self.check(snap.votes == 0 and snap.voters.is_empty(), "pressing vote again withdraws it")
+	s.action(1, "vote", 0)
+	s.action(2, "vote", 0)
+	s.t = GameSim.DAY_MAX - GameSim.DAY_MIN + 0.05
+	s.tick(0.025)
+	self.check(s.phase == "day" and s.snapshot().voters == [1, 2], "two early votes wait for the configured day minimum")
+	s.tick(0.05)
+	self.check(s.phase == "dusk", "two votes skip the rest of the day after the minimum")
+	s.dawn()
+	self.check(s.snapshot().voters.is_empty(), "dawn clears the voter list")
+	s.action(1, "vote", 0)
+	s.action(2, "vote", 0)
+	s.mark_vacant(2)
+	self.check(GameSim.snapshot_for(s.snapshot(), 3).voters == [1], "a vacant player is removed from the shared voter list")
+
 # ---- tests/ai/SimCheck.Bosses.cs
 # Owner: Vu Duc Viet Anh. Boss archetype and threat checks (AGT-05..11, table 4.2, FML-05, FML-09).
 
@@ -704,6 +739,60 @@ func check_bots() -> void:
 	self.check(me.state == 0, "a bot walks over and revives a downed teammate")
 	s.remove_player(1)
 	self.check(s.players.is_empty() and s.phase == "lobby", "when the last person leaves the bots go too")
+
+# ---- tests/gameplay/SimCheck.Healing.cs
+# A cast spends a charge only when it raises the resolved target's HP, and the
+# existing range and aim rules pick that target.
+func check_healing() -> void:
+	var s = GameSim.new()
+	s.add_player(1, "Eng", 2)
+	s.add_player(2, "Healer", 1)
+	s.add_player(3, "Scout", 0)
+	s.action(1, "start", 0)
+	var he = s.players[2]
+	var sc = s.players[3]
+	var eng = s.players[1]
+	# every player spawns at the origin: keep the other two out of the 3-tile reach until a check needs them
+	eng.pos = Vector2(10 * GameSim.T, 0)
+	sc.pos = Vector2(-10 * GameSim.T, 0)
+	he.flasks = 3
+	he.hp = 20.0
+	s.flask(he, he.pos)
+	self.check(is_equal_approx(he.hp, 60.0) and he.flasks == 2, "an injured self-cast heals 40 and spends one charge")
+	sc.hp = 10.0
+	sc.pos = he.pos + Vector2(32, 0)
+	s.flask(he, sc.pos)
+	self.check(is_equal_approx(sc.hp, 50.0) and he.flasks == 1 and is_equal_approx(he.hp, 60.0), "an aimed ally heal reaches the ally and leaves the caster alone")
+	sc.hp = sc.maxhp
+	var before: int = int(he.flasks)
+	s.flask(he, sc.pos)
+	self.check(is_equal_approx(sc.hp, sc.maxhp) and he.flasks == before and he.note == "At full health", "a full-health aimed ally leaves the charge and reports it")
+	he.hp = 30.0
+	s.flask(he, sc.pos)
+	self.check(is_equal_approx(he.hp, 30.0) and he.flasks == before, "an aimed ally at full HP keeps the charge even when the caster is hurt")
+	sc.hp = sc.maxhp - 12.0
+	s.flask(he, sc.pos)
+	self.check(is_equal_approx(sc.hp, sc.maxhp) and he.flasks == before - 1, "the heal caps at the target's maximum and still spends one charge")
+	# an ally outside the 3-tile reach is ignored, so the full-health caster spends nothing
+	eng.hp = 5.0
+	he.hp = he.maxhp
+	he.flasks = 3
+	s.flask(he, eng.pos)
+	self.check(is_equal_approx(eng.hp, 5.0) and is_equal_approx(he.hp, he.maxhp) and he.flasks == 3, "an out-of-range aim never heals a distant ally and a full caster spends nothing")
+	he.flasks = 0
+	he.hp = 10.0
+	s.flask(he, he.pos)
+	self.check(is_equal_approx(he.hp, 10.0) and he.flasks == 0, "an empty Healer casts nothing")
+	he.flasks = 3
+	he.state = 1
+	he.hp = 0.0
+	s.flask(he, he.pos)
+	self.check(is_equal_approx(he.hp, 0.0) and he.flasks == 3, "a downed Healer casts nothing")
+	he.state = 0
+	eng.flasks = 3
+	eng.hp = 20.0
+	s.flask(eng, eng.pos)
+	self.check(is_equal_approx(eng.hp, 20.0) and eng.flasks == 3, "a non-Healer role casts no flask")
 
 # ---- tests/gameplay/SimCheck.Items.cs
 # Owner: Pham Minh Hieu. Inventory, crafting time, bow, walls and result screen checks, run by tests/SimCheck.tscn.

@@ -21,9 +21,20 @@ var paths = {}
 var revision = 0
 # a built wall is three solid circles one tile apart (GameSim.Walls.cs)
 const WALL_PIECE: float = 0.55
+static var prediction_solids: Array = []
 
-func _init() -> void:
-	self.generate()
+func _init(static_layout: Array = []) -> void:
+	if static_layout.is_empty():
+		self.generate()
+	else:
+		static_solids = static_layout.duplicate()
+		self.rebuild([], [])
+
+static func for_prediction() -> WorldGeometry:
+	# Headless clients can share the scenery layout. Each room still rebuilds its own dynamic colliders.
+	if prediction_solids.is_empty():
+		prediction_solids = WorldGeometry.new().static_solids
+	return WorldGeometry.new(prediction_solids)
 
 static func wall_dist(p) -> Variant:
 	return Vector2(maxf(absf(p.x) - HALF.x, 0), maxf(absf(p.y) - HALF.y, 0)).length()
@@ -153,7 +164,10 @@ func generate() -> void:
 				continue
 			var resource_type: int = Harvestables.type_of(sprite)
 			if resource_type >= 0:
-				harvest_sites.append(Harvestables.Site.new(Vector2(child.position), sprite, resource_type, float(child.solid_radius * absf(child.scale.x))))
+				# hand-placed nodes are authored on purpose and survive the random outside thinning
+				var site = Harvestables.Site.new(Vector2(child.position), sprite, resource_type, float(child.solid_radius * absf(child.scale.x)))
+				site.manual = true
+				harvest_sites.append(site)
 				continue
 			deco.append([child.position, child.texture.resource_path.get_file().get_basename(), child.scale.x, child.modulate])
 			if child.solid_radius > 0:
@@ -1348,7 +1362,7 @@ func thin_outside_resources() -> void:
 	Cs.array_clear(outside_after)
 	var groups = {}
 	for s in harvest_sites:
-		if s.type > 2 or in_home_farm(s.pos):
+		if s.type > 2 or s.manual or in_home_farm(s.pos):
 			continue
 		var region: int = 180 + Cs.find_index(garden_beds, func(b): return b.has_point(s.pos)) if garden_bounds.has_point(s.pos) else 16 if in_cave_region(s.pos) else 0
 		var key = [s.type, region]
@@ -2106,6 +2120,7 @@ func cut_paths_at_rivers() -> void:
 			i += 1
 		k += 1
 	trails.clear()
+	_trail_boxes.clear()
 	trails.append_array(out)
 	trails.append_array(extra)
 
@@ -2229,6 +2244,7 @@ const S: float = IslandMap.SCALE
 func build_terrain() -> void:
 	ponds.clear()
 	trails.clear()
+	_trail_boxes.clear()
 	crags.clear()
 	var r = CsRandom.new(23)
 	# dirt roads out along the door axes to where the bosses land (the cross on the design map)
@@ -2315,6 +2331,19 @@ func near_path(p: Vector2, reach: float) -> bool:
 # --- queries ----------------------------------------------------------------
 # What lies at P: 0 grass, 1 water (pond or pool), 4 hill, 5 path, 6 built floor, 7 beach, 8 sea, 9 swamp mud.
 # Used for the minimap and to keep trees, grass and reeds where they belong.
+# Bounding box per trail entry, built once: terrain_at is called tens of thousands of times while the island
+# is dressed, and each call used to walk all 2 506 trail points.
+var _trail_boxes = {}
+
+func _trail_box(entry, index: int) -> Rect2:
+	if _trail_boxes.has(index):
+		return _trail_boxes[index]
+	var box := Rect2(entry[0][0], Vector2.ZERO)
+	for q in entry[0]:
+		box = box.expand(q)
+	_trail_boxes[index] = box
+	return box
+
 func terrain_at(p: Vector2, margin: float = 0) -> int:
 	if not IslandMap.on_land(p):
 		return 8
@@ -2330,10 +2359,19 @@ func terrain_at(p: Vector2, margin: float = 0) -> int:
 	for pd in ponds:
 		if p.distance_to(pd.centre) < pd.radius * 1.6 + margin and IslandMap.in_polygon(pd.edge, p):
 			return 1
-	for _it2 in trails:
+	# A trail's distance test walks every segment, and a scatter sample asks all 29 of them: reject a trail
+	# whose cached bounding box cannot be within reach before measuring it. The result is identical.
+	for i_trail in trails.size():
+		var _it2 = trails[i_trail]
 		var path = _it2[0]
 		var width = _it2[1]
-		if IslandMap.path_dist(p, path) < width / 2 + margin:
+		var reach: float = width / 2 + margin
+		if path.is_empty() or reach <= 0:
+			continue
+		var box: Rect2 = _trail_box(_it2, i_trail)
+		if not box.grow(reach).has_point(p):
+			continue
+		if IslandMap.path_dist(p, path) < reach:
 			return 5
 	if p.distance_to(swamp_centre) < swamp_r:
 		return 9

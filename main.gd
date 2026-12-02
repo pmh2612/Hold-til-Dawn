@@ -49,15 +49,37 @@ const TOWER_SCALE = 2.0
 # Solid things a player walks around (feet circles). Grass, pebbles, bushes and herbs stay walk-through.
 const BODY_R = 0.3 * T
 const ENEMY_BODY = 0.6
+# --- managed multiplayer (directory -> worker -> ENet) ------------------------------------------
+const PORT := 7777
+const MatchWorker = preload("res://match-worker.gd")
+const LobbyClient = preload("res://multiplayer/lobby-client.gd")
+const WORKER_LIVE_MS := 4800  # leave time for packet polling and menu processing inside the 5 s deadline
+const MAX_SNAPSHOT_BYTES := 1_048_576
+enum Connection { DIRECTORY, RESERVING, CONNECTING, ADMITTED, CREW, MATCH }
+const BotDoorPolicy = preload("res://src/ai/bot-door-policy.gd")
+var bot_door_policy: BotDoorPolicy
 var sim
+var worker: MatchWorker
+var directory: LobbyClient
+var directory_open := false
+var directory_url := ""
+var connection := Connection.DIRECTORY
+var admission := {}
+var admission_deadline := 0
+var worker_linked := false
+var proof_sent := false
+var last_worker_packet := 0
+var last_worker_ack := 0
+var worker_ack := 0
+var notice := ""
 var snap = {}
-var my_id = 0
+var my_id := 0
 var local_pos = Vector2.ZERO
 var local_tp = -1
 var send_acc = 0.0
-var input_sequence = 0
+var input_sequence := 0
 var pending_inputs = {}
-var frame = 0
+var frame := 0
 # client-side presentation state
 var shown_e = {}
 var shown_p = {}
@@ -73,7 +95,8 @@ var gen_flash = 0.0
 var door_flash = [0.0, 0.0, 0.0]
 var craft_open = false
 var deco = []
-var geometry = WorldGeometry.new()
+# A rendered client keeps a local world for prediction. Dedicated workers only need the simulation's copy.
+var geometry = null
 var camera_focus = Vector2.ZERO
 var camera_tp = -1
 var anim_state = {}
@@ -94,36 +117,49 @@ var prop = {}
 var tower_lights = []
 # 0 by day, 1 at night (ramps up through dusk); the towers' floodlights follow it
 var night_level: float = 0.0
-# how many art pixels taller the tower is than the original sprite (tools/PixelProps.cs TOWER_EXTRA)
-const TOWER_EXTRA: int = PixelProps.TOWER_EXTRA
 var shot_path = ""
 var shot_at = 4.0
 var shot_pos
 var clock = 0.0
-var cam = Camera2D.new()
-var tint = CanvasModulate.new()
-var my_light = PointLight2D.new()
-var beacon = PointLight2D.new()
-var menu_panel = PanelContainer.new()
-var menu = VBoxContainer.new()
-var name_edit = LineEdit.new()
-var role_opt = OptionButton.new()
-var status = Label.new()
-var lobby_panel = PanelContainer.new()
-var lobby = VBoxContainer.new()
-var lobby_text = Label.new()
-var lobby_role = OptionButton.new()
-var mode_opt = OptionButton.new()
-var start_btn = Button.new()
-var bot_row = HBoxContainer.new()
-var hud = Control.new()
-var banner = Label.new()
-var front = Control.new()
+var cam: Camera2D
+var tint: CanvasModulate
+var my_light: PointLight2D
+var beacon: PointLight2D
+var menu_panel: PanelContainer
+var menu: VBoxContainer
+var name_edit: LineEdit
+var role_opt: OptionButton
+var status: Label
+var play_btn: Button
+var solo_btn: Button
+var solo := false
+var directory_controls: VBoxContainer
+var create_btn: Button
+var refresh_btn: Button
+var cancel_btn: Button
+var room_rows = []
+var lobby_panel: PanelContainer
+var lobby: VBoxContainer
+var lobby_text: Label
+var lobby_role: OptionButton
+var mode_opt: OptionButton
+var start_btn: Button
+var ready_btn: Button
+var bot_row: HBoxContainer
+var hud: Control
+var banner: Label
+var front: Control
 var roster = []
-var lobby_hint = Label.new()
-var lobby_count = Label.new()
+var lobby_hint: Label
+var lobby_count: Label
 var role_cards = []
 var bot_buttons = []
+var vote_panel: PanelContainer
+var vote_title: Label
+var vote_details: Label
+var vote_warning: Label
+var vote_buttons = []
+var vote_choice := -1
 var portraits = {}
 static var ROLE_INFO = [["FAST & FEARLESS", "Moves and strikes faster."], ["KEEP THEM STANDING", "Heals and revives faster."], ["BUILD THE LAST DEFENCE", "Builds towers and repairs."]]
 
@@ -131,9 +167,33 @@ func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
 	Engine.max_fps = DisplaySettings.get_current().max_fps
+	multiplayer.peer_connected.connect(_on_peer_connected)
+	multiplayer.peer_disconnected.connect(_on_peer_left)
+	multiplayer.connected_to_server.connect(_on_connected)
+	multiplayer.connection_failed.connect(_worker_disconnected)
+	multiplayer.server_disconnected.connect(_worker_disconnected)
+	var args = OS.get_cmdline_user_args()
+	var headless: bool = DisplayServer.get_name() == "headless"
+	if "--match-worker" in args:
+		_host_worker()
+		return
+	# a dedicated ENet server: --server, or a bare headless debug run that is not a client harness
+	if OS.is_debug_build() and ("--server" in args or (headless and scene_file_path == "res://main.tscn" and "--headless-client" not in args)):
+		_host(false)
+		return
+	if headless and "--headless-client" in args:
+		if not OS.is_debug_build():
+			get_tree().quit(1)
+			return
+		if geometry == null:
+			geometry = WorldGeometry.for_prediction()
+		_setup_directory(args)
+		return
+	if geometry == null:
+		geometry = WorldGeometry.new()
 	self.build_scene()
 	self.build_ui()
-	var args = OS.get_cmdline_user_args()
+	_setup_directory(args)
 	for a_ in args:
 		if a_.begins_with("--shot="):
 			shot_path = a_.substr(7)
@@ -142,8 +202,14 @@ func _ready() -> void:
 		elif a_.begins_with("--at="):
 			var xy = a_.substr(5).split(",")
 			shot_pos = Vector2(xy[0].to_float(), xy[1].to_float()) * T
-	if "--autoplay" in args or "--autohost" in args or "--autolobby" in args:
-		self.start_local()
+	var auto_host: bool = "--autohost" in args or "--autolobby" in args
+	if OS.is_debug_build() and (auto_host or "--autoplay" in args):
+		if auto_host:
+			_host(true)
+			if sim == null:
+				return
+		else:
+			self.start_local()
 		var nb = 2
 		for a_ in args:
 			if a_.begins_with("--bots="):
@@ -159,6 +225,349 @@ func _ready() -> void:
 			sim.tick(0.01)
 			sim.elapsed = maxf(0.0, GameSim.FIRST_WAVE_DELAY - 0.5)
 		self.dev_args(args)
+	elif OS.is_debug_build() and "--autojoin" in args:
+		# dev shortcut: join the local ENet server and start when leader
+		_join()
+
+# --- network: directory, managed worker and ENet ------------------------------------------------
+
+func _host_worker() -> void:
+	var config := MatchWorker.config_from_environment()
+	if DisplayServer.get_name() != "headless" or config.is_empty():
+		push_error("Invalid managed match worker configuration")
+		get_tree().quit(1)
+		return
+	var peer := ENetMultiplayerPeer.new()
+	if peer.create_server(config.udp, MatchWorker.TRANSPORT_PEERS) != OK:
+		push_error("Could not bind managed match worker UDP port")
+		get_tree().quit(1)
+		return
+	# The dedicated simulation clock follows elapsed time without smoothing against render frames.
+	Engine.physics_jitter_fix = 0.0
+	sim = _new_sim()
+	worker = MatchWorker.new(sim, config, Time.get_ticks_msec())
+	multiplayer.server_relay = false
+	multiplayer.multiplayer_peer = peer
+
+
+func _host(play: bool) -> void:
+	var peer := ENetMultiplayerPeer.new()
+	if peer.create_server(PORT, 5) != OK:
+		var why := "UDP port %d is busy" % PORT
+		if status:
+			status.text = why
+		else:
+			push_error(why)
+		return
+	multiplayer.multiplayer_peer = peer
+	sim = _new_sim()
+	geometry = sim.world
+	if play:
+		my_id = 1
+		sim.add_player(1, _name(), role_opt.selected)
+	else:
+		print("Hold 'til Dawn dedicated server on UDP %d" % PORT)
+
+
+func _join() -> void:
+	var peer := ENetMultiplayerPeer.new()
+	if peer.create_client("127.0.0.1", PORT) != OK:
+		_set_notice("Could not connect to the local server")
+		return
+	multiplayer.multiplayer_peer = peer
+	_set_notice("Connecting…")
+
+
+func _setup_directory(args: PackedStringArray) -> void:
+	directory_url = LobbyClient.endpoint(args, OS.is_debug_build())
+	directory = LobbyClient.new()
+	directory.changed.connect(_directory_ui)
+	directory.assigned.connect(_on_assignment)
+	directory.rejected.connect(_reservation_rejected)
+
+
+func _exit_tree() -> void:
+	if directory:
+		directory.close()
+
+
+func _open_directory() -> void:
+	directory_open = true
+	_set_notice("")
+	if directory.state in [LobbyClient.State.CLOSED, LobbyClient.State.OFFLINE, LobbyClient.State.DEGRADED]:
+		directory.open(directory_url)
+	_directory_ui()
+
+
+func _request_room(room_id := "") -> void:
+	if connection != Connection.DIRECTORY:
+		return
+	if not directory.request(room_id, _name(), role_opt.selected if role_opt else 2):
+		_set_notice("Room is no longer available" if not room_id.is_empty() else "")
+		return
+	connection = Connection.RESERVING
+	_set_notice("Reserving a seat…")
+
+
+func _reservation_rejected(code: String) -> void:
+	# an offline crew owns the title screen until it is left; a late directory callback must not touch it
+	if solo:
+		return
+	if connection == Connection.CONNECTING and code == "room_started":
+		_back_to_menu("Match already running")
+		return
+	if connection != Connection.RESERVING:
+		return
+	connection = Connection.DIRECTORY
+	_set_notice(str({
+		"server_full": "Server full",
+		"server_draining": "Server maintenance",
+		"full": "Room full",
+		"expired": "Seat reservation expired",
+		"room_started": "Match already running",
+		"client_incompatible": "Update the game to join this server",
+		"reservation_timeout": "Seat reservation timed out",
+		"lobby_offline": "Server offline",
+		"degraded": "Server offline",
+		"invalid_assignment": "Invalid room assignment",
+	}.get(code, "Room is no longer available")))
+
+
+func _on_assignment(ticket: Dictionary) -> void:
+	if solo or connection != Connection.RESERVING:
+		return
+	var endpoint = ticket.get("udpEndpoint")
+	var remaining = ticket.get("ttlMs")
+	if not endpoint is Dictionary or not endpoint.get("host") is String \
+			or not MatchWorker.Protocol.integer(endpoint.get("port"), 7778, 7780) \
+			or not MatchWorker.Protocol.integer(remaining, 1, MatchWorker.TICKET_MS) \
+			or not MatchWorker.Protocol.token(ticket.get("roomId")) or not MatchWorker.Protocol.token(ticket.get("generation")) \
+			or not MatchWorker.Protocol.is_hex(ticket.get("ticketId"), 16) or not MatchWorker.Protocol.is_hex(ticket.get("secret"), 32):
+		_back_to_menu("Invalid room assignment")
+		return
+	var deadline := Time.get_ticks_msec() + int(remaining)
+	var error := join_managed(endpoint.host, int(endpoint.port), ticket.roomId, ticket.generation, ticket.ticketId, ticket.secret)
+	if error != OK:
+		_back_to_menu("Could not reach the match worker. UDP may be blocked.")
+		return
+	admission_deadline = mini(admission_deadline, deadline)
+	_set_notice("Connecting to the match worker…")
+
+
+func _on_connected() -> void:
+	my_id = multiplayer.get_unique_id()
+	if connection == Connection.CONNECTING and not admission.is_empty():
+		_configure_enet_timeout((multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(1))
+		worker_linked = true
+		c_admission_begin.rpc_id(1, MatchWorker.PROTOCOL, MatchWorker.CLIENT_BUILD, admission.ticket, admission.nonce)
+	elif connection == Connection.DIRECTORY and OS.is_debug_build():
+		c_join.rpc_id(1, _name(), role_opt.selected if role_opt else 0)
+
+
+func join_managed(host: String, port: int, room: String, generation: String, ticket: String, secret: String) -> Error:
+	if port not in [7778, 7779, 7780] or not MatchWorker.Protocol.token(room) or not MatchWorker.Protocol.token(generation) \
+			or not MatchWorker.Protocol.is_hex(ticket, 16) or not MatchWorker.Protocol.is_hex(secret, 32) \
+			or host.is_empty() or host.length() > 253 or ["/", "@", "?", "#", " ", "\n", "\r", "\t"].any(func(c): return host.contains(c)):
+		return ERR_INVALID_PARAMETER
+	var nonce := MatchWorker.Protocol.random_hex(32)
+	if nonce.length() != 64:
+		return ERR_UNAVAILABLE
+	var peer := ENetMultiplayerPeer.new()
+	var error := peer.create_client(host, port)
+	if error == OK:
+		connection = Connection.CONNECTING
+		worker_linked = false
+		proof_sent = false
+		admission = {"room": room, "generation": generation, "ticket": ticket, "secret": secret, "nonce": nonce}
+		admission_deadline = Time.get_ticks_msec() + MatchWorker.HANDSHAKE_MS
+		multiplayer.multiplayer_peer = peer
+	return error
+
+
+func _on_peer_connected(id: int) -> void:
+	if worker:
+		_configure_enet_timeout((multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(id))
+		worker.connected(id, Time.get_ticks_msec())
+
+
+func _configure_enet_timeout(peer: ENetPacketPeer) -> void:
+	peer.ping_interval(MatchWorker.ENET_PING_MS)
+	peer.set_timeout(8, MatchWorker.ENET_TIMEOUT_MIN_MS, MatchWorker.ENET_TIMEOUT_MAX_MS)
+
+
+func _on_peer_left(id: int) -> void:
+	if worker:
+		worker.disconnected(id, Time.get_ticks_msec())
+	elif sim:
+		sim.remove_player(id)
+
+
+func _back_to_menu(why: String) -> void:
+	var was_admitted: bool = connection >= Connection.ADMITTED
+	if directory:
+		directory.cancel_request()
+	connection = Connection.DIRECTORY
+	solo = false
+	admission.clear()
+	admission_deadline = 0
+	worker_linked = false
+	proof_sent = false
+	last_worker_packet = 0
+	last_worker_ack = 0
+	worker_ack = 0
+	if multiplayer.multiplayer_peer:
+		multiplayer.multiplayer_peer.close()
+	multiplayer.multiplayer_peer = null
+	sim = null
+	if bot_door_policy:
+		bot_door_policy.queue_free()
+		bot_door_policy = null
+	snap = {}
+	my_id = 0
+	local_tp = -1
+	camera_tp = -1
+	send_acc = 0.0
+	pending_inputs.clear()
+	input_sequence = 0
+	vote_choice = -1
+	craft_open = false
+	bag_open = false
+	map_big = false
+	paused = false
+	drag_from = null
+	self.close_build()
+	for history in [shown_p, shown_e, prev_hp, prev_php, prev_pos, flash, cmove, slash_t, anim_state, popups, fx]:
+		history.clear()
+	_set_notice(why)
+	if directory_open and was_admitted and directory:
+		directory.refresh()
+
+
+func _worker_disconnected() -> void:
+	if solo:
+		return
+	if connection == Connection.CONNECTING:
+		_back_to_menu("Match worker disconnected during admission" if worker_linked else "Could not reach the match worker. UDP may be blocked.")
+	else:
+		_back_to_menu("Connection to the match worker lost")
+
+
+func _set_notice(why: String) -> void:
+	notice = why
+	_directory_ui()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_join(pname: String, role: int) -> void:
+	if sim and not worker:
+		sim.add_player(multiplayer.get_remote_sender_id(), pname, role)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_admission_begin(protocol: int, content: String, ticket: String, nonce: String) -> void:
+	if not worker:
+		return
+	var id := multiplayer.get_remote_sender_id()
+	var reply := worker.challenge(id, protocol, content, ticket, nonce, Time.get_ticks_msec())
+	if reply.code == "challenge":
+		s_admission_challenge.rpc_id(id, reply.roomId, reply.generation, reply.challenge)
+	else:
+		s_admission_result.rpc_id(id, reply.code)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_admission_prove(proof: String) -> void:
+	if worker:
+		var id := multiplayer.get_remote_sender_id()
+		s_admission_result.rpc_id(id, worker.admit(id, proof, Time.get_ticks_msec()))
+
+
+@rpc("authority", "call_remote", "reliable")
+func s_admission_challenge(room: String, generation: String, challenge: String) -> void:
+	_on_admission_challenge(room, generation, challenge)
+
+
+func _on_admission_challenge(room: String, generation: String, challenge: String) -> void:
+	if connection != Connection.CONNECTING or admission.is_empty():
+		return
+	if room != admission.room or generation != admission.generation or not MatchWorker.Protocol.is_hex(challenge, 32):
+		_back_to_menu("Invalid worker challenge")
+		return
+	var proof := MatchWorker.ticket_proof(admission.secret, room, generation, admission.ticket, my_id, admission.nonce, challenge)
+	admission.clear()
+	proof_sent = true
+	c_admission_prove.rpc_id(1, proof.hex_encode())
+
+
+@rpc("authority", "call_remote", "reliable")
+func s_admission_result(code: String) -> void:
+	_on_admission_result(code)
+
+
+func _on_admission_result(code: String) -> void:
+	if connection != Connection.CONNECTING:
+		return
+	admission.clear()
+	admission_deadline = 0
+	if code != "admitted" or not proof_sent:
+		_back_to_menu(str({
+			"incompatible_content": "Game build does not match the worker",
+			"room_unavailable": "Room closed to admission",
+			"room_started": "Match already running",
+			"invalid_ticket": "Seat reservation is no longer valid",
+			"invalid_proof": "Worker rejected the seat credential",
+		}.get(code, "Could not join the room")))
+		return
+	if directory:
+		directory.finish_request()
+	connection = Connection.ADMITTED
+	last_worker_packet = Time.get_ticks_msec()
+	last_worker_ack = last_worker_packet
+	_set_notice("Entering the crew…")
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func c_input(pos: Vector2, aim: float, atk: bool, inter: bool, ent: bool, tp: int, sequence: int) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if sim and pos.is_finite() and is_finite(aim) and (not worker or worker.receive_input(id, sequence, Time.get_ticks_msec())):
+		sim.input(id, pos, aim, atk, inter, ent, tp, sequence)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_action(kind: String, arg: Variant) -> void:
+	if worker:
+		worker.action(multiplayer.get_remote_sender_id(), kind, arg, Time.get_ticks_msec())
+	elif sim:
+		sim.action(multiplayer.get_remote_sender_id(), kind, arg)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func s_snap(d: Dictionary) -> void:
+	if my_id == 0 or connection in [Connection.RESERVING, Connection.CONNECTING]:
+		return
+	if d.has("snapshot"):
+		var payload = d.snapshot
+		var size = d.get("size")
+		if not payload is PackedByteArray or not size is int or size <= 0 or size > MAX_SNAPSHOT_BYTES:
+			return
+		var decoded = bytes_to_var(payload.decompress(size, FileAccess.COMPRESSION_FASTLZ))
+		if not decoded is Dictionary:
+			return
+		d = decoded
+	if connection >= Connection.ADMITTED:
+		if not d.get("room") is Dictionary or not d.get("ps") is Dictionary or not d.ps.has(my_id):
+			return
+		var room: Dictionary = d.room
+		if room.get("state") not in ["waiting", "playing", "timeout", "result"] or not room.get("inputAcks") is Dictionary:
+			return
+		var now := Time.get_ticks_msec()
+		last_worker_packet = now
+		var ack: int = room.inputAcks.get(my_id, 0)
+		if ack > worker_ack and ack <= input_sequence:
+			last_worker_ack = now
+			worker_ack = ack
+		connection = Connection.CREW if room.state == "waiting" else Connection.MATCH
+	_on_snap(d)
 
 # Screenshot and playtest helpers: --kit (some materials and a bow), --arsenal (every weapon), --walls, --towers, --goto=x,y (tiles) or --goto=wood|stone|herb|titanium|sup:N, --gathered=0..5, --panel=bag|craft|build|pause|map,
 # --boss=0..6 (night 2 with that boss 9 tiles in front of door A, you beside it).
@@ -268,34 +677,121 @@ func dev_args(args) -> void:
 			b.spd = 0.0
 			sim.teleport(me, b.pos + Vector2(2.5 * T, 0.5 * T))
 
-# --- local match (multiplayer removed for now; GameSim keeps the same API for adding it back) ---------
+# --- local match (solo and the debug ENet host) --------------------------------------------------------
+func _new_sim() -> GameSim:
+	var game := GameSim.new()
+	if not OS.is_debug_build():
+		return game
+	var squad_mode := OS.get_environment("HTD_BOT_SQUAD")
+	if squad_mode in ["local", "openrouter", "openrouter-first", "openrouter-survival"]:
+		if bot_door_policy:
+			bot_door_policy.queue_free()
+			bot_door_policy = null
+		game.bot_squad = preload("res://src/ai/bot-squad.gd").new()
+		if squad_mode != "local":
+			bot_door_policy = BotDoorPolicy.new("openrouter")
+			add_child(bot_door_policy)
+			game.bot_squad.advice = bot_door_policy.choose_squad
+			game.bot_squad.model_first = squad_mode in ["openrouter-first", "openrouter-survival"] and bot_door_policy.mode == "openrouter"
+			game.bot_squad.local_survival = game.bot_squad.model_first and squad_mode == "openrouter-survival"
+		return game
+	var policy := OS.get_environment("HTD_BOT_POLICY")
+	if policy.is_empty():
+		policy = OS.get_environment("HTD_BOT_DOOR_POLICY")
+	if policy in ["local", "openrouter"]:
+		if bot_door_policy:
+			bot_door_policy.queue_free()
+		bot_door_policy = BotDoorPolicy.new(policy)
+		add_child(bot_door_policy)
+		game.bot_decision_policy = bot_door_policy.choose
+	return game
+
 func start_local() -> void:
-	sim = GameSim.new()
+	multiplayer.multiplayer_peer = null
+	sim = _new_sim()
+	# the local host renders: draw from the simulation's own colliders instead of building a second copy
+	if geometry == null:
+		geometry = sim.world
 	my_id = 1
 	sim.add_player(1, self.get_player_name(), role_opt.selected)
 
+func start_solo() -> void:
+	# Cancel any pending join so a late callback cannot interrupt the offline crew.
+	directory_open = false
+	_back_to_menu("")
+	solo = true
+	if directory:
+		directory.close()
+	self.start_local()
+	sim.action(1, "add_bot", 0)
+	sim.action(1, "add_bot", 0)
+	sim.action(1, "start", 0)
+	_directory_ui()
+
 func back_to_menu(why) -> void:
-	sim = null
-	snap = {}
-	my_id = 0
-	pending_inputs.clear()
-	input_sequence = 0
-	status.text = why
+	_back_to_menu(why)
+
 
 func act(kind, arg = null) -> void:
 	if arg == null: arg = 0
 	if sim:
 		sim.action(my_id, kind, arg)
+	elif my_id != 0 and connection != Connection.CONNECTING:
+		c_action.rpc_id(1, kind, arg)
+
+func _act(kind, arg = null) -> void:
+	if arg == null: arg = 0
+	self.act(kind, arg)
 
 func _physics_process(delta: float) -> void:
 	var dt = delta
-	# a solo match stops while the pause overlay is open
-	if sim and not paused:
-		sim.tick(dt)
+	var now := Time.get_ticks_msec()
+	if directory:
+		directory.tick(now)
+	if admission_deadline > 0 and now >= admission_deadline:
+		_back_to_menu("Room admission timed out" if worker_linked else "Could not reach the match worker. UDP may be blocked.")
+		return
+	if connection >= Connection.ADMITTED:
+		var packet_age := now - last_worker_packet
+		# Only diagnose missing input acknowledgements while downstream snapshots are still arriving.
+		if packet_age >= WORKER_LIVE_MS or (packet_age < MatchWorker.ACTIVE_IDLE_MS and now - last_worker_ack >= WORKER_LIVE_MS):
+			_back_to_menu("Connection to the match worker lost")
+			return
+	if sim:
+		if worker:
+			worker.update_control(now, int(Time.get_unix_time_from_system() * 1000.0))
+			for peer in worker.update_game(dt, now):
+				multiplayer.disconnect_peer(peer)
+			if worker.exit_code >= 0:
+				if worker.exit_code != 0:
+					push_error("Managed match worker control authentication failed")
+				multiplayer.multiplayer_peer.close()
+				get_tree().quit(worker.exit_code)
+				return
+		elif not paused or multiplayer.multiplayer_peer != null:
+			# a solo match stops while the pause overlay is open; a networked room keeps its clock running
+			sim.tick(dt)
 		frame += 1
 		# the renderer reads a snapshot 20 times per second, as a client would
 		if frame % 3 == 0:
-			self.on_snap(sim.snapshot())
+			var d: Dictionary = worker.snapshot(now) if worker else sim.snapshot()
+			if worker or multiplayer.multiplayer_peer != null:
+				# Share the public packet for peers without an open chest.
+				var public_wire := _snapshot_wire(d, 0)
+				for peer in (worker.admitted.keys() if worker else multiplayer.get_peers()):
+					if sim.players.has(peer):
+						var wire := _snapshot_wire(d, peer) if d.chests.has(peer) else public_wire
+						s_snap.rpc_id(peer, wire)
+			if my_id == 1:
+				self._on_snap(GameSim.snapshot_for(d, 1))
+
+
+func _snapshot_wire(d: Dictionary, recipient: int) -> Dictionary:
+	var scoped := GameSim.snapshot_for(d, recipient)
+	if not worker:
+		return scoped
+	var bytes := var_to_bytes(scoped)
+	return {"snapshot": bytes.compress(FileAccess.COMPRESSION_FASTLZ), "size": bytes.size()}
 
 func move(dt) -> void:
 	var me = snap.ps.get(my_id)
@@ -305,17 +801,19 @@ func move(dt) -> void:
 		local_tp = me[15]
 		local_pos = me[2]
 		pending_inputs.clear()
-	var playing: bool = snap.ph in ["day", "dusk", "night"]
+	var playing: bool = snap.ph in ["day", "dusk", "night"] and snap.get("room", {}).get("timeout", "").is_empty()
 	var local_before: Vector2 = Vector2(local_pos)
 	if playing and me[5] == 0:
-		var dir = Vector2(self.key(68) - self.key(65), self.key(83) - self.key(87))
+		# _key is the override point the load harness drives; it defaults to the real keyboard
+		var dir = Vector2(self._key(68) - self._key(65), self._key(83) - self._key(87))
 		var destination = local_pos + dir.normalized() * GameSim.SPEED * (1.2 if me[1] == 0 else 1.0) * (1.2 if me.size() > 30 and me[30] else 1.0) * dt
 		local_pos = geometry.move_body(local_pos, destination, BODY_R, GameSim.walls(self.doors_open()))
 		local_pos = self.bump(local_pos, BODY_R)
-	local_pos = IslandMap.keep(local_before, Vector2(local_pos), float(BODY_R))
-	local_pos = GameSim.collide(local_pos, 0.4 * T, self.doors_open())
-	if snap.ph == "night" and not self.breach() and not me[19] and not GameSim.inside_base(local_pos):
-		local_pos = GameSim.push_out(local_pos, 0.4 * T)
+	if playing:
+		local_pos = IslandMap.keep(local_before, Vector2(local_pos), float(BODY_R))
+		local_pos = GameSim.collide(local_pos, 0.4 * T, self.doors_open())
+		if snap.ph == "night" and not self.breach() and not me[19] and not GameSim.inside_base(local_pos):
+			local_pos = GameSim.push_out(local_pos, 0.4 * T)
 	send_acc += dt
 	if send_acc >= 0.05:
 		send_acc = 0.0
@@ -328,22 +826,37 @@ func move(dt) -> void:
 		var inter = playing and not ui_captures_mouse() and Input.is_physical_key_pressed(69)
 		var ent = playing and Input.is_physical_key_pressed(70)
 		input_sequence += 1
-		pending_inputs[input_sequence] = local_pos
-		if pending_inputs.size() > 128:
-			pending_inputs.erase(pending_inputs.keys()[0])
+		if playing:
+			pending_inputs[input_sequence] = local_pos
+			if pending_inputs.size() > 128:
+				pending_inputs.erase(pending_inputs.keys()[0])
 		if sim:
 			sim.input(my_id, local_pos, aim, atk, inter, ent, local_tp, input_sequence)
+		else:
+			c_input.rpc_id(1, local_pos, aim, atk, inter, ent, local_tp, input_sequence)
+
+
+func _move(dt: float) -> void:
+	self.move(dt)
 
 func _unhandled_input(input_event) -> void:
 	var ev = input_event
 	if ev is InputEventKey and ev.pressed and not ev.echo and ev.keycode == 4194334:
 		debug_geometry = not debug_geometry
+	# before a room is live (reserving, connecting, admitted) Esc cancels the join
+	if ev is InputEventKey and ev.pressed and not ev.echo and ev.physical_keycode == 4194305 \
+			and connection in [Connection.RESERVING, Connection.CONNECTING, Connection.ADMITTED]:
+		_back_to_menu("Join cancelled")
+		return
 	if my_id == 0 or not snap.has("ph"):
 		return
+	if ev is InputEventKey and ev.pressed and not ev.echo and ev.physical_keycode == KEY_ESCAPE:
+		self.escape_key()
+		return
+	if not snap.get("room", {}).get("timeout", "").is_empty():
+		return
 	if ev is InputEventKey and ev.pressed and not ev.echo:
-		if ev.physical_keycode == 4194305:
-			self.escape_key()
-		elif paused:
+		if paused:
 			return
 		elif ev.physical_keycode == 66:
 			self.toggle_build()
@@ -369,6 +882,11 @@ func _unhandled_input(input_event) -> void:
 
 # --- hit feedback (derived from snapshot diffs, no extra network) -------
 func on_snap(d) -> void:
+	# a pause/departure step change clears the local vote choice and any open panel
+	var step: String = d.get("room", {}).get("timeout", "")
+	if step != snap.get("room", {}).get("timeout", ""):
+		vote_choice = -1
+		craft_open = false
 	var same: bool = d.get("ph") == snap.get("ph") and d.get("k") == snap.get("k")
 	if same and d.ph in ["day", "dusk", "night"]:
 		var seen = {}
@@ -417,8 +935,15 @@ func on_snap(d) -> void:
 	prev_php.clear()
 	for id in d.get("ps", {}):
 		prev_php[id] = d.ps[id][3]
-	geometry.rebuild(node_colliders(d.get("nodes", [])), d.get("tw", []).map(func(tw): return {"pos": tw[1]}), d.get("walls", []).map(func(w): return {"pos": w[0], "vert": w[1]}))
-	if mine != null and mine[15] == local_tp and mine.size() > 24:
+	if geometry == null and d.ph in ["day", "dusk", "night"]:
+		geometry = WorldGeometry.new()
+	if geometry != null:
+		geometry.rebuild(node_colliders(d.get("nodes", [])), d.get("tw", []).map(func(tw): return {"pos": tw[1]}), d.get("walls", []).map(func(w): return {"pos": w[0], "vert": w[1]}))
+	if mine != null and (mine[15] != local_tp or not step.is_empty() or not snap.get("room", {}).get("timeout", "").is_empty()):
+		local_tp = mine[15]
+		local_pos = mine[2]
+		pending_inputs.clear()
+	elif mine != null and mine[15] == local_tp and mine.size() > 24:
 		var acknowledged: int = int(mine[24])
 		if pending_inputs.has(acknowledged):
 			var correction: Vector2 = Vector2(mine[2] - pending_inputs[acknowledged])
@@ -430,6 +955,10 @@ func on_snap(d) -> void:
 					pending_inputs[sequence] += correction
 	snap = d
 	sync_chest_panel(mine, old_me)
+
+func _on_snap(d: Dictionary) -> void:
+	self.on_snap(d)
+
 
 func popup(pos, text_, col, size) -> void:
 	popups.append({"pos": pos + Vector2(float(randi_range(-10, 10)), -20), "text": text_, "col": col, "size": size, "life": 0.8})
@@ -451,13 +980,17 @@ func _process(delta: float) -> void:
 	local_note_t -= dt
 	# Your own character moves every rendered frame (not at the 60 Hz physics rate), so it glides at any
 	# monitor refresh rate; the simulation still checks every position it receives.
-	if my_id != 0 and snap.has("ps") and not paused:
-		self.move(minf(dt, 0.05))
+	if (geometry != null or directory != null) and my_id != 0 and snap.has("ps") and not paused:
+		self._move(minf(dt, 0.05))
+	if front == null:
+		return
 	var ph = snap.get("ph", "")
 	var in_game = ph in ["day", "dusk", "night", "result"]
 	menu_panel.visible = ph == ""
-	lobby_panel.visible = ph == "lobby"
-	banner.visible = in_game and ph != "result"
+	lobby_panel.visible = ph == "lobby" and (connection == Connection.CREW or not directory_open)
+	# a managed room reports the neutral vote result through the banner instead of the result panel; the solo
+	# pause overlay covers the banner, so it hides only for the overlay (its own guard, not the HUD layout)
+	banner.visible = self.phase_banner_visible(ph)
 	front.visible = not in_game
 	if front.visible:
 		front.queue_redraw()
@@ -468,16 +1001,23 @@ func _process(delta: float) -> void:
 	self.keep_panels_in_reach(me_now)
 	if not ph in ["day", "dusk", "night"]:
 		bag_open = false
-		paused = false
+		# a networked room never opens the solo pause overlay
+		if multiplayer.multiplayer_peer == null:
+			paused = false
 		self.close_build()
 	# the large map covers the middle of the screen: the radio line waits until it closes
 	# the large map and the workbench tab hide the radio line
-	banner.text = "" if map_big or craft_open else snap.get("msg", "")
+	banner.text = "Match ended by vote" if ph == "result" and result_without_winner() else ("" if map_big or craft_open else snap.get("msg", ""))
 	# the night bar pushes the boss bar down (src/ai/view/Main.EnemyView.cs); the banner moves down with it
 	var boss_shown: bool = ph == "night" and snap.get("en", []).any(func(e): return e[1] == GameSim.BOSS)
 	banner.offset_top = 86 + NIGHT_BAR_H if boss_shown else 60 + NIGHT_BAR_H if ph == "night" else 86
 	if ph == "lobby":
-		self.lobby_ui()
+		self._lobby_ui()
+	self.timeout_ui()
+	if OS.is_debug_build() and "--autojoin" in OS.get_cmdline_user_args() and my_id != 0 and my_id == snap.get("leader", -1) and snap.get("ps", {}).has(my_id):
+		self.act("start")
+	if cam == null:
+		return
 	hud.queue_redraw()
 	queue_redraw()
 	if shot_path != "" and clock >= shot_at:
@@ -560,9 +1100,25 @@ func _process(delta: float) -> void:
 		var r = 4.0 * T * (1.3 if me[1] == 0 else 1.0)
 		my_light.texture_scale = lerpf(30.0 * T, r, night) * 2.0 / 256.0
 
+# The phase banner belongs to a running match. The solo pause overlay hides it independently of the HUD
+# layout: it must never draw over the pause panel, and a paused solo client still owns the banner state.
+func phase_banner_visible(ph: String) -> bool:
+	if paused:
+		return false
+	var in_game: bool = ph in ["day", "dusk", "night", "result"]
+	return (in_game and ph != "result") or (ph == "result" and result_without_winner())
+
 func lobby_ui() -> void:
-	var eng = false
-	var ids = snap.ps.keys()
+	var eng: bool = false
+	var ids: Array = snap.ps.keys()
+	var managed: bool = connection == Connection.CREW or snap.has("room")
+	var room: Dictionary = snap.get("room", {})
+	var development: bool = room.get("development", false)
+	var leader: bool = my_id == snap.leader
+	var can_manage_bots := leader and (not managed or development)
+	var ready_peers: Array = room.get("ready", [])
+	var bots: Array = room.get("bots", [])
+	var humans: int = ids.size() - bots.size()
 	for i in roster.size():
 		var row = roster[i]
 		var occupied = i < ids.size()
@@ -570,38 +1126,148 @@ func lobby_ui() -> void:
 		if occupied:
 			var id: int = int(ids[i])
 			var p = snap.ps[id]
+			var bot: bool = id < 0 or id in bots
 			eng = eng or p[1] == 2
 			row.name.text = Cs.s(p[0]) + ("  / YOU" if id == my_id else "")
-			row.meta.text = Cs.s(GameSim.ROLES[p[1]]) + ("  ·  AI teammate" if id < 0 else "  ·  You")
-			row.badge.text = "LEADER" if id == snap.leader else "BOT" if id < 0 else "CREW"
+			# A managed room reports readiness; a direct room names the local player, remote humans and AI.
+			# Both a negative bot id and a managed bot identifier mean an AI teammate.
+			var readiness: String = "Ready" if id in ready_peers else "Not ready"
+			var who: String = "AI teammate" if bot else (readiness if managed else ("You" if id == my_id else "Crew"))
+			row.meta.text = Cs.s(GameSim.ROLES[p[1]]) + "  ·  " + who
+			row.badge.text = "LEADER" if id == snap.leader else ("BOT" if bot else ("READY" if id in ready_peers else "CREW"))
 			row.badge.add_theme_color_override("font_color", ROLE_COL[p[1]])
 			row.icon.texture = self.portrait(p[1])
 			row.name.modulate = Color.WHITE
 		else:
 			row.name.text = "Open crew slot"
 			row.name.modulate = Color("64788A")
-			row.meta.text = "Add a bot to fill this slot"
+			row.meta.text = "Add a bot to fill this slot" if can_manage_bots else "Waiting for a crewmate"
 			row.badge.text = "%02d" % [i + 1]
 			row.badge.add_theme_color_override("font_color", Color("435768"))
 	lobby_count.text = "%d / 5 CREW" % [ids.size()]
 	lobby_text.text = snap.get("msg", "")
-	var leader: bool = my_id == snap.leader
 	start_btn.text = "START EXPEDITION  >" if leader else "WAITING FOR LEADER"
-	start_btn.disabled = not leader or not eng
-	lobby_hint.text = "Ready" if eng else "Needs an Engineer"
-	lobby_hint.modulate = Color("89A498") if eng else Color("F2B544")
+	var reason := ""
+	# a development room with a bot may start from one Ready human
+	var dev_start := development and not bots.is_empty() and not ready_peers.is_empty()
+	if dev_start:
+		start_btn.text = "DEVELOPMENT START  >" if leader else "WAITING FOR LEADER"
+	if not eng:
+		reason = "An Engineer is required to start."
+	elif managed and ready_peers.size() != humans and not dev_start:
+		var waiting: int = humans - ready_peers.size()
+		reason = "1 player still needs to mark Ready." if waiting == 1 else "%d players still need to mark Ready." % waiting
+	start_btn.disabled = not leader or not reason.is_empty()
+	lobby_hint.text = reason if not reason.is_empty() else "Ready"
+	lobby_hint.modulate = Color("F2B544") if not reason.is_empty() else Color("89A498")
 	if not snap.ps.has(my_id):
-		lobby_hint.text = "Lobby full."
+		lobby_hint.text = "Lobby full or match running. Rejoin later."
 	lobby_role.disabled = not snap.ps.has(my_id)
 	if snap.ps.has(my_id) and not lobby_role.has_focus():
 		lobby_role.selected = snap.ps[my_id][1]
 	mode_opt.disabled = not leader
-	bot_row.visible = leader
-	bot_buttons[0].disabled = ids.size() >= 5
-	bot_buttons[1].disabled = not ids.any(func(id): return id < 0)
+	ready_btn.visible = managed
+	ready_btn.disabled = not snap.ps.has(my_id)
+	ready_btn.text = "Mark not ready" if my_id in ready_peers else "Mark ready"
+	bot_row.visible = can_manage_bots
+	if bot_buttons.size() == 2:
+		bot_buttons[0].disabled = ids.size() >= 5
+		bot_buttons[1].disabled = not ids.any(func(id): return id < 0 or id in bots)
 	if not mode_opt.has_focus():
 		mode_opt.selected = snap.mode
 	self.update_role_cards()
+
+
+func _lobby_ui() -> void:
+	self.lobby_ui()
+
+
+# --- directory, departure vote and timeout UI ------------------------------------------------
+
+func _directory_ui() -> void:
+	if not directory or not status:
+		return
+	var online: bool = directory.state == LobbyClient.State.ONLINE
+	var offline: bool = directory.state in [LobbyClient.State.CLOSED, LobbyClient.State.OFFLINE, LobbyClient.State.DEGRADED]
+	var idle: bool = connection == Connection.DIRECTORY
+	play_btn.visible = not directory_open
+	# Play Solo stays on the title screen in every directory state, so an offline server never blocks a crew
+	if solo_btn:
+		solo_btn.visible = not solo
+	directory_controls.visible = directory_open
+	create_btn.visible = online
+	create_btn.disabled = not idle or not directory.create_available
+	refresh_btn.visible = online or offline
+	refresh_btn.disabled = not idle
+	refresh_btn.text = "Refresh" if online else "Retry"
+	cancel_btn.visible = directory_open and connection <= Connection.ADMITTED
+	var detail := notice
+	if directory_open and idle:
+		if offline:
+			detail = "Server offline" if notice.is_empty() or notice == "Server offline" else notice + "\nServer offline"
+		elif directory.state == LobbyClient.State.CONNECTING:
+			detail = "Connecting…"
+		elif directory.create_code == "server_full" and detail != "Server full":
+			detail = "Server full" if notice.is_empty() else "Server full\n" + notice
+		elif directory.create_code == "server_draining" and detail != "Server maintenance":
+			detail = "Server maintenance" if notice.is_empty() else "Server maintenance\n" + notice
+		elif online and directory.rooms.is_empty() and notice.is_empty():
+			detail = "No rooms available."
+	status.text = detail
+	var ids: Array = directory.rooms.keys()
+	for i in room_rows.size():
+		var row: Dictionary = room_rows[i]
+		row.panel.visible = online and i < ids.size()
+		row.id = ids[i] if row.panel.visible else ""
+		if row.panel.visible:
+			var room: Dictionary = directory.rooms[row.id]
+			var state := str({"waiting": "Waiting", "playing": "Running", "timeout": "Paused",
+				"result": "Results", "recovering": "Recovering"}.get(room.state))
+			if room.state == "waiting" and room.available == 0:
+				state = "Full"
+			row.heading.text = room.name
+			row.info.text = "%d/5  ·  %s  ·  %s" % [room.humans, GameSim.MODES[room.mode], state]
+			row.join.disabled = not idle or not room.joinable
+
+
+func _cast_timeout_vote(yes: bool) -> void:
+	var step: String = snap.get("room", {}).get("timeout", "")
+	if step in ["continue", "bot"]:
+		vote_choice = 1 if yes else 0
+		self.act("timeout_vote", [step, yes])
+
+
+func _timeout_ui() -> void:
+	if not vote_panel:
+		return
+	var room: Dictionary = snap.get("room", {})
+	var step: String = room.get("timeout", "")
+	vote_panel.visible = not step.is_empty()
+	if not vote_panel.visible:
+		return
+	var seconds: int = ceili(float(room.get("remainingMs", 0)) / 1000.0)
+	var names: String = ", ".join(PackedStringArray(room.get("vacancies", [])))
+	var choosing: bool = step in ["continue", "bot"]
+	if step == "connection":
+		vote_title.text = "Waiting for connection"
+		vote_details.text = "The match is paused while a crew member's connection recovers."
+	else:
+		vote_title.text = ("Technical timeout  ·  %ds" % seconds) if choosing else ("Resume in %ds" % seconds)
+		vote_details.text = "Disconnected players\n" + names
+	vote_warning.visible = room.get("noEngineer", false) and step != "connection"
+	var labels: Array = ["Continue", "End match"] if step == "continue" else ["Bot", "No bot"]
+	var counts: Array = [room.get("votes", 0), int(room.get("votesCast", 0)) - int(room.get("votes", 0))]
+	for i in vote_buttons.size():
+		var button: Button = vote_buttons[i]
+		button.visible = choosing
+		button.text = "%s  (%d)" % [labels[i], counts[i]]
+		button.modulate = Color("E7C27B") if vote_choice == 1 - i else Color.WHITE
+	vote_panel.size.y = 0
+	vote_panel.position = ((get_viewport_rect().size - vote_panel.size) * 0.5).round()
+
+
+func timeout_ui() -> void:
+	self._timeout_ui()
 
 func capture_shot(path) -> void:
 	await RenderingServer.frame_post_draw
@@ -616,9 +1282,8 @@ func capture_shot(path) -> void:
 # height (trees, rocks, walls, enemies, players) sorted by the y of its foot, back to front,
 # so nearer things cover farther ones. Walls are drawn with a top face and a front face.
 func _draw() -> void:
-	if not snap.get("ph", "") in ["day", "dusk", "night", "result"]:
+	if cam == null or not snap.get("ph", "") in ["day", "dusk", "night", "result"]:
 		return
-	var font = ThemeDB.fallback_font
 	var visible_size = get_viewport_rect().size / cam.zoom
 	var view = Rect2(cam.position - visible_size / 2, visible_size).grow(8 * T)
 	var h = GameSim.HALF
@@ -826,7 +1491,7 @@ func _draw() -> void:
 		var p = snap.ps[id]
 		var pf = local_pos if id == my_id else shown_p.get(id, p[2])
 		if not self.hidden_in_base(Vector2(pf)) and not hidden_outside_interior(Vector2(pf)):
-			self.player_ui(id, p, pf, font)
+			self.draw_player_progress(p, pf)
 	for f in fx:
 		if self.hidden_in_base(Vector2(f.pos)) or hidden_outside_interior(Vector2(f.pos)):
 			continue
@@ -946,7 +1611,7 @@ func char_(key_, skin, foot, aim, s, mod_, lock = null, activity = null, play = 
 	draw_texture_rect_region(tex, Rect2(foot - anchor * s, size * s), Rect2(Vector2(f, dir) * size, size), mod_)
 
 # How a node looks as it is gathered (broken stages, chips): src/world/view/Main.NodeBreak.cs
-func player_ui(id, p, foot, font) -> void:
+func draw_player_progress(p, foot) -> void:
 	var r = T * 0.42
 	var pos = foot - Vector2(0, 0 if p[5] == 1 else LIFT)
 	if p[20] > 0:
@@ -954,14 +1619,6 @@ func player_ui(id, p, foot, font) -> void:
 	var prog: float = float(p[14] if p[14] > 0 else 1.0 - p[13] / 2.0 if p[13] > 0 else p[21])
 	if prog > 0:
 		draw_arc(pos, r + 8, -PI / 2, -PI / 2 + TAU * prog, 24, Color(0.6, 2.0, 0.8), 3)
-	# just above the head
-	var top = foot - Vector2(0, (10.0 if p[5] != 0 else CHAR_H) + 2)
-	if id != my_id and p[5] != 2:
-		self.bar(top, T, p[3] / p[4], Color("3DBE5A"))
-	var label = Cs.s(p[0]) + ("  DOWN %d" % [p[6]] if p[5] == 1 else "  DEAD" if p[5] == 2 else "")
-	var lp = top + Vector2(-2 * T, -6)
-	draw_string_outline(font, lp, label, 1, 4 * T, 7, 2, INK)
-	draw_string(font, lp, label, 1, 4 * T, 7, NEON_RED if p[5] != 0 else Color.WHITE)
 
 func bump(pos, r) -> Variant:
 	# Keeps the local player's feet out of trees, rocks, the lighthouse and workbench, resource nodes
@@ -1133,18 +1790,19 @@ func draw_tower(tw) -> void:
 	if up and hp < 0.3 * GameSim.TOWER_HP and fmod(clock, 0.5) < 0.12:
 		mod_ = Color(0.65, 0.65, 0.75)
 	self.draw_prop("tower" if up else "tower_wreck", pos, mod_)
+	var anchor_y: float = prop.tower[1].y
 	# the floodlight burns at night: a hot glow on the lamp head (the glow pass blooms it)
 	if up and night_level > 0.02:
-		var lamp: Vector2 = pos + Vector2(0, -47 - TOWER_EXTRA) * float(TOWER_SCALE)
+		var lamp: Vector2 = pos + Vector2(0, 10 - anchor_y) * float(TOWER_SCALE)
 		var flick: float = randf_range(0.4, 1.0) if hp < 0.3 * GameSim.TOWER_HP else 1.0
 		draw_circle(lamp, 7.0 * float(TOWER_SCALE), Color(1.0, 0.62, 0.25, 0.22 * night_level * flick))
 		draw_rect(Rect2(lamp - Vector2(3, 2) * float(TOWER_SCALE), Vector2(6, 4) * float(TOWER_SCALE)), Color(2.2, 1.7, 0.9, night_level * flick))
 	if up and tw[4] and fmod(clock, 0.25) < 0.1:
 		var tgt: Vector2 = tw[5] - Vector2(0, 12)
-		draw_line(pos + Vector2(11, -46 - TOWER_EXTRA) * TOWER_SCALE, tgt, Color(2.4, 1.8, 0.7), 1.5)
+		draw_line(pos + Vector2(11, 11 - anchor_y) * TOWER_SCALE, tgt, Color(2.4, 1.8, 0.7), 1.5)
 		draw_circle(tgt, 3, Color(2.4, 1.8, 0.7))
 	if hp < GameSim.TOWER_HP:
-		self.bar(pos - Vector2(0, (64 + TOWER_EXTRA if up else 26) * TOWER_SCALE), T * 1.2 * TOWER_SCALE, hp / GameSim.TOWER_HP, Color("F2B544") if up else NEON_RED)
+		self.bar(pos - Vector2(0, (anchor_y + 7 if up else 26) * TOWER_SCALE), T * 1.2 * TOWER_SCALE, hp / GameSim.TOWER_HP, Color("F2B544") if up else NEON_RED)
 
 func blob(pos, r, col) -> void:
 	draw_circle(pos, r + 2.5, INK)
@@ -1180,6 +1838,8 @@ func draw_hud() -> void:
 	# the arrow home, under every panel (src/world/view/Main.BaseArrow.cs)
 	if ph != "result":
 		self.draw_base_arrow(c, ct)
+		if not map_big and not craft_open:
+			self.draw_overhead_names(c, ct, Vector2(vs))
 	for p in popups:
 		# nothing pops up from inside the base while you are outside (src/world/view/Main.BaseFog.cs)
 		if self.hidden_in_base(Vector2(p.pos)):
@@ -1199,17 +1859,29 @@ func draw_hud() -> void:
 		self.draw_pause(c, vs)
 		return
 	# top right: phase + timer
-	var tl = "%d:%02d" % [int(maxf(snap.t, 0)) / 60, int(maxf(snap.t, 0)) % 60]
+	var tl := match_clock(int(maxf(snap.t, 0)))
 	var phase_line = {"day": "DAY %d/5" % [snap.k], "dusk": "DUSK", "night": "NIGHT %d/5" % [snap.k], "result": "RESULT"}[ph]
-	self.text(c, Vector2(0, 24), "%s   %s" % [phase_line, tl], 16, Color.WHITE, 2, vs.x - 12, true)
+	var clock_text := "%s   %s" % [phase_line, tl]
+	var clock_w: float = font_title.get_string_size(clock_text, HORIZONTAL_ALIGNMENT_LEFT, -1, roundi(16 * TITLE_SCALE)).x + 12
+	c.draw_rect(Rect2(vs.x - 6 - clock_w, 5, clock_w, 25), Color(0.04, 0.05, 0.07, 0.75))
+	self.text(c, Vector2(0, 24), clock_text, 16, Color.WHITE, 2, vs.x - 12, true)
 	if ph == "day":
-		var vote_hint = "skip %d/%d (V)" % [snap.votes, snap.need]
-		self.text(c, Vector2(0, 40), vote_hint, 11, Color(1, 1, 1, 0.6), 2, vs.x - 12)
+		var mine: bool = my_id in snap.get("voters", [])
+		var vote_action := "V: withdraw vote" if mine else "V: vote to skip"
+		if not snap.has("voters"):
+			vote_action = "V: day vote"
+		var vote_hint := vote_action + "  ·  %d/%d" % [snap.votes, snap.need]
+		if GameSim.DAY_MAX - float(snap.t) < GameSim.DAY_MIN:
+			vote_hint += "  ·  Skips from %s left" % match_clock(ceili(GameSim.DAY_MAX - GameSim.DAY_MIN))
+		self.text(c, Vector2(0, 40), vote_hint, 11, Color.WHITE if mine else Color(1, 1, 1, 0.6), 2, vs.x - 12)
 	if snap.ext >= 0:
 		self.text(c, Vector2(0, 40), "EXTENSION %ds" % [snap.ext], 12, NEON_RED, 2, vs.x - 12)
 	# Locator radio checklist and assembly progress (day and night).
-	if ph != "result" and not map_big:
-		self.draw_supply_row(c, float(vs.x) - 12, 50.0 if snap.ext >= 0 else 34.0)
+	if bag_open or build_open:
+		map_big = false
+	var radio := locator_radio_rect(float(vs.x))
+	if radio.has_area():
+		self.draw_supply_row(c, radio)
 	# top centre: generator + doors (under the large map, which takes the middle of the screen)
 	var cx = vs.x / 2
 	if not map_big:
@@ -1249,12 +1921,14 @@ func draw_hud() -> void:
 		self.panel(c, Rect2(8, y - 16, 150, 32))
 		c.draw_circle(Vector2(24, y), 12, INK)
 		c.draw_circle(Vector2(24, y), 10, col if p[5] == 0 else col.darkened(0.6))
-		self.text(c, Vector2(40, y - 3), Cs.s(p[0]) + (" (you)" if id == my_id else ""), 11, Color.WHITE)
+		self.text(c, Vector2(40, y - 3), Cs.s(p[0]), 11, Color.WHITE, 0, 110)
+		var team_role: String = GameSim.ROLES[p[1]] + (" · You" if id == my_id else "")
+		self.text(c, Vector2(40, y + 10), team_role, 9, col.lightened(0.28))
 		if p[5] == 0:
-			c.draw_rect(Rect2(40, y + 3, 110, 5), INK)
-			c.draw_rect(Rect2(40, y + 3, 110 * p[3] / p[4], 5), Color("3DBE5A"))
+			c.draw_rect(Rect2(108, y + 5, 42, 5), INK)
+			c.draw_rect(Rect2(108, y + 5, 42 * p[3] / p[4], 5), Color("3DBE5A"))
 		else:
-			self.text(c, Vector2(40, y + 11), "DOWN %ds" % [p[6]] if p[5] == 1 else "DEAD", 10, NEON_RED)
+			self.text(c, Vector2(108, y + 10), "DOWN %ds" % [p[6]] if p[5] == 1 else "DEAD", 8, NEON_RED, 0, 42)
 		y += 38
 	if me == null:
 		return
@@ -1267,12 +1941,13 @@ func draw_hud() -> void:
 	self.text(c, hp_c + Vector2(-40, 24), "/%d" % [me[4]], 10, Color(1, 1, 1, 0.7), 1, 80)
 	# beside it: the armour worn (no bag slot), then the bandages and healing flasks carried
 	self.draw_stat_slots(c, Vector2(vs), me)
-	self.text(c, Vector2(92, vs.y - 46), GameSim.ROLES[me[1]].to_upper(), 12, ROLE_COL[me[1]], 0, -1.0, true)
+	var role_name: String = GameSim.ROLES[me[1]].to_upper()
+	var role_w: float = font_title.get_string_size(role_name, HORIZONTAL_ALIGNMENT_LEFT, -1, roundi(12 * TITLE_SCALE)).x + 10
+	c.draw_rect(Rect2(90, vs.y - 60, role_w, 18), Color(0.04, 0.05, 0.07, 0.75))
+	self.text(c, Vector2(92, vs.y - 46), role_name, 12, ROLE_COL[me[1]], 0, -1.0, true)
 	if me[5] != 0:
 		self.text(c, Vector2(0, vs.y / 2 + 40), "DOWN  %ds" % [me[6]] if me[5] == 1 else "DEAD", 18, NEON_RED, 1, vs.x, true)
 	# top left: minimap (M shows it large); any open panel takes over from the large map
-	if bag_open or craft_open or build_open:
-		map_big = false
 	self.draw_minimap(c, vs, me)
 	# teammates and supplies, pinned to the screen edge when out of view, over the side panels
 	# (ui/gameplay/Main.TeamMarkers.cs)
@@ -1282,11 +1957,14 @@ func draw_hud() -> void:
 	if not map_big:
 		self.draw_hotbar(c, vs, me)
 		self.draw_interaction_hint(c, vs, me, ph)
-	self.draw_build_menu(c, vs, me)
+	self.draw_build_menu(c, vs, me, radio)
 	self.draw_bag(c, vs, me)
 	self.draw_hurt_flash(c, vs)
 	self.draw_result(c, vs)
 	self.draw_pause(c, vs)
+
+static func match_clock(seconds: int) -> String:
+	return "%d:%02d" % [floori(seconds / 60.0), seconds % 60]
 
 # red screen edges after a hit
 func draw_hurt_flash(c, vs) -> void:
@@ -1333,6 +2011,10 @@ func diamond(ci, center, r, col) -> void:
 
 # --- setup --------------------------------------------------------------
 func build_scene() -> void:
+	cam = Camera2D.new()
+	tint = CanvasModulate.new()
+	my_light = PointLight2D.new()
+	beacon = PointLight2D.new()
 	# sea
 	RenderingServer.set_default_clear_color(Color("0E1726"))
 	var env = Environment.new()
@@ -1415,6 +2097,32 @@ func build_scene() -> void:
 	scatter = geometry.scatter
 
 func build_ui() -> void:
+	menu_panel = PanelContainer.new()
+	menu = VBoxContainer.new()
+	name_edit = LineEdit.new()
+	role_opt = OptionButton.new()
+	status = Label.new()
+	play_btn = Button.new()
+	directory_controls = VBoxContainer.new()
+	create_btn = Button.new()
+	refresh_btn = Button.new()
+	cancel_btn = Button.new()
+	lobby_panel = PanelContainer.new()
+	lobby = VBoxContainer.new()
+	lobby_text = Label.new()
+	lobby_role = OptionButton.new()
+	mode_opt = OptionButton.new()
+	start_btn = Button.new()
+	ready_btn = Button.new()
+	bot_row = HBoxContainer.new()
+	hud = Control.new()
+	banner = Label.new()
+	front = Control.new()
+	lobby_hint = Label.new()
+	vote_panel = PanelContainer.new()
+	vote_title = Label.new()
+	vote_details = Label.new()
+	vote_warning = Label.new()
 	# variable fonts: a semi-bold weight reads better over the dark HUD and the busy ground
 	var wght: int = TextServerManager.get_primary_interface().name_to_tag("wght")
 	var ui_var = Cs.init(FontVariation.new(), {"base_font": load(FONT_UI)})
@@ -1472,12 +2180,20 @@ func build_ui() -> void:
 	menu.add_child(self.ui_label("CHOOSE YOUR ROLE", 10, Color("8499AC")))
 	menu.add_child(role_opt)
 	menu.add_child(self.role_card(role_opt))
-	var play_btn = self.ui_button("PLAY  >", true)
-	play_btn.pressed.connect(func():
-		var signal_args = []
-		start_local()
-	)
+	play_btn.text = "PLAY  >"
+	play_btn.size_flags_horizontal = 0
+	self.style_primary(play_btn)
+	play_btn.custom_minimum_size.y = 32
+	play_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	# Play asks the hosted directory for a room; Play Solo starts the offline crew with two bots
+	play_btn.pressed.connect(_open_directory)
 	menu.add_child(play_btn)
+	solo_btn = self.ui_button("PLAY SOLO")
+	solo_btn.size_flags_horizontal = 0
+	solo_btn.tooltip_text = "Start an offline crew with two AI teammates"
+	solo_btn.pressed.connect(start_solo)
+	menu.add_child(solo_btn)
+	self._build_directory_ui()
 	status.add_theme_font_size_override("font_size", 11)
 	status.add_theme_color_override("font_color", Color("F2B544"))
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1530,7 +2246,7 @@ func build_ui() -> void:
 		names.add_theme_constant_override("separation", 1)
 		names.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var pname = self.ui_label("Open crew slot", 13)
-		var meta = self.ui_label("Add a bot to fill this slot", 10, Color("8499AC"))
+		var meta = self.ui_label("", 10, Color("8499AC"))
 		names.add_child(pname)
 		names.add_child(meta)
 		row.add_child(names)
@@ -1570,7 +2286,17 @@ func build_ui() -> void:
 		bot_row.add_child(bb)
 		bot_buttons.append(bb)
 	setup.add_child(bot_row)
+	ready_btn.text = "Mark ready"
+	ready_btn.custom_minimum_size.y = 32
+	ready_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	ready_btn.visible = false
+	ready_btn.pressed.connect(func():
+		var signal_args = []
+		self.act("ready", my_id not in snap.get("room", {}).get("ready", []))
+	)
+	setup.add_child(ready_btn)
 	lobby_hint.add_theme_font_size_override("font_size", 11)
+	lobby_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	setup.add_child(lobby_hint)
 	self.style_primary(start_btn)
 	var component7 = start_btn.custom_minimum_size
@@ -1591,7 +2317,7 @@ func build_ui() -> void:
 	var leave = self.ui_button("<  LEAVE CREW")
 	leave.pressed.connect(func():
 		var signal_args = []
-		back_to_menu("Left the lobby")
+		self._back_to_menu("Left the room")
 	)
 	bottom.add_child(leave)
 	lobby.add_child(bottom)
@@ -1606,6 +2332,109 @@ func build_ui() -> void:
 	banner.add_theme_constant_override("outline_size", 5)
 	banner.add_theme_color_override("font_outline_color", INK)
 	root.add_child(banner)
+	self._build_timeout_ui(root)
+
+# Room browser under the Play button: three room rows plus Create / Refresh / Cancel.
+func _build_directory_ui() -> void:
+	directory_controls.add_theme_constant_override("separation", 6)
+	directory_controls.hide()
+	menu.add_child(directory_controls)
+	for i in 3:
+		var panel = PanelContainer.new()
+		panel.add_theme_stylebox_override("panel", self.ui_style(Color("152330"), Color("2C4050"), 1, 5))
+		panel.hide()
+		directory_controls.add_child(panel)
+		var line = HBoxContainer.new()
+		panel.add_child(line)
+		var labels = VBoxContainer.new()
+		labels.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(labels)
+		var heading = Label.new()
+		heading.add_theme_font_size_override("font_size", 15)
+		heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		var info = Label.new()
+		info.add_theme_font_size_override("font_size", 11)
+		info.add_theme_color_override("font_color", Color("A8B7C4"))
+		labels.add_child(heading)
+		labels.add_child(info)
+		var join = self.ui_button("Join")
+		line.add_child(join)
+		var row = {"id": "", "panel": panel, "heading": heading, "info": info, "join": join}
+		join.pressed.connect(func():
+			var room_id: String = row.id
+			if not room_id.is_empty():
+				self._request_room(room_id)
+		)
+		room_rows.append(row)
+	var actions = HBoxContainer.new()
+	directory_controls.add_child(actions)
+	create_btn.text = "Create room"
+	create_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	create_btn.custom_minimum_size.y = 32
+	create_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	self.style_primary(create_btn)
+	create_btn.pressed.connect(func():
+		var signal_args = []
+		self._request_room()
+	)
+	actions.add_child(create_btn)
+	refresh_btn.text = "Refresh"
+	refresh_btn.custom_minimum_size.y = 32
+	refresh_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	refresh_btn.pressed.connect(func():
+		if directory.state != LobbyClient.State.ONLINE:
+			self._open_directory()
+		else:
+			self._set_notice("")
+			directory.refresh()
+	)
+	actions.add_child(refresh_btn)
+	cancel_btn.text = "Cancel"
+	cancel_btn.custom_minimum_size.y = 32
+	cancel_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	cancel_btn.pressed.connect(func():
+		if connection == Connection.DIRECTORY:
+			directory_open = false
+			directory.close()
+			self._set_notice("")
+		else:
+			self._back_to_menu("Join cancelled")
+	)
+	actions.add_child(cancel_btn)
+	directory_controls.hide()
+
+
+# Departure-vote overlay: the crew decides whether to continue, and then whether to fill the seat.
+func _build_timeout_ui(root: Control) -> void:
+	vote_panel.custom_minimum_size.x = 330
+	vote_panel.add_theme_stylebox_override("panel", self.ui_style(Color("0D1823"), GOLD, 1, 16))
+	vote_panel.hide()
+	root.add_child(vote_panel)
+	var content = VBoxContainer.new()
+	content.add_theme_constant_override("separation", 9)
+	vote_panel.add_child(content)
+	vote_title.text = ""
+	vote_title.add_theme_font_size_override("font_size", 28)
+	vote_title.add_theme_color_override("font_color", GOLD)
+	vote_title.add_theme_font_override("font", font_title)
+	vote_details.add_theme_font_size_override("font_size", 14)
+	vote_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vote_warning.text = "No Engineer remains in the crew."
+	vote_warning.add_theme_font_size_override("font_size", 13)
+	vote_warning.add_theme_color_override("font_color", GOLD)
+	for label in [vote_title, vote_details, vote_warning]:
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		content.add_child(label)
+	var choices = HBoxContainer.new()
+	content.add_child(choices)
+	for yes in [true, false]:
+		var button = self.ui_button("")
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.pressed.connect(func():
+			self._cast_timeout_vote(yes)
+		)
+		choices.add_child(button)
+		vote_buttons.append(button)
 
 func theme() -> Variant:
 	var th = Theme.new()
@@ -1676,10 +2505,15 @@ func style_primary(button) -> void:
 func portrait(role) -> Variant:
 	if portraits.has(role):
 		return portraits[role]
+	if cinfo.is_empty():
+		cinfo = JSON.parse_string(FileAccess.get_file_as_string(CHARS + "chars.json"))
+	var skin: String = ROLE_SKIN[role]
+	if not csheet.has(skin):
+		csheet[skin] = load(CHARS + skin + ".png")
 	var atlas = AtlasTexture.new()
-	atlas.atlas = csheet[ROLE_SKIN[role]]
+	atlas.atlas = csheet[skin]
 	# first idle frame, facing the camera: the body in the middle of its sheet cell (row 1)
-	var c = cinfo.chars[ROLE_SKIN[role]]
+	var c = cinfo.chars[skin]
 	var cell: float = float(c.size)
 	var body: float = float(c.get("body", c.size))
 	var pad: float = (cell - body) / 2.0
@@ -1788,10 +2622,23 @@ func draw_frontend() -> void:
 		self.text(c, Vector2(40, 240), "DAWN", 76, GOLD, 0, -1, true)
 
 func get_player_name() -> Variant:
-	return name_edit.text.strip_edges() if name_edit.text.strip_edges() != "" else "Player"
+	return name_edit.text.strip_edges() if name_edit and name_edit.text.strip_edges() != "" else "Player"
 
 func key(k) -> Variant:
 	return 1.0 if Input.is_physical_key_pressed(k) else 0.0
+
+# underscore spellings the test harnesses and subclasses override or call
+func _name() -> String:
+	return str(self.get_player_name())
+
+func _key(k: Key) -> float:
+	return float(self.key(k))
+
+func _build_ui() -> void:
+	self.build_ui()
+
+func _capture_shot(path: String) -> void:
+	self.capture_shot(path)
 
 func doors_open() -> Variant:
 	var night: bool = snap.get("ph", "") == "night"
@@ -3397,7 +4244,7 @@ func node_colliders(records) -> Variant:
 	var i: int = 0
 	while i < records.size():
 		var record = records[i]
-		if i < harvest_collider_sources.size() and is_same(harvest_collider_sources[i], record):
+		if i < harvest_collider_sources.size() and harvest_collider_sources[i] == record:
 			i += 1
 			continue
 		if i < harvest_collider_sources.size():
@@ -4358,12 +5205,15 @@ static func draw_component_icon(c, kind: int, at: Vector2, scale: float) -> void
 static func _draw_component_icon_box(x: float, y: float, w: float, h: float, hex_, at, c, scale) -> void:
 	c.draw_rect(Rect2(at + Vector2(x, y) * scale, Vector2(w, h) * scale), Color(hex_))
 
-func draw_supply_row(c, right: float, y: float) -> void:
-	var rescue = snap.get("rescue", null)
-	if rescue == null:
-		return
+func locator_radio_rect(width: float) -> Rect2:
+	if snap.get("rescue") == null or map_big or snap.get("ph") == "result":
+		return Rect2()
+	var top := 62.0 if snap.ext >= 0 else 46.0
+	return Rect2(width - 244, top, 232, 66)
+
+func draw_supply_row(c, box_: Rect2) -> void:
+	var rescue = snap.rescue
 	var built: bool = rescue[1]
-	var box_ = Rect2(right - 232, y + 12, 232, 66)
 	var cw = c
 	c.draw_rect(box_, ep("192027"))
 	c.draw_rect(box_, SUPPLY_COL, false, 1)
@@ -4408,7 +5258,8 @@ var ground_rid = RID()
 func fill_static(pts, col: Color, textured: bool = true) -> void:
 	var f = fills.get(pts, null)
 	if not fills.has(pts):
-		f = Cs.init(Fill.new(), {"idx": Geometry2D.triangulate_polygon(pts), "uv": pts.map(func(p): return p / 256.0)})
+		var uv := PackedVector2Array(Array(pts).map(func(p): return p / 256.0))
+		f = Cs.init(Fill.new(), {"idx": Geometry2D.triangulate_polygon(pts), "uv": uv})
 		fills[pts] = f
 	if f.idx.size() == 0:
 		# not a simple polygon: leave it to Godot as before
@@ -4807,10 +5658,11 @@ func draw_build_preview() -> void:
 	var half: Vector2 = Vector2(0.5 * T, 1.5 * T) if build_vert else Vector2(1.5 * T, 0.5 * T)
 	draw_rect(Rect2(spot - half, half * 2), col)
 
-func draw_build_menu(c, vs, me) -> void:
+func draw_build_menu(c, vs, me, radio: Rect2) -> void:
 	if not build_open:
 		return
-	var box_: Rect2 = Rect2(vs.x - 330, 98, 320, 112)
+	var top := radio.end.y + 6.0 if radio.has_area() else 66.0
+	var box_: Rect2 = Rect2(vs.x - 330, top, 320, 112)
 	self.panel(c, box_)
 	self.text(c, box_.position + Vector2(10, 16), "BUILD", 10, GOLD, 0, -1.0, true)
 	var unlock: int = snap.get("unlock", 0)
@@ -4988,7 +5840,7 @@ func craft_block(me, i: int) -> Variant:
 	if radio != null and float(radio[2]) > 0 and Cs.s(me[22]) == "craft" and int(me[26]) < 0:
 		return "Release E to stop assembling the radio first"
 	if tier != 3 and tier > snap.get("unlock", 0):
-		return "Unlocks after night 1" if tier == 1 else "Unlocks after the first boss"
+		return craft_unlock_hint(tier)
 	if r[5] and me[1] != 2:
 		return "Only an Engineer can do this"
 	if GameSim.kind_of(id) == "armour" and GameSim.ARMOUR_ITEMS.find(id) <= int(me[9]):
@@ -5030,10 +5882,14 @@ func draw_craft_panel(c, vs) -> void:
 	var lw: float = self.craft_left_w(p)
 	for t in range(3):
 		var tab: Rect2 = craft_tier_button(v, t)
-		var open: bool = t == 3 or t <= snap.get("unlock", 0)
+		var open: bool = t <= snap.get("unlock", 0)
 		c.draw_rect(tab, Color(0.35, 0.29, 0.14, 0.95) if craft_tier == t else Color(0.08, 0.09, 0.12, 0.9))
 		c.draw_rect(tab, GOLD if craft_tier == t else Color(1, 1, 1, 0.2), false, 1.0)
-		self.text(c, Vector2(tab.position.x, tab.position.y + 18), ("BASIC" if t == 0 else "STONE" if t == 1 else "TITANIUM") + ("" if open else " [locked]"), 11, GOLD if open else Color.GRAY, 1, tab.size.x, true)
+		var tier_label: String = ["BASIC", "STONE", "TITANIUM"][t]
+		self.text(c, tab.position + Vector2(0, 18 if open else 11), tier_label, 10, GOLD if open else Color.LIGHT_GRAY, 1, tab.size.x, true)
+		if not open:
+			self.text(c, tab.position + Vector2(0, 22), craft_unlock_hint(t), 8, Color.LIGHT_GRAY, 1, tab.size.x)
+	self.text(c, p.position + Vector2(0, 28), "C / Esc: close", 11, Color.LIGHT_GRAY, 2, p.size.x - 20)
 	var busy: int = int(me[26])
 	for i in range(GameSim.RECIPES.size()):
 		if int(GameSim.RECIPES[i][2]) == craft_tier:
@@ -5052,6 +5908,9 @@ func draw_craft_panel(c, vs) -> void:
 		bx += 108
 	c.draw_line(Vector2(p.position.x + 20 + lw + 12, p.position.y + HEAD_H), Vector2(p.position.x + 20 + lw + 12, p.end.y - 14), Color(1, 1, 1, 0.12), 1.0)
 	self.draw_craft_detail(c, me, v, self.craft_detail(p), mouse, busy)
+
+static func craft_unlock_hint(tier: int) -> String:
+	return "Clear Night 1" if tier == 1 else "Defeat first boss"
 
 func draw_craft_card(c, me, i: int, card: Rect2, mouse: Vector2, busy: int) -> void:
 	var r = GameSim.RECIPES[i]
@@ -5450,12 +6309,17 @@ func draw_stat_slots(c, vs: Vector2, me) -> void:
 		if n <= 0:
 			c.draw_rect(Rect2(x + 1, y + 1, 34, 24), Color(0.08, 0.07, 0.1, 0.6))
 		self.text(cw, Vector2(x + 18, y + 23), Cs.s(n), 10, Color.WHITE if n > 0 else Color(1, 1, 1, 0.45), 2, 16)
+		if id == "bandage":
+			self.text(cw, Vector2(x, y + 36), "Q", 9, Color.LIGHT_GRAY, 1, 36)
 		x += 40
 	if me[1] == 1:
-		# the Healer's own flasks (not an item)
 		_draw_stat_slots_box(36, me[10] > 0, c, x, y)
-		self.hex(cw, Vector2(x + 18, y + 13), 9, Color("3DBE5A"))
-		self.text(cw, Vector2(x, y + 17), "+%d" % [me[10]], 10, Color.WHITE, 1, 36)
+		c.draw_rect(Rect2(x + 1, y + 1, 34, 24), Color("3DBE5A", 0.22) if me[10] > 0 else Color(0.05, 0.1, 0.07, 0.6))
+		self.hex(cw, Vector2(x + 13, y + 13), 8, Color("3DBE5A"))
+		self.text(cw, Vector2(x + 20, y + 17), "+%d" % [me[10]], 10, Color.WHITE if me[10] > 0 else Color(1, 1, 1, 0.45), 0, -1.0)
+		var selected = me[7][int(me[25])]
+		var flask_cue := "Role" if selected != null and GameSim.is_tactical_use(selected[0]) else "RMB"
+		self.text(cw, Vector2(x, y + 36), flask_cue, 9, Color.LIGHT_GRAY, 1, 36)
 
 # local function Box of the method above
 func _draw_stat_slots_box(w: float, lit: bool, c, x, y) -> void:
@@ -5514,7 +6378,9 @@ func draw_slot(c, r: Rect2, s, selected: bool, key_) -> void:
 	self.draw_item_icon(c, s[0], r.get_center(), 2.0)
 	if s[1] > 1:
 		self.text(c, Vector2(r.position.x, r.end.y - 3), Cs.s(s[1]), 11, Color.WHITE, 2, r.size.x - 3, true)
-	if GameSim.is_bow(s):
+	if Cs.s(s[0]) == "starter_bow":
+		self.text(c, r.position + Vector2(0, 12), "∞", 13, Color(0.6, 1.0, 0.8), 2, r.size.x - 4)
+	elif GameSim.is_bow(s):
 		# the arrows loaded in the bow: a small arrow and the count, red when it is empty
 		var n: int = GameSim.loaded(s)
 		self.draw_item_icon(c, "arrow", r.end - Vector2(30, 8), 1.0)
@@ -5529,7 +6395,9 @@ func draw_hotbar(c, vs, me) -> void:
 		self.draw_slot(c, Rect2(x0 + i * (SLOT + SLOT_GAP), y0, SLOT, SLOT), me[7][i], i == int(me[25]), Cs.s(i + 1))
 	var selected = me[7][int(me[25])]
 	if selected != null and GameSim.is_tactical_use(Cs.s(selected[0])):
-		self.text(c, Vector2(0, y0 - 8), GameSim.item_name(selected[0]), 11, GOLD, 1, vs.x)
+		self.text(c, Vector2(0, y0 - 8), "%s  ·  LMB / RMB: use" % GameSim.item_name(selected[0]), 11, GOLD, 1, vs.x)
+	elif me[8] == "fists":
+		self.text(c, Vector2(0, y0 - 8), "Bare hands  ·  LMB: punch", 11, Color.LIGHT_GRAY, 1, vs.x)
 	if me.size() > 30 and me[30]:
 		self.text(c, Vector2(0, y0 - 42), "HASTE +20%", 11, Color("F0C76B"), 1, vs.x)
 	if me.size() > 31 and float(me[31]) > 0:
@@ -5581,8 +6449,12 @@ func draw_bag(c, vs, me) -> void:
 	c.draw_rect(frame_, Color("10151C"))
 	c.draw_rect(frame_, GOLD, false, 1.5)
 	self.text(c, all.position + Vector2(0, -14), "YOUR BAG", 11, GOLD, 0, -1.0, true)
-	self.text(c, Vector2(frame_.position.x, all.end.y + 28), "Drag items to take / store   |   Tab close", 10, Color(1, 1, 1, 0.6), 1, frame_.size.x)
-	if slots.size() > GameSim.INV_SLOTS:
+	var with_chest: bool = slots.size() > GameSim.INV_SLOTS
+	var foot_txt := "Drag to rearrange  ·  G: give or drop  ·  Tab: close"
+	if with_chest:
+		foot_txt = "Drag between bag and %s  ·  Tab: close" % ("island chest" if bag_exploration_chest >= 0 else "base storage")
+	self.text(c, Vector2(frame_.position.x, all.end.y + 28), foot_txt, 10, Color(1, 1, 1, 0.6), 1, frame_.size.x)
+	if with_chest:
 		var first: Rect2 = Rect2(slots[GameSim.INV_SLOTS][2])
 		self.text(c, first.position + Vector2(0, -14), "ISLAND CHEST (8 slots)" if bag_exploration_chest >= 0 else "BASE STORAGE (shared)", 11, GOLD, 0, -1.0, true)
 	var sto = exploration_chest_slots() if bag_exploration_chest >= 0 else snap.get("sto", [])
@@ -5627,14 +6499,18 @@ func inventory_mouse(ev) -> bool:
 # ---- ui/gameplay/Main.Minimap.cs
 # Owner: Mai Thien Ngon. Minimap (top left) so players do not get lost on the island: it shows the part of the
 # island around you, and M shows the whole island large. Each landmark is a dot where its structure stands
-# (WorldGeometry.LmAt), named in black on the large map, the labels kept apart from each other.
-# The ground (sea and shallows, beach, grass, safe zone, woods, hills, pond, swamp, concrete) is drawn once into a
-# pixel image; landmark dots, towers, doors, pads, teammates, you and the camera view are drawn on top
-# every frame. Walking into a landmark's area shows its name at the top of the screen.
+# (WorldGeometry.LmAt), with high-contrast labels kept apart on the large map.
+# The ground (sea and shallows, beach, grass, safe zone, woods, hills, pond, swamp, concrete) ships as one image,
+# baked offline by tools/BakeIslandMap.tscn from the same geometry (src/world/island-map-texture.gd); landmark
+# dots, towers, doors, pads, teammates, you and the camera view are drawn on top every frame. Nothing paints
+# terrain here: baking it on the first HUD frame froze match joins for about 2.8 s.
+# Walking into a landmark's area shows its name at the top of the screen.
 # Enemies are not shown: the GDD only shows what players can see (section 6.1).
 const MAP_PX: int = 120
 # the ground image has twice the pixels, so the large map stays sharp
-const MAP_TEX: int = 360
+const MAP_TEX: int = IslandMapTexture.SIZE
+# the baked terrain both map sizes draw, imported with the client rather than baked on the first HUD frame
+const MAP_TEXTURE: Texture2D = preload("res://art/maps/island_map.png")
 var map_big = false
 # the terrain image, drawn with hard pixels on the linearly filtered HUD
 var map_tex
@@ -5643,10 +6519,11 @@ var here_now
 var here_since: float = -99.0
 const MAP_INK: Color = Color("141210")
 const MAP_HALO: Color = Color(0.96, 0.93, 0.84, 0.75)
+const MAP_LABEL: Color = Color(0.98, 0.96, 0.88)
 
-# world half-width covered by the map: the island plus a strip of sea
+# world half-width covered by the map: the island plus a strip of sea (the painter's own reach)
 static func map_reach() -> float:
-	return 82.0 * IslandMap.SCALE * float(T)
+	return IslandMapTexture.reach()
 # world half-width the small map shows round you
 const MINI_VIEW: float = 41.0
 
@@ -5661,79 +6538,9 @@ static func kind_colour(kind) -> Color:
 	return Color("F2C27D") if kind == "base" or kind == "titanium" else Color("A8D18A") if kind == "wood" else Color("B3E0A3") if kind == "herb" else Color("E8D6AD") if kind == "stone" else Color("DEADD6") if kind == "swamp" else Color("9BD1D1")
 
 func build_map_texture() -> void:
-	var im = Image.create_empty(MAP_TEX, MAP_TEX, false, Image.FORMAT_RGBA8)
-	var reach: float = map_reach()
-	var per: float = 2 * reach / MAP_TEX
-	var half: Vector2 = Vector2(GameSim.HALF)
-	var safe: float = float(GameSim.SAFE_D)
-	var tile: float = float(T)
-	var sc: float = IslandMap.SCALE
-	var deep: Color = Color("163346")
-	var sand: Color = Color("CDB688")
-	var shallow = [Color("1E4256"), Color("27546A"), Color("33707F")]
-	var outer: Color = Color("5A6F3A")
-	var inner: Color = Color("6E8548")
-	var woods: Color = Color("4C6230")
-	var floor_: Color = Color("4F4B42")
-	var wall_: Color = Color("CFC5AC")
-	var terrain = geometry
-	var shade_box = IslandMap.shade.map(func(s): return bounds(s, 0))
-	var ground_mask = LandmarkGroundMask.new(terrain, Rect2(Vector2.ONE * -reach, Vector2.ONE * (2 * reach)), 3)
-	for y in range(MAP_TEX):
-		for x in range(MAP_TEX):
-			var p = Vector2((x + 0.5) * per - reach, (y + 0.5) * per - reach)
-			var d: float = IslandMap.depth(p)
-			var col: Color = Color(0, 0, 0, 0)
-			if d < 0:
-				col = shallow[2] if d > -2 * sc * tile else shallow[1] if d > -5 * sc * tile else shallow[0] if d > -9 * sc * tile else deep
-			elif not IslandMap.on_grass(p):
-				col = sand
-			elif absf(p.x) < half.x and absf(p.y) < half.y:
-				col = wall_ if absf(p.x) > half.x - per or absf(p.y) > half.y - per else floor_
-			else:
-				col = inner if float(WorldGeometry.wall_dist(p)) < safe else outer
-				for i in range(IslandMap.shade.size()):
-					if shade_box[i].has_point(p) and IslandMap.in_polygon(IslandMap.shade[i], p):
-						col = col.lerp(woods, 0.6)
-				for h in IslandMap.hills:
-					for k in range(h.rings.size()):
-						if p.distance_to(h.top) < 14 * sc * tile and IslandMap.in_polygon(h.rings[k], p):
-							col = Color("6E8048").lerp(Color("A49C7E"), float(k) / maxi(1, h.rings.size() - 1))
-				if p.distance_to(terrain.swamp_centre) < terrain.swamp_r * 0.85:
-					col = Color("55583A")
-				for pd in terrain.ponds:
-					if IslandMap.in_polygon(pd.edge, p):
-						col = Color("3B6A86")
-			if d >= 0:
-				for soil in WorldGeometry.landmark_soils:
-					if not terrain.lm_at.has(soil.id):
-						continue
-					var coverage: float = WorldGeometry.soil_coverage(soil, p - terrain.soil_centre(soil))
-					if coverage > 0 and ground_mask.can_paint(p, 3, true, false):
-						col = col.lerp(terrain.cave_ground_colour(p) if soil.id == 16 else Color(soil.hex), coverage)
-			# the rivers, and their bridges across them
-			if d >= 0 and IslandMap.in_river(p):
-				col = Color("9C7A4E") if IslandMap.on_bridge(p) else shallow[2]
-			elif d >= 0 and IslandMap.in_river(p, IslandMap.RIVER_BANK):
-				col = Color("6B6A45")
-			im.set_pixel(x, y, col)
-	for _it1 in terrain.floors:
-		var f = _it1[0]
-		var surface: Color = Color("A9A79C")
-		for site in terrain.lookouts.values():
-			if site.deck == f:
-				surface = Color("B4B69A" if site.id == 12 else "A8B9B0")
-		_build_map_texture_fill(f, surface, im, per, reach)
-	for d in IslandMap.docks:
-		_build_map_texture_fill(d, Color("8C7150"), im, per, reach)
-	map_tex = Cs.init(CanvasTexture.new(), {"diffuse_texture": ImageTexture.create_from_image(im), "texture_filter": CanvasItem.TEXTURE_FILTER_NEAREST})
-
-# local function Fill of the method above
-func _build_map_texture_fill(f: Rect2, col: Color, im, per, reach) -> void:
-	for py in range(int((f.position.y + reach) / per), int((f.end.y + reach) / per) + 1):
-		for px_ in range(int((f.position.x + reach) / per), int((f.end.x + reach) / per) + 1):
-			if px_ >= 0 and py >= 0 and px_ < MAP_TEX and py < MAP_TEX:
-				im.set_pixel(px_, py, col)
+	# The terrain ships baked (art/maps/island_map.png, tools/BakeIslandMap.tscn) and only pixel data changes it.
+	# Loading it keeps the packaged image available on the first gameplay frame; nothing paints here.
+	map_tex = self.pixel(MAP_TEXTURE)
 
 func map_rect(vs) -> Rect2:
 	if map_big:
@@ -5744,9 +6551,11 @@ func map_rect(vs) -> Rect2:
 	return Rect2(10, 10, MAP_PX, MAP_PX)
 
 func draw_minimap(c, vs, me) -> void:
+	# landmark dots read the world's landmark centres; nothing to mark before the world exists
+	if geometry == null:
+		return
+	# the terrain image is packaged, so both map sizes work on the first gameplay frame after a join
 	if map_tex == null:
-		if deco.size() == 0:
-			return
 		self.build_map_texture()
 	var ci = c
 	var r: Rect2 = self.map_rect(vs)
@@ -5763,13 +6572,11 @@ func draw_minimap(c, vs, me) -> void:
 	var texel: float = MAP_TEX / (2 * reach)
 	var src = Rect2((focus - Vector2.ONE * view + Vector2.ONE * reach) * texel, Vector2.ONE * (2 * view * texel))
 	c.draw_texture_rect_region(map_tex, r, src)
-	var w = geometry
 	if big:
-		for _it1 in IslandMap.bays:
-			var name = _it1[0]
-			var pos = _it1[1]
-			if inside.has_point(_draw_minimap_to(pos, focus, mid, scale)):
-				self.text(c, _draw_minimap_to(pos, focus, mid, scale) + Vector2(-50, 4), name.to_upper(), 9, Color.BLACK, 1, 100)
+		for bay in IslandMap.bays:
+			var bay_at := _draw_minimap_to(bay[1], focus, mid, scale)
+			if inside.has_point(bay_at):
+				self.text(c, bay_at + Vector2(-50, 4), bay[0].to_upper(), 9, MAP_LABEL, 1, 100)
 	# camera view
 	var ct = get_viewport().get_canvas_transform()
 	var screen: Vector2 = get_viewport_rect().size
@@ -5909,10 +6716,10 @@ func draw_landmark_dots(ci, inside: Rect2, to, big: bool) -> void:
 			label_plan.append([p, best, name])
 	for _it4 in label_plan:
 		var box_ = _it4[1]
-		var name = _it4[2]
+		var label = _it4[2]
 		var base: Vector2 = Vector2(box_.position.x + 2, box_.position.y + f.get_ascent(size))
-		ci.draw_string_outline(f, base, name, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 1, Color.BLACK)
-		ci.draw_string(f, base, name, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color.BLACK)
+		ci.draw_string_outline(f, base, label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 1, Color.BLACK)
+		ci.draw_string(f, base, label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, MAP_LABEL)
 
 # the name of the landmark you just walked into, for a few seconds under the radio line
 func draw_here_name(c, vs) -> void:
@@ -6050,6 +6857,32 @@ func draw_team_markers(c, ct: Transform2D, vs: Vector2) -> void:
 # markers already placed this frame, so two never sit on top of each other
 var placed = []
 
+# The HUD draws these labels without world tint and keeps the world renderer's visibility checks.
+func draw_overhead_names(c, ct: Transform2D, vs: Vector2) -> void:
+	var screen := Rect2(Vector2.ZERO, vs).grow(16)
+	for id in snap.ps:
+		var p = snap.ps[id]
+		var foot: Vector2 = Vector2(local_pos if id == my_id else shown_p.get(id, p[2]))
+		if self.hidden_in_base(foot) or hidden_outside_interior(foot):
+			continue
+		var state: int = int(p[5])
+		var head_top: Vector2 = foot - Vector2(0, (10.0 if state != 0 else CHAR_H) + 2)
+		var at: Vector2 = ct * head_top
+		if not screen.has_point(at):
+			continue
+		var label: String = Cs.s(p[0]) + ("  DOWN %d" % [p[6]] if state == 1 else "  DEAD" if state == 2 else "")
+		self.text(c, at + Vector2(-70, -6), label, 10, NEON_RED if state != 0 else Color.WHITE, 1, 140)
+		if id != my_id and state != 2:
+			c.draw_rect(Rect2(at - Vector2(25, 3), Vector2(50, 6)), INK)
+			c.draw_rect(Rect2(at - Vector2(24, 2), Vector2(48 * clampf(p[3] / p[4], 0, 1), 4)), Color("3DBE5A"))
+		if id == my_id and state == 0 and GameSim.inside_base(foot):
+			# The south wall's raised top is drawn in front of our sprite from this side.
+			var south_wall: Rect2 = GameSim.walls([true, true, true])[0]
+			if foot.y >= south_wall.position.y - WALL_H:
+				var marker: Vector2 = ct * foot
+				c.draw_circle(marker, 5, Color(0.04, 0.05, 0.07, 0.75))
+				c.draw_arc(marker, 4, 0, TAU, 16, ROLE_COL[p[1]].lightened(0.32), 1.5, true)
+
 # slides an edge marker along its edge until it is clear of the others
 func spread(at: Vector2, edge: Rect2) -> Vector2:
 	var upright: bool = absf(at.x - edge.position.x) < 1.0 or absf(at.x - edge.end.x) < 1.0
@@ -6083,7 +6916,7 @@ func dead_cross(c, at: Vector2) -> void:
 # Owner: Mai Thien Ngon. Pause overlay (Esc, section 6.3) and the result screen (section 2.5).
 # A solo match pauses while the overlay is open; a network match will keep running (FTR-04).
 var paused = false
-static var CONTROLS = ["WASD move   mouse aim   LMB attack (hold)", "E (hold) gather, repair, revive, pick up", "1-4 / wheel hotbar   Tab inventory   G give / drop", "Q bandage   RMB flask (Healer)   C workbench", "B build (Engineer)   F (hold) enter base at night", "V skip-day vote   M map   Ctrl + wheel zoom"]
+static var CONTROLS = ["WASD move   mouse aim   LMB attack (hold)", "E (hold) gather, repair, revive, pick up", "1-4 / wheel hotbar   Tab inventory   G give / drop", "Q bandage   RMB flask (Healer)   C workbench", "B build (Engineer)   T tower   R turn wall", "F (hold) enter base at night   V vote   M map", "Ctrl + wheel zoom"]
 
 func pause_button(vs, i: int) -> Rect2:
 	return Rect2(vs.x / 2 - 110, vs.y / 2 + 40 + i * 46, 220, 36)
@@ -6128,6 +6961,10 @@ func escape_key() -> void:
 		self.close_build()
 		drag_from = null
 		return
+	# in a networked room Esc leaves the room; solo play opens the pause overlay
+	if multiplayer.multiplayer_peer != null:
+		_back_to_menu("Left the room")
+		return
 	if snap.get("ph", "") == "result":
 		return
 	paused = not paused
@@ -6136,16 +6973,31 @@ func escape_key() -> void:
 func result_button(vs) -> Rect2:
 	return Rect2(vs.x / 2 - 110, vs.y / 2 + 150, 220, 38)
 
-func draw_result(c, vs) -> void:
+func result_without_winner() -> bool:
+	var result = snap.get("result")
+	return result is String and result == "no_winner"
+
+# Solo rooms carry result as [win, cause, night]; a managed room carries "won"/"lost"/"no_winner" and the
+# same triple in result_info.
+func result_triple() -> Variant:
 	var r = snap.get("result", null)
+	if r is Array and r.size() >= 3:
+		return r
+	if r in ["won", "lost", "no_winner"]:
+		return snap.get("result_info", null)
+	return null
+
+func draw_result(c, vs) -> void:
+	var r = self.result_triple()
 	if snap.get("ph", "") != "result" or r == null:
 		return
 	var win: bool = r[0]
 	c.draw_rect(Rect2(0, 0, vs.x, vs.y), Color(0, 0, 0, 0.6))
 	var box_: Rect2 = Rect2(vs.x / 2 - 300, vs.y / 2 - 200, 600, 410)
 	self.panel(c, box_)
-	self.text(c, Vector2(box_.position.x, box_.position.y + 44), "MISSION COMPLETE" if win else "BEACON LOST", 32, GOLD if win else NEON_RED, 1, box_.size.x, true)
-	self.text(c, Vector2(box_.position.x, box_.position.y + 72), r[1], 14, Color.WHITE, 1, box_.size.x)
+	var neutral := result_without_winner()
+	self.text(c, Vector2(box_.position.x, box_.position.y + 44), "MATCH ENDED" if neutral else ("MISSION COMPLETE" if win else "BEACON LOST"), 32, GOLD if win and not neutral else NEON_RED, 1, box_.size.x, true)
+	self.text(c, Vector2(box_.position.x, box_.position.y + 72), Cs.s(r[1]), 14, Color.WHITE, 1, box_.size.x)
 	self.text(c, Vector2(box_.position.x, box_.position.y + 92), "Night reached: %d / 5" % [r[2]], 12, Color(1, 1, 1, 0.7), 1, box_.size.x)
 	var cols = [["PLAYER", 0.0], ["ROLE", 190.0], ["KILLS", 290.0], ["REVIVES", 360.0], ["DAMAGE", 440.0], ["TAKEN", 515.0]]
 	var y: float = box_.position.y + 128
@@ -6157,8 +7009,10 @@ func draw_result(c, vs) -> void:
 		var vals = [p[0], GameSim.ROLES[p[1]], Cs.s(p[17]), Cs.s(p[28]), Cs.s(int(p[18])), Cs.s(int(p[29]))]
 		for i in range(6):
 			self.text(c, Vector2(box_.position.x + 24 + cols[i][1], y), vals[i], 12, ROLE_COL[p[1]] if i == 1 else Color.WHITE)
+	# a managed room returns to its lobby on its own after ten seconds
+	if snap.has("room"):
+		return
 	var b: Rect2 = self.result_button(vs)
-	var leader: bool = snap.get("leader", 0) == my_id
 	var mouse: Vector2 = Vector2(hud.get_local_mouse_position())
 	c.draw_rect(b, Color(0.95, 0.71, 0.27, 0.35) if b.has_point(mouse) else Color(1, 1, 1, 0.08))
 	c.draw_rect(b, GOLD, false, 1.5)
@@ -6167,6 +7021,8 @@ func draw_result(c, vs) -> void:
 func result_mouse(ev) -> bool:
 	if snap.get("ph", "") != "result" or ev.button_index != 1:
 		return false
+	if snap.has("room"):
+		return true
 	if ev.pressed and self.result_button(hud.size).has_point(Vector2(hud.get_local_mouse_position())):
 		self.act("lobby")
 	return true
