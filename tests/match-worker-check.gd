@@ -30,6 +30,7 @@ func _initialize() -> void:
 	_check_admission_networks()
 	_check_demo_bots()
 	check(_check_lobby_labels(), "lobby and result UI check reached its end")
+	_check_managed_gameplay_input()
 	_check_sim_action_guards()
 	_check_worker_actions()
 	_check_match()
@@ -474,6 +475,28 @@ func _check_lobby_labels() -> bool:
 		"managed vote results keep the neutral banner and result details")
 	client.free()
 	return true
+
+
+func _check_managed_gameplay_input() -> void:
+	var client := Main.new()
+	client.my_id = 2
+	client.snap = {"ps": {2: []}, "room": {}}
+	var shortcut := InputEventKey.new()
+	shortcut.physical_keycode = KEY_H
+	shortcut.pressed = true
+	for phase_and_state in [["lobby", "waiting"], ["result", "result"]]:
+		client.snap.ph = phase_and_state[0]
+		client.snap.room.state = phase_and_state[1]
+		client._unhandled_input(shortcut)
+		check(not client.gameplay_hud.help_open, "gameplay shortcuts are inactive in a managed " + phase_and_state[1] + " room")
+		client.gameplay_hud.help_open = false
+	client.snap.ph = "day"
+	client.snap.room = {"state": "timeout", "timeout": "continue"}
+	check(not client.chat_ui.available(), "managed departure votes suspend team chat input")
+	client.snap.room = {"state": "playing"}
+	client._unhandled_input(shortcut)
+	check(client.gameplay_hud.help_open and client.chat_ui.available(), "managed gameplay input resumes with play")
+	client.free()
 
 
 func _check_match() -> void:

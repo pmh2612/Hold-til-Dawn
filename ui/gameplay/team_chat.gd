@@ -134,7 +134,8 @@ func build_quick_panel() -> void:
 		grid.add_child(button)
 
 func available() -> bool:
-	return main.my_id != 0 and main.snap.get("ph", "") in ["day", "dusk", "night"] and main.snap.get("ps", {}).has(main.my_id)
+	return main.my_id != 0 and main.snap.get("ph", "") in ["day", "dusk", "night"] \
+		and main.snap.get("room", {}).get("state", "playing") == "playing" and main.snap.get("ps", {}).has(main.my_id)
 
 func can_open() -> bool:
 	return available() and not main.pause_menu.paused and not main.inventory.drop_prompt_open and not main.inventory.bag_open and not main.craft_open and not main.gameplay_hud.help_open and not main.minimap.map_big

@@ -187,7 +187,7 @@ func gameplay_key(code) -> void:
 					break
 		main.inventory.bag_at_chest = main.inventory.bag_open and main.inventory.at_storage_local(main.snap.ps.get(main.my_id))
 		main.inventory.drag_from = null
-	elif code == 4194340:
+	elif code == 4194340 and OS.is_debug_build():
 		main.act("skip")
 	else:
 		var n: int = int(code - 49)

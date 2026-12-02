@@ -856,7 +856,7 @@ func _unhandled_input(input_event) -> void:
 		if my_id != 0 and snap.has("ph"):
 			self.escape_key()
 			return
-	if my_id == 0 or not snap.has("ph") or not snap.get("room", {}).get("timeout", "").is_empty():
+	if my_id == 0 or not snap.has("ph") or snap.get("room", {}).get("state", "playing") != "playing":
 		return
 	if ev is InputEventKey and ev.pressed and not ev.echo:
 		if inventory.drop_prompt_key(ev):
