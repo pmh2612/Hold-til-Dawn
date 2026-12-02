@@ -1011,6 +1011,12 @@ static func stack_of(id) -> int:
 func take(p, id, n) -> bool:
 	return SimInventory.take(self, p, id, n)
 
+static func tactical_description(id) -> Variant:
+	return SimTacticalItems.tactical_description(id)
+
+func tick_pending_night_spawn() -> void:
+	SimNightSpawns.tick_pending_night_spawn(self)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
