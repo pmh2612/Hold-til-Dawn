@@ -622,6 +622,8 @@ static func foe(sim, p, post_) -> Variant:
 			ok = d <= SIGHT_DAY or e.get("target", 0) == p.id
 		else:
 			ok = d <= 2.5 * T or e.pos.distance_to(post_) <= LEASH or SimWorld.inside_base(e.pos)
+		if p.get("replacement", false):
+			ok = e.pos.distance_to(post_) <= 6.0 * T and not SimWorld.inside_base(e.pos, BODY) and SimWorld.wall_dist(e.pos) <= GameSim.SAFE_D
 		if ok and d < best_d and sim.line_clear(p.pos, e.pos):
 			best_d = d
 			best = e
