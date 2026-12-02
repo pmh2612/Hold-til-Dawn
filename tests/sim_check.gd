@@ -29,6 +29,34 @@ func _ready() -> void:
 	run_checks()
 	# catch (Exception error) dropped
 
+func check_day_vote_feedback() -> void:
+	var s := GameSim.new()
+	s.add_player(1, "Eng", 2)
+	s.add_player(2, "Scout", 0)
+	s.add_player(3, "Healer", 1)
+	s.action(1, "start", 0)
+	var snap: Dictionary = s.snapshot()
+	self.check(snap.ps.size() == 3 and snap.need == 2 and snap.voters.is_empty(), "three humans need two votes and start with an empty voter list")
+	s.action(1, "vote", 0)
+	snap = s.snapshot()
+	self.check(snap.votes == 1 and snap.voters == [1], "one vote appears in both the aggregate and the voter list")
+	s.action(1, "vote", 0)
+	snap = s.snapshot()
+	self.check(snap.votes == 0 and snap.voters.is_empty(), "pressing vote again withdraws it")
+	s.action(1, "vote", 0)
+	s.action(2, "vote", 0)
+	s.t = GameSim.DAY_MAX - GameSim.DAY_MIN + 0.05
+	s.tick(0.025)
+	self.check(s.phase == "day" and s.snapshot().voters == [1, 2], "two early votes wait for the configured day minimum")
+	s.tick(0.05)
+	self.check(s.phase == "dusk", "two votes skip the rest of the day after the minimum")
+	s.dawn()
+	self.check(s.snapshot().voters.is_empty(), "dawn clears the voter list")
+	s.action(1, "vote", 0)
+	s.action(2, "vote", 0)
+	s.mark_vacant(2)
+	self.check(GameSim.snapshot_for(s.snapshot(), 3).voters == [1], "a vacant player is removed from the shared voter list")
+
 func run_checks() -> void:
 	var arguments = OS.get_cmdline_user_args()
 	if arguments.has("--bosses-only"):
