@@ -127,6 +127,21 @@ static func choose_target(sim, p, task: String, candidates: Array, fallback: int
 	var chosen: int = sim.bot_decision_policy.call(sim, p, task, candidates, fallback)
 	return chosen if chosen in candidates else fallback
 
+static func replacement_post(sim, p) -> Vector2:
+	var active: Array = sim.active if not sim.active.is_empty() else [0]
+	var best: int = active[0]
+	var fewest := 6
+	for door in active:
+		var nearby := 0
+		for other in sim.players.values():
+			if other.id != p.id and other.state == 0 and other.pos.distance_to(GameSim.DOOR_POS[door]) <= 6.0 * T:
+				nearby += 1
+		if nearby < fewest:
+			fewest = nearby
+			best = door
+	best = choose_target(sim, p, "guard", active, best)
+	return GameSim.DOOR_POS[best] + GameSim.DOOR_DIR[best] * 2.0 * T
+
 static func tick(sim, dt) -> void:
 	var playing: bool = sim.phase in ["day", "dusk", "night"]
 	var rescuers: Dictionary = assign_rescuers(sim) if playing else {}
