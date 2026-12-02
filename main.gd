@@ -253,6 +253,14 @@ func _reservation_rejected(code: String) -> void:
 		"invalid_assignment": "Invalid room assignment",
 	}.get(code, "Room is no longer available")))
 
+func _worker_disconnected() -> void:
+	if solo:
+		return
+	if connection == Connection.CONNECTING:
+		_back_to_menu("Match worker disconnected during admission" if worker_linked else "Could not reach the match worker. UDP may be blocked.")
+	else:
+		_back_to_menu("Connection to the match worker lost")
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
