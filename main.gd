@@ -318,6 +318,15 @@ func _open_directory() -> void:
 		directory.open(directory_url)
 	_directory_ui()
 
+func _request_room(room_id := "") -> void:
+	if connection != Connection.DIRECTORY:
+		return
+	if not directory.request(room_id, _name(), role_opt.selected if role_opt else 2):
+		_set_notice("Room is no longer available" if not room_id.is_empty() else "")
+		return
+	connection = Connection.RESERVING
+	_set_notice("Reserving a seat…")
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
