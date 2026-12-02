@@ -698,33 +698,30 @@ func act(kind, arg = null) -> void:
 		c_action.rpc_id(1, kind, arg)
 
 func _physics_process(delta: float) -> void:
-	var dt = delta
-	# a solo match stops while the pause overlay is open
-	if sim and not pause_menu.paused:
-		var prev_map := {}
-		for id in sim.players:
-			prev_map[id] = Vector2(sim.players[id].pos)
-		if my_id != 0 and sim.players.has(my_id):
-			local_sim_prev = prev_map[my_id]
-		sim.tick(dt)
-		react_prev.clear()
-		react_curr.clear()
-		for id in sim.players:
-			var sp = sim.players[id]
-			if SimPlayers.is_reacting(sp):
-				react_prev[id] = prev_map.get(id, Vector2(sp.pos))
-				react_curr[id] = Vector2(sp.pos)
-		if my_id != 0 and sim.players.has(my_id):
-			local_sim_curr = Vector2(sim.players[my_id].pos)
-			if not local_sim_valid:
-				local_sim_prev = local_sim_curr
-			local_sim_valid = true
-		else:
-			local_sim_valid = false
-		frame += 1
-		# the renderer reads a snapshot 20 times per second, as a client would
-		if frame % 3 == 0:
-			self.on_snap(sim.snapshot())
+	var now := Time.get_ticks_msec()
+	if directory:
+		directory.tick(now)
+	if admission_deadline > 0 and now >= admission_deadline:
+		_back_to_menu("Room admission timed out" if worker_linked else "Could not reach the match worker. UDP may be blocked.")
+		return
+	if connection >= Connection.ADMITTED:
+		var packet_age := now - last_worker_packet
+		if packet_age >= WORKER_LIVE_MS or (packet_age < MatchWorker.ACTIVE_IDLE_MS and now - last_worker_ack >= WORKER_LIVE_MS):
+			_back_to_menu("Connection to the match worker lost")
+			return
+	if sim == null or not _track_local_step(delta, now):
+		return
+	frame += 1
+	if frame % 3 != 0:
+		return
+	var data: Dictionary = worker.snapshot(now) if worker else sim.snapshot()
+	if multiplayer.multiplayer_peer != null:
+		var public_wire := _snapshot_wire(data, 0)
+		for peer_id in (worker.admitted.keys() if worker else multiplayer.get_peers()):
+			if sim.players.has(peer_id):
+				s_snap.rpc_id(peer_id, _snapshot_wire(data, peer_id) if data.chests.has(peer_id) else public_wire)
+	if my_id == 1:
+		self._on_snap(GameSim.snapshot_for(data, 1))
 
 func move(dt) -> void:
 	var me = snap.ps.get(my_id)
