@@ -860,6 +860,12 @@ func night() -> void:
 func end(win, why) -> void:
 	SimPhases.end(self, win, why)
 
+func end_without_winner(why) -> void:
+	SimPhases.end_without_winner(self, why)
+
+func say(s) -> void:
+	SimPlayers.say(self, s)
+
 func to_lobby() -> void:
 	SimPhases.to_lobby(self)
 
