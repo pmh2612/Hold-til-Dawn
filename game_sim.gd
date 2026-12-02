@@ -330,19 +330,13 @@ func remove_character(id) -> void:
 	SimSupplies.sync_rescue_components(self)
 
 func remove_player(id) -> void:
-	var leaving = players.get(id, null)
+	var leaving = players.get(id)
 	if leaving != null:
-		SimSupplies.cancel_chest_unlock(self, leaving)
-		for part_id in COMPONENT_IDS:
-			if SimInventory.take(self, leaving, part_id, 1):
-				SimInventory.player_drop(self, leaving.pos, part_id, 1)
-	players.erase(id)
-	order.erase(id)
-	votes.erase(id)
-	if self.humans() == 0:
-		for b in players.keys():
-			players.erase(b)
-			order.erase(b)
+		_drop_leaver_inventory(leaving, false)
+	remove_character(id)
+	if not managed and humans() == 0:
+		for bot_id in players.keys():
+			remove_character(bot_id)
 		if phase != "lobby":
 			SimPhases.to_lobby(self)
 
