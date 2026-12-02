@@ -375,6 +375,17 @@ func c_admission_prove(proof: String) -> void:
 		var id := multiplayer.get_remote_sender_id()
 		s_admission_result.rpc_id(id, worker.admit(id, proof, Time.get_ticks_msec()))
 
+func _on_admission_challenge(room: String, generation: String, challenge: String) -> void:
+	if connection != Connection.CONNECTING or admission.is_empty():
+		return
+	if room != admission.room or generation != admission.generation or not MatchWorker.Protocol.is_hex(challenge, 32):
+		_back_to_menu("Invalid worker challenge")
+		return
+	var proof: PackedByteArray = MatchWorker.ticket_proof(admission.secret, room, generation, admission.ticket, my_id, admission.nonce, challenge)
+	admission.clear()
+	proof_sent = true
+	c_admission_prove.rpc_id(1, proof.hex_encode())
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
