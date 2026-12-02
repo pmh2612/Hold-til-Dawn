@@ -71,7 +71,7 @@ class Client extends "res://main.gd":
 		if input_times.has(worker_ack):
 			input_rtt.append(now - input_times[worker_ack])
 			input_times.erase(worker_ack)
-		if flasks_at > 0.0 and data.ps[my_id][10] < flask_count:
+		if flasks_at > 0.0 and InventoryUi.carried(data.ps[my_id], "healing_flask") < flask_count:
 			action_ms.append(now - flasks_at)
 			flasks_at = 0.0
 
