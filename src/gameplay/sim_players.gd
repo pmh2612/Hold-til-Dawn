@@ -679,6 +679,7 @@ static func interact(sim: GameSim, p, dt) -> void:
 			p.activity = "revive"
 			p.activity_target = q.pos
 			p.revive_p += dt / (10.0 if p.role == 1 else 20.0)
+			sim.rescue_progress.emit(p.id, q.id, p.revive_p)
 			if p.revive_p >= 1.0:
 				p.revive_p = 0.0
 				q.state = 0
@@ -697,6 +698,7 @@ static func interact(sim: GameSim, p, dt) -> void:
 				p.activity = "revive"
 				p.activity_target = q.pos
 				p.revive_p += dt / REVIVE_KIT_TIME
+				sim.rescue_progress.emit(p.id, q.id, p.revive_p)
 				if p.revive_p >= 1.0 and SimInventory.take(sim, p, "revive", 1):
 					# MEC-07: back where they fell, with 50% HP
 					p.revive_p = 0.0
@@ -709,7 +711,7 @@ static func interact(sim: GameSim, p, dt) -> void:
 				return
 	p.revive_p = 0.0
 	# Priority: locked chest WITH key comes first; in all other cases near a resource node, farm takes priority.
-	if SimSupplies.has_locked_chest_with_key(sim, p):
+	if not p.get("replacement", false) and SimSupplies.has_locked_chest_with_key(sim, p):
 		p.gathering = false
 		p.gather_acc = 0.0
 		if SimSupplies.try_loot_chest(sim, p, float(dt)):
@@ -728,7 +730,7 @@ static func interact(sim: GameSim, p, dt) -> void:
 		tick_gather(sim, p, float(dt))
 		return
 	# No farmable node in reach: open an already-unlocked chest or report missing chest key.
-	if SimSupplies.try_loot_chest(sim, p, float(dt)):
+	if not p.get("replacement", false) and SimSupplies.try_loot_chest(sim, p, float(dt)):
 		return
 	# nothing in reach
 	p.gathering = false
