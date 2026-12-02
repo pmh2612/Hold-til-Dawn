@@ -57,6 +57,33 @@ func check_day_vote_feedback() -> void:
 	s.mark_vacant(2)
 	self.check(GameSim.snapshot_for(s.snapshot(), 3).voters == [1], "a vacant player is removed from the shared voter list")
 
+func check_vacancy_inventory() -> void:
+	var s := GameSim.new()
+	s.managed = true
+	s.add_player(1, "Eng", 2)
+	s.add_player(2, "Scout", 0)
+	s.add_player(3, "Healer", 1)
+	s.start_match(37)
+	var leaver: Dictionary = s.players[2]
+	for part_id in GameSim.COMPONENT_IDS:
+		s.set_count(leaver, part_id, 1)
+	s.set_count(leaver, "herb", 9)
+	s.mark_vacant(2)
+	s.resolve_vacancy(2, true, true)
+	for part_id in GameSim.COMPONENT_IDS:
+		var found: Array = s.drops.filter(func(d): return d.item == part_id)
+		self.check(found.size() == 1 and int(found[0].n) == 1 and found[0].player
+			and found[0].pos == leaver.pos and s.count(leaver, part_id) == 0,
+			"replacement drops %s once at departure" % part_id)
+	self.check(leaver.bot and leaver.replacement and s.count(leaver, "herb") == 9 and s.leader() == 1,
+		"replacement keeps ordinary inventory and cannot lead")
+	var removed: Dictionary = s.players[3]
+	s.set_count(removed, "wood", 4)
+	s.mark_vacant(3)
+	s.resolve_vacancy(3, false, true)
+	self.check(not s.players.has(3) and s.drops.any(func(d): return d.item == "wood" and int(d.n) == 4 and d.player and d.pos == removed.pos),
+		"removal drops inventory through the player pickup path")
+
 func run_checks() -> void:
 	var arguments = OS.get_cmdline_user_args()
 	if arguments.has("--bosses-only"):
