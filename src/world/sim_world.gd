@@ -220,6 +220,25 @@ static func push_out(pos, margin) -> Variant:
 static func pad_pos(i) -> Variant:
 	return GameSim.DOOR_POS[i] + GameSim.DOOR_DIR[i] * PAD_DIST
 
+static func titanium_spot_valid(sim: GameSim, p: Vector2, site: int = -1, centre: Vector2 = Vector2.ZERO) -> bool:
+	var geometry: WorldGeometry = sim.world
+	var distance: float = wall_dist(p)
+	if distance < SAFE_D + 3 * T or (site < 0 and distance > ISLAND - 2 * T):
+		return false
+	if not IslandMap.on_grass(p, 1.5 * T) or in_door_lane(p) or SimPhases.near_pad(sim, p):
+		return false
+	if geometry.in_expedition_aisle(p) or geometry.in_compound_passage(p) or geometry.in_lookout_passage(p) or IslandMap.in_bridge_approach(p, T):
+		return false
+	if site in [5, 7]:
+		var soil = Cs.first_or_default(WorldGeometry.landmark_soils, func(s): return s.id == site)
+		if WorldLandmarkDetails.soil_coverage(soil, p - centre) < 0.95:
+			return false
+	if geometry.in_cave_region(p, T) or Cs.has_point(geometry.garden_bounds.grow(T), p) or Cs.has_point(geometry.weather_room.grow(T), p):
+		return false
+	var kind := geometry.terrain_at(p, 0.5 * T)
+	return kind != 1 and kind != 5 and Vector2(geometry.resolve(p, T)).distance_to(p) <= 0.01 \
+		and not sim.nodes.any(func(n): return n.pos.distance_to(p) <= 2.5 * T)
+
 static func gen_nodes(sim: GameSim) -> void:
 	sim.nodes.clear()
 	var geometry = sim.world
@@ -246,25 +265,7 @@ static func gen_nodes(sim: GameSim) -> void:
 		var spot = null
 		for attempt in range(600):
 			var p: Vector2 = centre + Vector2.from_angle(sim.rng.randf() * TAU) * spread * sqrt(sim.rng.randf())
-			if geometry.in_expedition_aisle(p):
-				continue
-			if geometry.in_compound_passage(p):
-				continue
-			if geometry.in_lookout_passage(p):
-				continue
-			if IslandMap.in_bridge_approach(p, T):
-				continue
-			if (site == 5 or site == 7) and WorldLandmarkDetails.soil_coverage(Cs.first_or_default(WorldGeometry.landmark_soils, func(s): return s.id == site), p - centre) < 0.95:
-				continue
-			# The cave supplies fixed ore veins and exterior scree, with clear walkways between them.
-			if sim.world.in_cave_region(p, T) or Cs.has_point(sim.world.garden_bounds.grow(T), p) or Cs.has_point(sim.world.weather_room.grow(T), p):
-				continue
-			var wd: float = float(wall_dist(p))
-			if not IslandMap.on_grass(p, 1.5 * T) or wd < 3 * T or in_door_lane(p) or SimPhases.near_pad(sim, p):
-				continue
-			if wd < float(SAFE_D) + 3 * T:
-				continue
-			if sim.world.terrain_at(p, 0.5 * T) == 1 or sim.world.terrain_at(p, 0.5 * T) == 5 or Vector2(sim.world.resolve(p, T)).distance_to(p) > 0.01 or sim.nodes.any(func(n): return n.pos.distance_to(p) <= 2.5 * T):
+			if not titanium_spot_valid(sim, p, site, centre):
 				continue
 			spot = p
 			break
@@ -278,16 +279,7 @@ static func gen_nodes(sim: GameSim) -> void:
 		var spot = null
 		for attempt in range(400):
 			var p: Vector2 = Vector2(sim.rng.randf_range(-ISLAND, ISLAND), sim.rng.randf_range(-ISLAND, ISLAND))
-			var wd: float = float(wall_dist(p))
-			if wd < float(SAFE_D) + 3 * T or wd > float(ISLAND) - 2 * T:
-				continue
-			if not IslandMap.on_grass(p, 1.5 * T) or in_door_lane(p) or SimPhases.near_pad(sim, p):
-				continue
-			if geometry.in_expedition_aisle(p) or geometry.in_compound_passage(p) or geometry.in_lookout_passage(p) or IslandMap.in_bridge_approach(p, T):
-				continue
-			if sim.world.in_cave_region(p, T) or Cs.has_point(sim.world.garden_bounds.grow(T), p) or Cs.has_point(sim.world.weather_room.grow(T), p):
-				continue
-			if sim.world.terrain_at(p, 0.5 * T) == 1 or sim.world.terrain_at(p, 0.5 * T) == 5 or Vector2(sim.world.resolve(p, T)).distance_to(p) > 0.01 or sim.nodes.any(func(n): return n.pos.distance_to(p) <= 2.5 * T):
+			if not titanium_spot_valid(sim, p):
 				continue
 			spot = p
 			break
