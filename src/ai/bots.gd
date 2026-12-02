@@ -597,6 +597,12 @@ static func post(sim, p, slot) -> Variant:
 	# Bots share out the attacked doors and stand side by side in front of them; the Engineer stays closer.
 	var act = sim.active if not sim.active.is_empty() else [0]
 	var d: int = int(act[slot % act.size()])
+	if sim.bot_squad != null:
+		var assigned: int = sim.bot_squad.assigned_door(p)
+		if assigned >= 0 and assigned < GameSim.DOOR_POS.size():
+			d = assigned
+	elif sim.bot_decision_policy.is_valid():
+		d = choose_target(sim, p, "guard", act, d)
 	var dir: Vector2 = Vector2(GameSim.DOOR_DIR[d])
 	var out = (2.0 if p.role == 2 else 3.0) * T
 	if sim.k == 5:
