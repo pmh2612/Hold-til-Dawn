@@ -206,6 +206,8 @@ static func think_replacement(sim, p, dt: float, target = null, slot: int = 0) -
 
 static func tick(sim, dt) -> void:
 	var playing: bool = sim.phase in ["day", "dusk", "night"]
+	if playing and sim.bot_squad != null:
+		sim.bot_squad.update(sim)
 	var rescuers: Dictionary = assign_rescuers(sim) if playing else {}
 	var slot = 0
 	for p in sim.players.values():
@@ -217,7 +219,10 @@ static func tick(sim, dt) -> void:
 		p.nav_t = p.get("nav_t", 0.0) - dt
 		p.bot_cd -= dt
 		if playing and p.state == 0 and not SimPlayers.is_reacting(p):
-			think(sim, p, slot, dt, rescuers.get(p.id, null))
+			if p.get("replacement", false):
+				think_replacement(sim, p, dt, rescuers.get(p.id), slot)
+			else:
+				think(sim, p, slot, dt, rescuers.get(p.id))
 		slot += 1
 
 static func think(sim, p, slot, dt, rescue_target = null) -> void:
