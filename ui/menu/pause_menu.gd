@@ -26,6 +26,37 @@ func cast_timeout_vote(yes: bool) -> void:
 		vote_choice = 1 if yes else 0
 		main.act("timeout_vote", [step, yes])
 
+func setup_timeout(root: Control) -> void:
+	vote_panel.custom_minimum_size.x = 330
+	vote_panel.add_theme_stylebox_override("panel", main.front_end.ui_style(Color("0D1823"), Main.GOLD, 1, 16))
+	vote_panel.hide()
+	root.add_child(vote_panel)
+	var content = VBoxContainer.new()
+	content.add_theme_constant_override("separation", 9)
+	vote_panel.add_child(content)
+	vote_title.text = ""
+	vote_title.add_theme_font_size_override("font_size", 28)
+	vote_title.add_theme_color_override("font_color", Main.GOLD)
+	vote_title.add_theme_font_override("font", main.font_title)
+	vote_details.add_theme_font_size_override("font_size", 14)
+	vote_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vote_warning.text = "No Engineer remains in the crew."
+	vote_warning.add_theme_font_size_override("font_size", 13)
+	vote_warning.add_theme_color_override("font_color", Main.GOLD)
+	for label in [vote_title, vote_details, vote_warning]:
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		content.add_child(label)
+	var choices = HBoxContainer.new()
+	content.add_child(choices)
+	for yes in [true, false]:
+		var button = main.front_end.ui_button("")
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.pressed.connect(func():
+			main._cast_timeout_vote(yes)
+		)
+		choices.add_child(button)
+		vote_buttons.append(button)
+
 func escape_key() -> void:
 	if main.inventory.drop_prompt_open:
 		main.inventory.close_drop_prompt()
