@@ -164,7 +164,7 @@ func _check_model_first(squad: RefCounted, sim: GameSim) -> void:
 	sim.active = [0, 1]
 	sim.enemies.clear()
 	sim.doors[0] = 275.0
-	sim.set_count(engineer, "wood", 12)
+	sim.set_count(engineer, "repair_kit", 2)
 	var gate: Vector2 = GameSim.DOOR_POS[0]
 	engineer.pos = gate + Vector2(-GameSim.T, 0)
 	healer.pos = gate + Vector2(-GameSim.T * 2, GameSim.T)
@@ -183,7 +183,7 @@ func _check_model_first(squad: RefCounted, sim: GameSim) -> void:
 	_check(squad.decision_pending() and is_same(squad.jobs[engineer.id], repair) and not squad.jobs.has(healer.id), "Model-first waits without assigning the locally ranked plan")
 	var before: float = sim.doors[0]
 	GameSim.Bots.tick(sim, 0.05)
-	sim.interact(engineer, 0.05)
+	sim.tick_field_repair(engineer, 3.1)
 	_check(sim.doors[0] > before, "Engineer continues a valid repair while the model decides")
 	sim.doors[1] = 0.9 * GameSim.DOOR_HP
 	sim.clock += 0.6
