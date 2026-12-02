@@ -327,6 +327,12 @@ func _request_room(room_id := "") -> void:
 	connection = Connection.RESERVING
 	_set_notice("Reserving a seat…")
 
+func _configure_enet_timeout(peer: ENetPacketPeer) -> void:
+	if peer == null:
+		return
+	peer.ping_interval(MatchWorker.ENET_PING_MS)
+	peer.set_timeout(8, MatchWorker.ENET_TIMEOUT_MIN_MS, MatchWorker.ENET_TIMEOUT_MAX_MS)
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
