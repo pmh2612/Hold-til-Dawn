@@ -647,7 +647,7 @@ static func interact_tap(sim: GameSim, p) -> void:
 		return
 	if revive_target_for(sim, p) != null:
 		return
-	if SimSupplies.has_locked_chest_with_key(sim, p):
+	if not p.get("replacement", false) and SimSupplies.has_locked_chest_with_key(sim, p):
 		p.gathering = false
 		p.gather_acc = 0.0
 		return
@@ -668,7 +668,8 @@ static func interact_tap(sim: GameSim, p) -> void:
 			p.gather_pos = Vector2(p.pos)
 			p.gather_acc = 0.0
 		return
-	SimSupplies.try_loot_chest(sim, p, 0.0)
+	if not p.get("replacement", false):
+		SimSupplies.try_loot_chest(sim, p, 0.0)
 
 static func interact(sim: GameSim, p, dt) -> void:
 	var revive_target = revive_target_for(sim, p)
