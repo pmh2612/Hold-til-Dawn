@@ -171,11 +171,11 @@ func _check_worker_actions() -> void:
 	w.action(99, "chat", "Hello")
 	check(sim.actions.is_empty(), "unadmitted peers cannot dispatch actions")
 	sim.end_without_winner("Result")
-	w.action(3, "lobby", 0)
-	w.action(2, "lobby", true)
-	check(w.state() == "result", "result rejects malformed and non-leader lobby requests")
-	w.action(2, "lobby", 0)
-	check(w.state() == "waiting" and w.ready.is_empty(), "leader can return the room to the lobby")
+	for peer in [2, 3]:
+		w.action(peer, "lobby", 0)
+	check(w.state() == "result", "managed results stay visible after manual lobby requests")
+	w.update_game(10, 10000)
+	check(w.state() == "waiting" and w.ready.is_empty(), "managed results return to the lobby on the timer")
 
 
 func _check_chest_snapshots() -> void:

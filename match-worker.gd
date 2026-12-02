@@ -26,7 +26,9 @@ const PLAYING_ACTIONS := ["craft", "cancel_craft", "tower", "build", "bandage", 
 	"select", "move_item", "open_chest", "vote", "chat", "quick_chat", "radio_open", "radio_insert",
 	"radio_repair", "pickup", "drop_slot", "toggle_bow_ammo", "interact_tap", "use_healing_flask", "skip"]
 const TIMEOUT_ACTIONS := ["timeout_vote"]
-const RESULT_ACTIONS := ["lobby"]
+const RESULT_ACTIONS := [] # Managed results return the crew to the lobby on a timer.
+const ACTIONS_BY_STATE := {"waiting": WAITING_ACTIONS, "playing": PLAYING_ACTIONS,
+	"timeout": TIMEOUT_ACTIONS, "result": RESULT_ACTIONS}
 
 var sim: GameSim
 var control: Protocol
@@ -455,10 +457,11 @@ func _valid_playing_arg(peer: int, kind: String, arg: Variant) -> bool:
 func action(peer: int, kind: String, arg: Variant, now := 0) -> void:
 	if not admitted.has(peer):
 		return
-	match state():
+	var room_state := state()
+	if kind not in ACTIONS_BY_STATE[room_state]:
+		return
+	match room_state:
 		"waiting":
-			if kind not in WAITING_ACTIONS:
-				return
 			match kind:
 				"ready":
 					if arg is bool:
@@ -497,16 +500,12 @@ func action(peer: int, kind: String, arg: Variant, now := 0) -> void:
 						else:
 							sim.say(error)
 		"playing":
-			if kind in PLAYING_ACTIONS and _valid_playing_arg(peer, kind, arg):
+			if _valid_playing_arg(peer, kind, arg):
 				sim.action(peer, kind, arg)
 		"timeout":
-			if kind in TIMEOUT_ACTIONS and arg is Array and arg.size() == 2 and timeout in ["continue", "bot"] \
+			if arg is Array and arg.size() == 2 and timeout in ["continue", "bot"] \
 					and arg[0] is String and arg[0] == timeout and arg[1] is bool and now < deadline:
 				votes[peer] = arg[1]
-		"result":
-			if kind in RESULT_ACTIONS and peer == sim.leader() and _no_action_arg(arg):
-				sim.to_lobby()
-				ready.clear()
 
 
 func receive_input(peer: int, sequence: int, now: int) -> bool:
