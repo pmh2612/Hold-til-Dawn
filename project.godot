@@ -24,7 +24,6 @@ window/size/window_height_override=810
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
-
 [physics]
 
 3d/physics_engine="Jolt Physics"
