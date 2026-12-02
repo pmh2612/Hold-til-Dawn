@@ -75,10 +75,10 @@ class Client extends "res://main.gd":
 			action_ms.append(now - flasks_at)
 			flasks_at = 0.0
 
-	func flask() -> void:
-		flask_count = snap.ps[my_id][10]
+	func throw_healing_flask() -> void:
+		flask_count = InventoryUi.carried(snap.ps[my_id], "healing_flask")
 		flasks_at = Time.get_unix_time_from_system() * 1000.0
-		_act("flask", snap.ps[my_id][2])
+		_act("use_healing_flask", snap.ps[my_id][2])
 
 
 var directory := OS.get_environment("HTD_TEST_DIR")
@@ -190,7 +190,7 @@ func _run() -> void:
 	for action in 3:
 		await create_timer(duration / 4.0).timeout
 		for crew in crews:
-			crew[1].flask()
+			crew[1].throw_healing_flask()
 	await create_timer(duration / 4.0).timeout
 	var result := {}
 	for crew in crews:
