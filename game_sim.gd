@@ -568,6 +568,8 @@ func start_match(replay_seed: Variant = null) -> String:
 	return ""
 
 func tick(dt) -> void:
+	if frozen:
+		return
 	chat.elapsed += maxf(0, float(dt))
 	if phase == "lobby":
 		return
@@ -575,6 +577,8 @@ func tick(dt) -> void:
 	msg_t -= dt
 	clock += dt
 	if phase == "result":
+		if managed and t <= 0:
+			SimPhases.to_lobby(self)
 		return
 	for i in 3:
 		door_pause[i] -= dt
