@@ -21,10 +21,9 @@ class Client extends "res://main.gd":
 
 	func _ready() -> void:
 		super._ready()
-		role_opt = OptionButton.new()
-		add_child(role_opt)
-		for label in ["Scout", "Healer", "Engineer"]:
-			role_opt.add_item(label)
+		if role_opt.item_count == 0:
+			for label in GameSim.ROLES:
+				role_opt.add_item(label)
 		role_opt.select(role)
 		directory_opened_at = Time.get_ticks_msec()
 		_open_directory()
