@@ -789,14 +789,19 @@ func _unhandled_input(input_event) -> void:
 	var ev = input_event
 	if ev is InputEventKey and ev.pressed and not ev.echo and ev.keycode == 4194334:
 		debug_geometry = not debug_geometry
-	if my_id == 0 or not snap.has("ph"):
+	if ev is InputEventKey and ev.pressed and not ev.echo and ev.physical_keycode == KEY_ESCAPE:
+		if connection in [Connection.RESERVING, Connection.CONNECTING, Connection.ADMITTED]:
+			back_to_menu("Join cancelled")
+			return
+		if my_id != 0 and snap.has("ph"):
+			self.escape_key()
+			return
+	if my_id == 0 or not snap.has("ph") or not snap.get("room", {}).get("timeout", "").is_empty():
 		return
 	if ev is InputEventKey and ev.pressed and not ev.echo:
 		if inventory.drop_prompt_key(ev):
 			return
-		if ev.physical_keycode == 4194305:
-			pause_menu.escape_key()
-		elif pause_menu.paused:
+		if pause_menu.paused:
 			return
 		elif ev.physical_keycode == 66:
 			build_menu.note("T: tower")
