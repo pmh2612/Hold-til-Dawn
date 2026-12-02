@@ -88,8 +88,16 @@ func directory_ui() -> void:
 			row.join.disabled = not idle or not room.joinable
 
 func lobby_ui() -> void:
-	var eng = false
-	var ids = main.snap.ps.keys()
+	var eng: bool = false
+	var ids: Array = main.snap.ps.keys()
+	var managed: bool = main.connection == Main.Connection.CREW or main.snap.has("room")
+	var room: Dictionary = main.snap.get("room", {})
+	var development: bool = room.get("development", false)
+	var leader: bool = main.my_id == main.snap.leader
+	var can_manage_bots := leader and (not managed or development)
+	var ready_peers: Array = room.get("ready", [])
+	var bots: Array = room.get("bots", [])
+	var humans: int = ids.size() - bots.size()
 	for i in roster.size():
 		var row = roster[i]
 		var occupied = i < ids.size()
@@ -97,35 +105,53 @@ func lobby_ui() -> void:
 		if occupied:
 			var id: int = int(ids[i])
 			var p = main.snap.ps[id]
+			var bot: bool = id < 0 or id in bots
 			eng = eng or p[1] == 2
 			row.name.text = Cs.s(p[0]) + ("  / YOU" if id == main.my_id else "")
-			row.meta.text = Cs.s(GameSim.ROLES[p[1]]) + ("  ·  AI teammate" if id < 0 else "  ·  You")
-			row.badge.text = "LEADER" if id == main.snap.leader else "BOT" if id < 0 else "CREW"
+			# A managed room reports readiness; a direct room names the local player, remote humans and AI.
+			# Both a negative bot id and a managed bot identifier mean an AI teammate.
+			var readiness: String = "Ready" if id in ready_peers else "Not ready"
+			var who: String = "AI teammate" if bot else (readiness if managed else ("You" if id == main.my_id else "Crew"))
+			row.meta.text = Cs.s(GameSim.ROLES[p[1]]) + "  ·  " + who
+			row.badge.text = "LEADER" if id == main.snap.leader else ("BOT" if bot else ("READY" if id in ready_peers else "CREW"))
 			row.badge.add_theme_color_override("font_color", Main.ROLE_COL[p[1]])
 			row.icon.texture = self.portrait(p[1])
 			row.name.modulate = Color.WHITE
 		else:
-			row.name.text = "Empty slot"
+			row.name.text = "Open crew slot"
 			row.name.modulate = Color("64788A")
-			row.meta.text = "Add bot"
+			row.meta.text = "Add a bot to fill this slot" if can_manage_bots else "Waiting for a crewmate"
 			row.badge.text = "%02d" % [i + 1]
 			row.badge.add_theme_color_override("font_color", Color("435768"))
 	lobby_count.text = "%d / 5 CREW" % [ids.size()]
 	lobby_text.text = main.snap.get("msg", "")
-	var leader: bool = main.my_id == main.snap.leader
-	start_btn.text = "START  >" if leader else "WAITING FOR LEADER"
-	start_btn.disabled = not leader or not eng
-	lobby_hint.text = "Ready" if eng else "Need Engineer"
-	lobby_hint.modulate = Color("89A498") if eng else Color("F2B544")
+	start_btn.text = "START EXPEDITION  >" if leader else "WAITING FOR LEADER"
+	var reason := ""
+	# a development room with a bot may start from one Ready human
+	var dev_start := development and not bots.is_empty() and not ready_peers.is_empty()
+	if dev_start:
+		start_btn.text = "DEVELOPMENT START  >" if leader else "WAITING FOR LEADER"
+	if not eng:
+		reason = "An Engineer is required to start."
+	elif managed and ready_peers.size() != humans and not dev_start:
+		var waiting: int = humans - ready_peers.size()
+		reason = "1 player still needs to mark Ready." if waiting == 1 else "%d players still need to mark Ready." % waiting
+	start_btn.disabled = not leader or not reason.is_empty()
+	lobby_hint.text = reason if not reason.is_empty() else "Ready"
+	lobby_hint.modulate = Color("F2B544") if not reason.is_empty() else Color("89A498")
 	if not main.snap.ps.has(main.my_id):
-		lobby_hint.text = "Lobby full."
+		lobby_hint.text = "Lobby full or match running. Rejoin later."
 	lobby_role.disabled = not main.snap.ps.has(main.my_id)
 	if main.snap.ps.has(main.my_id) and not lobby_role.has_focus():
 		lobby_role.selected = main.snap.ps[main.my_id][1]
 	mode_opt.disabled = not leader
-	bot_row.visible = leader
-	bot_buttons[0].disabled = ids.size() >= 5
-	bot_buttons[1].disabled = not ids.any(func(id): return id < 0)
+	ready_btn.visible = managed
+	ready_btn.disabled = not main.snap.ps.has(main.my_id)
+	ready_btn.text = "Mark not ready" if main.my_id in ready_peers else "Mark ready"
+	bot_row.visible = can_manage_bots
+	if bot_buttons.size() == 2:
+		bot_buttons[0].disabled = ids.size() >= 5
+		bot_buttons[1].disabled = not ids.any(func(id): return id < 0 or id in bots)
 	if not mode_opt.has_focus():
 		mode_opt.selected = main.snap.mode
 	self.update_role_cards()
