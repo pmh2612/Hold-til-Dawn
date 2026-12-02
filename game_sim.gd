@@ -981,6 +981,12 @@ static func near_storage(pos: Vector2) -> bool:
 func nearest_door(pos) -> Variant:
 	return SimPhases.nearest_door(self, pos)
 
+func pad_is_clear(i) -> Variant:
+	return SimPhases.pad_is_clear(self, i)
+
+static func pad_pos(i) -> Variant:
+	return SimWorld.pad_pos(i)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
