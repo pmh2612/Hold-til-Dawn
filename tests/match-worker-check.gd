@@ -28,6 +28,7 @@ func _initialize() -> void:
 	_check_five_night_transitions()
 	_check_control()
 	_check_empty()
+	_check_admitted_room_survives_empty_timer()
 	print("match-worker-check: %d failures" % failures)
 	quit(int(failures > 0))
 
@@ -690,6 +691,32 @@ func _check_empty() -> void:
 	check(expired.exit_code == -1, "empty countdown still has one millisecond after reservation expiry")
 	expired.update_game(0, 70001)
 	check(expired.exit_code == 0, "empty countdown resumes after reservation expiry")
+
+
+func _check_admitted_room_survives_empty_timer() -> void:
+	for reserve_while_empty in [false, true]:
+		var w := _worker()
+		_join(w, 2)
+		if reserve_while_empty:
+			w.disconnected(2, 100)
+		var b := w.reserve(_request(3, false, 2, 4000), 100, WALL + 100)
+		var c := w.reserve(_request(4, false, 2, 5000), 100, WALL + 100)
+		check(b.code == "reserved" and c.code == "reserved", "both seats are reserved")
+		if not reserve_while_empty:
+			w.disconnected(2, 200)
+		var nonce := Protocol.random_hex(32)
+		var challenge := _challenge(w, 3, b.ticketId, nonce, 300)
+		check(w.admit(3, _proof(w, 3, b, nonce, challenge.challenge), 300) == "admitted", "second human fills the empty room")
+		w.update_game(0, Worker.EMPTY_MS + 5001)
+		check(w.exit_code == -1 and w.state() == "waiting", "ticket expiry leaves the live room running")
+		var now := Worker.EMPTY_MS + 6000
+		var pending := w.reserve(_request(5, false, 2, now + 1000), now, WALL + now)
+		check(pending.code == "reserved", "the live room accepts a new reservation after the empty deadline")
+		_ready_all(w)
+		w.action(3, "start", 0, now)
+		w.update_game(0, now + 1)
+		check(w.reservations.is_empty() and w.state() == "playing" and w.exit_code == -1,
+			"start releases reservations and keeps the occupied worker alive")
 
 
 func _check_resume_interactions() -> void:
