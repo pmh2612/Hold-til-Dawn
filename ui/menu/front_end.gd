@@ -130,6 +130,74 @@ func lobby_ui() -> void:
 		mode_opt.selected = main.snap.mode
 	self.update_role_cards()
 
+func build_directory_ui() -> void:
+	directory_controls.add_theme_constant_override("separation", 6)
+	directory_controls.hide()
+	menu.add_child(directory_controls)
+	for i in 3:
+		var panel = PanelContainer.new()
+		panel.add_theme_stylebox_override("panel", self.ui_style(Color("152330"), Color("2C4050"), 1, 5))
+		panel.hide()
+		directory_controls.add_child(panel)
+		var line = HBoxContainer.new()
+		panel.add_child(line)
+		var labels = VBoxContainer.new()
+		labels.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(labels)
+		var heading = Label.new()
+		heading.add_theme_font_size_override("font_size", 15)
+		heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		var info = Label.new()
+		info.add_theme_font_size_override("font_size", 11)
+		info.add_theme_color_override("font_color", Color("A8B7C4"))
+		labels.add_child(heading)
+		labels.add_child(info)
+		var join = self.ui_button("Join")
+		line.add_child(join)
+		var row = {"id": "", "panel": panel, "heading": heading, "info": info, "join": join}
+		join.pressed.connect(func():
+			var room_id: String = row.id
+			if not room_id.is_empty():
+				main._request_room(room_id)
+		)
+		room_rows.append(row)
+	var actions = HBoxContainer.new()
+	directory_controls.add_child(actions)
+	create_btn.text = "Create room"
+	create_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	create_btn.custom_minimum_size.y = 32
+	create_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	self.style_primary(create_btn)
+	create_btn.pressed.connect(func():
+		var signal_args = []
+		main._request_room()
+	)
+	actions.add_child(create_btn)
+	refresh_btn.text = "Refresh"
+	refresh_btn.custom_minimum_size.y = 32
+	refresh_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	refresh_btn.pressed.connect(func():
+		if main.directory.state != Main.LobbyClient.State.ONLINE:
+			main._open_directory()
+		else:
+			main._set_notice("")
+			main.directory.refresh()
+	)
+	actions.add_child(refresh_btn)
+	cancel_btn.text = "Cancel"
+	cancel_btn.custom_minimum_size.y = 32
+	cancel_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	cancel_btn.pressed.connect(func():
+		if main.connection == Main.Connection.DIRECTORY:
+			main.directory_open = false
+			main.directory.close()
+			main._set_notice("")
+		else:
+			main._back_to_menu("Join cancelled")
+	)
+	actions.add_child(cancel_btn)
+	directory_controls.hide()
+
 func build_ui() -> void:
 	# variable fonts: a semi-bold weight reads better over the dark HUD and the busy ground
 	var wght: int = TextServerManager.get_primary_interface().name_to_tag("wght")
