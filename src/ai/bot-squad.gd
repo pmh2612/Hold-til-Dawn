@@ -895,11 +895,13 @@ func _trip(sim, p, job: Dictionary, dt: float) -> bool:
 func _prepare(sim, p, job: Dictionary, dt: float) -> bool:
 	if _day_left(sim) <= _return_time(sim, p) + 10.0:
 		return _go(sim, p, job, BENCH, dt) if GameSim.wall_dist(p.pos) > 3.0 * T else true
+	if Bots.deliver_radio_if_ready(sim, p, dt):
+		return true
 	if p.role == 2:
-		if sim.count(p, "wood") > 0 and GameSim.Bots.repair(sim, p, dt):
+		if sim.count(p, "repair_kit") > 0 and Bots.repair(sim, p, dt):
 			return true
-		if sim.base_hp <= GameSim.BASE_HP - 100:
-			return _craft(sim, p, job, 10, dt) if sim.count(p, "stone") >= 5 else _material(sim, p, job, "stone", dt)
+		if sim.base_hp <= GameSim.BASE_HP - 100 and sim.count(p, "repair_kit") == 0:
+			return _gather_for_craft(sim, p, {"target": GameSim.recipe_idx("repair_kit")}, dt)
 		if sim.count(p, "wood") < _wood_goal(sim):
 			for i in sim.storage.size():
 				var slot = sim.storage[i]
@@ -913,33 +915,26 @@ func _prepare(sim, p, job: Dictionary, dt: float) -> bool:
 	if sim.count(p, "bandage") < 2:
 		if sim.count(p, "herb") < 2:
 			return _material(sim, p, job, "herb", dt)
-		return _craft(sim, p, job, 8, dt)
+		return _craft(sim, p, job, GameSim.recipe_idx("bandage"), dt)
 	if p.armour == 0:
 		var reserve := _wood_goal(sim) if p.role == 2 else 0
 		if sim.count(p, "wood") < reserve + 6:
 			return _material(sim, p, job, "wood", dt)
-		return _craft(sim, p, job, 7, dt)
+		return _craft(sim, p, job, GameSim.recipe_idx("light_armour"), dt)
 	if sim.unlock >= 1 and sim.count(p, "long_spear") + sim.count(p, "stone_spear") == 0:
 		var reserve := _wood_goal(sim) if p.role == 2 else 0
 		if sim.count(p, "wood") < reserve + 10:
 			return _material(sim, p, job, "wood", dt)
 		if sim.count(p, "stone") < 8:
 			return _material(sim, p, job, "stone", dt)
-		return _craft(sim, p, job, 3, dt)
+		return _craft(sim, p, job, GameSim.recipe_idx("long_spear"), dt)
 	if p.role == 1:
 		if sim.count(p, "herb") < 8 and sim.count(p, "wood") < 6:
 			return _material(sim, p, job, "herb" if sim.count(p, "herb") < 6 else "wood", dt)
-		for i in p.inv.size():
-			var slot = p.inv[i]
-			if slot == null or slot[0] not in ["herb", "wood"] or (slot[0] == "herb" and slot[1] < 6):
-				continue
-			var dest := _room_slot(sim, sim.storage, slot[0])
-			if dest < 0:
-				continue
-			if not sim.at_storage(p):
-				return _go(sim, p, job, STORAGE, dt)
-			sim.move_slot(p, ["inv", i, "sto", dest])
-			_count("supplies_deposited")
+		var before: int = sim.count(p, "herb") + sim.count(p, "wood")
+		if Bots.deposit_surplus(sim, p, absi(p.id), 3, dt):
+			if sim.count(p, "herb") + sim.count(p, "wood") < before:
+				_count("supplies_deposited")
 			return true
 	return _go(sim, p, job, BENCH, dt)
 
