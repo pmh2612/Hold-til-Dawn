@@ -279,12 +279,13 @@ func build_ui() -> void:
 	menu.add_child(self.ui_label("ROLE", 10, Color("8499AC")))
 	menu.add_child(main.role_opt)
 	menu.add_child(self.role_card(main.role_opt))
-	var play_btn = self.ui_button("PLAY  >", true)
-	play_btn.pressed.connect(func():
-		var signal_args = []
-		main.start_local()
-	)
+	play_btn = self.ui_button("PLAY  >", true)
+	play_btn.pressed.connect(main._open_directory)
 	menu.add_child(play_btn)
+	solo_btn = self.ui_button("PLAY SOLO")
+	solo_btn.pressed.connect(main.start_solo)
+	menu.add_child(solo_btn)
+	build_directory_ui()
 	var credits_btn = self.ui_button("AUDIO CREDITS")
 	credits_btn.custom_minimum_size.y = 26
 	credits_btn.add_theme_font_size_override("font_size", 11)
@@ -371,6 +372,13 @@ func build_ui() -> void:
 		main.act("mode", signal_args[0])
 	)
 	setup.add_child(mode_opt)
+	ready_btn.text = "Mark ready"
+	ready_btn.pressed.connect(func():
+		var ready: Array = main.snap.get("room", {}).get("ready", [])
+		main.act("ready", main.my_id not in ready)
+	)
+	ready_btn.hide()
+	setup.add_child(ready_btn)
 	for b in [["Add bot", "add_bot"], ["Remove bot", "remove_bot"]]:
 		var bb = self.ui_button(b[0])
 		bb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -417,6 +425,7 @@ func build_ui() -> void:
 	main.banner.add_theme_constant_override("outline_size", 5)
 	main.banner.add_theme_color_override("font_outline_color", Color.BLACK)
 	root.add_child(main.banner)
+	main.pause_menu.setup_timeout(root)
 
 func theme() -> Variant:
 	var th = Theme.new()
