@@ -52,12 +52,6 @@ func build_map_texture() -> void:
 	if texture != null:
 		map_tex = main.pixel(texture)
 
-# local function Fill of the method above
-func _build_map_texture_fill(f: Rect2, col: Color, im, per, reach) -> void:
-	for py in range(int((f.position.y + reach) / per), int((f.end.y + reach) / per) + 1):
-		for px_ in range(int((f.position.x + reach) / per), int((f.end.x + reach) / per) + 1):
-			if px_ >= 0 and py >= 0 and px_ < MAP_TEX and py < MAP_TEX:
-				im.set_pixel(px_, py, col)
 
 func map_rect(vs) -> Rect2:
 	if map_big:
