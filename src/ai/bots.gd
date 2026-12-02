@@ -670,6 +670,8 @@ static func repair(sim, p, dt, urgent_only: bool = false) -> Variant:
 	var best_spot = null
 	var best_aim = null
 	var best_score: float = INF
+	var door_candidates: Array = []
+	var closest_door := -1
 	var threshold: float = 0.75 if urgent_only else 0.995
 	for i in 3:
 		var cap: float = SimTacticalItems.field_door_cap(sim, i)
@@ -678,12 +680,14 @@ static func repair(sim, p, dt, urgent_only: bool = false) -> Variant:
 		var frac: float = float(sim.doors[i]) / maxf(1.0, cap)
 		if frac > threshold:
 			continue
+		door_candidates.append(i)
 		var spot: Vector2 = Vector2(GameSim.DOOR_POS[i] + GameSim.DOOR_DIR[i] * 1.2 * T)
 		var score: float = p.pos.distance_to(spot) + frac * 6.0 * T
 		if score < best_score:
 			best_score = score
 			best_spot = spot
 			best_aim = Vector2(GameSim.DOOR_POS[i])
+			closest_door = i
 	for tw in sim.towers:
 		if tw == null:
 			continue
@@ -709,6 +713,8 @@ static func repair(sim, p, dt, urgent_only: bool = false) -> Variant:
 			best_score = bscore
 			best_spot = bspot
 			best_aim = Vector2.ZERO
+	if sim.bot_squad == null and closest_door >= 0 and best_aim == GameSim.DOOR_POS[closest_door] and sim.bot_decision_policy.is_valid():
+		return repair_door(sim, p, dt, choose_target(sim, p, "repair", door_candidates, closest_door))
 	if best_spot == null:
 		return false
 	if p.pos.distance_to(best_spot) > 1.2 * T or (best_aim == Vector2.ZERO and not SimWorld.inside_base(p.pos)):
