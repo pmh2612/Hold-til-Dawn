@@ -224,6 +224,12 @@ func result_triple() -> Array:
 func phase_banner_visible(ph: String) -> bool:
 	return not pause_menu.paused and not gameplay_hud.help_open and (ph in ["day", "dusk", "night"] or (ph == "result" and result_without_winner()))
 
+func _back_to_menu(why: String) -> void:
+	self.back_to_menu(why)
+
+func _directory_ui() -> void:
+	front_end.directory_ui()
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
