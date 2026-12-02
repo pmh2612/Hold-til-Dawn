@@ -340,6 +340,38 @@ func remove_player(id) -> void:
 		if phase != "lobby":
 			SimPhases.to_lobby(self)
 
+func mark_vacant(id) -> void:
+	var p = players.get(id)
+	if p == null:
+		return
+	SimSupplies.cancel_chest_unlock(self, p)
+	if radio_builder == id:
+		SimSupplies.cancel_radio_build(self)
+	construction = construction.filter(func(job): return job.owner != id)
+	p.tower_build_t = 0.0
+	p.craft_idx = -1
+	p.open_chest = -1
+	p.gathering = false
+	p.gather_acc = 0.0
+	order.erase(id)
+	votes.erase(id)
+	p.atk = false
+	p.inter = false
+	p.ent = false
+
+func resolve_vacancy(id, replace, drop_inventory = true) -> void:
+	var p = players.get(id)
+	if p == null:
+		return
+	if drop_inventory:
+		_drop_leaver_inventory(p, not replace)
+	if replace:
+		p.awaiting_resume_input = false
+		Bots.replace(p)
+		SimSupplies.sync_rescue_components(self)
+	else:
+		remove_character(id)
+
 func humans() -> Variant:
 	return players.values().filter(func(p): return not p.bot).size()
 
