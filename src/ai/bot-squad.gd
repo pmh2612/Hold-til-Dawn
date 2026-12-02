@@ -164,7 +164,7 @@ func match_context(sim: GameSim) -> Dictionary:
 				if amount > 0:
 					row.supplies[item] = amount
 			if p.role == 1:
-				row.healer_flasks = p.flasks
+				row.healing_flasks = sim.count(p, "healing_flask")
 		var slot := slots.find(p.id)
 		if slot >= 0:
 			row.crew_slot = slot + 1
