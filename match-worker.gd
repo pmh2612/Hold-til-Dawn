@@ -651,5 +651,4 @@ func snapshot(now: int) -> Dictionary:
 		"noEngineer": not sim.players.values().any(func(p): return p.role == 2 and not vacancies.has(p.id))}
 	data.match_id = match_id
 	data.result = sim.result
-	data.storage = sim.storage
 	return data

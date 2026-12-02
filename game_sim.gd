@@ -937,17 +937,11 @@ static func boss_title(kind) -> Variant:
 static func bow_slot(arrows_: int, explosive_: int = 0, mode_: int = -1, id_: String = "bow") -> Variant:
 	return SimInventory.bow_slot(arrows_, explosive_, mode_, id_)
 
-static func collide(pos, radius, open) -> Variant:
-	return SimWorld.collide(pos, radius, open)
-
 static func count_in(slots, id) -> int:
 	return SimInventory.count_in(slots, id)
 
 func craft_have(p, id) -> int:
 	return SimSupplies.craft_have(self, p, id)
-
-static func empty_slots(n: int) -> Variant:
-	return SimInventory.empty_slots(n)
 
 func field_door_cap(i: int) -> float:
 	return SimTacticalItems.field_door_cap(self, i)
@@ -958,26 +952,8 @@ func in_chest_reach(p, c) -> bool:
 static func inside_base(pos, margin = null) -> Variant:
 	return SimWorld.inside_base(pos, margin)
 
-static func is_bow(s) -> bool:
-	return SimInventory.is_bow(s)
-
 static func is_tactical_use(id) -> bool:
 	return SimTacticalItems.is_tactical_use(id)
-
-static func item_name(id) -> Variant:
-	return SimInventory.item_name(id)
-
-static func kind_of(id) -> Variant:
-	return SimInventory.kind_of(id)
-
-static func loaded(s) -> int:
-	return SimInventory.loaded(s)
-
-static func near_bench(pos: Vector2) -> bool:
-	return SimWorld.near_bench(pos)
-
-static func near_storage(pos: Vector2) -> bool:
-	return SimWorld.near_storage(pos)
 
 func nearest_door(pos) -> Variant:
 	return SimPhases.nearest_door(self, pos)
@@ -985,17 +961,11 @@ func nearest_door(pos) -> Variant:
 func pad_is_clear(i) -> Variant:
 	return SimPhases.pad_is_clear(self, i)
 
-static func pad_pos(i) -> Variant:
-	return SimWorld.pad_pos(i)
-
 func plan_night_quota() -> void:
 	SimNightSpawns.plan_night_quota(self)
 
 func plan_night_wave() -> void:
 	SimNightSpawns.plan_night_wave(self)
-
-static func push_out(pos, margin) -> Variant:
-	return SimWorld.push_out(pos, margin)
 
 static func rescue_kind(id) -> int:
 	return SimSupplies.rescue_kind(id)
@@ -1020,12 +990,6 @@ func tick_pending_night_spawn() -> void:
 
 static func tower_spot_problem(pos: Vector2, world_) -> Variant:
 	return SimTowers.tower_spot_problem(pos, world_)
-
-static func wall_spot_problem(pos, vert: bool, world_, walls_) -> Variant:
-	return SimWalls.wall_spot_problem(pos, vert, world_, walls_)
-
-static func walls(open) -> Variant:
-	return SimWorld.walls(open)
 
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
