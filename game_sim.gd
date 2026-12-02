@@ -1023,6 +1023,9 @@ static func tower_spot_problem(pos: Vector2, world_) -> Variant:
 static func wall_spot_problem(pos, vert: bool, world_, walls_) -> Variant:
 	return SimWalls.wall_spot_problem(pos, vert, world_, walls_)
 
+static func walls(open) -> Variant:
+	return SimWorld.walls(open)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
