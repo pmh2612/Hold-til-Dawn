@@ -21,15 +21,24 @@ class ReplaySim extends GameSim:
 	func start_match(_replay_seed: Variant = null) -> String:
 		return super.start_match(12345)
 
+class EscapeClient extends Main:
+	func _ready() -> void:
+		pass
+
 var failures := 0
 
 
 func _initialize() -> void:
+	_run_checks.call_deferred()
+
+
+func _run_checks() -> void:
 	_check_admission()
 	_check_address_admission_limit()
 	_check_admission_networks()
 	_check_demo_bots()
 	check(_check_lobby_labels(), "lobby and result UI check reached its end")
+	_check_online_escape()
 	_check_managed_gameplay_input()
 	_check_sim_action_guards()
 	_check_worker_actions()
@@ -475,6 +484,31 @@ func _check_lobby_labels() -> bool:
 		"managed vote results keep the neutral banner and result details")
 	client.free()
 	return true
+
+
+func _check_online_escape() -> void:
+	var client := EscapeClient.new()
+	root.add_child(client)
+	var escape := InputEventKey.new()
+	escape.physical_keycode = KEY_ESCAPE
+	escape.pressed = true
+	for phase_and_state in [["lobby", Main.Connection.CREW], ["result", Main.Connection.MATCH], ["day", Main.Connection.MATCH]]:
+		var peer := ENetMultiplayerPeer.new()
+		check(peer.create_mesh(2) == OK, "online Esc fixture has a peer without opening a socket")
+		client.multiplayer.multiplayer_peer = peer
+		client.connection = phase_and_state[1]
+		client.my_id = 2
+		client.snap = {"ph": phase_and_state[0]}
+		client.pause_menu.paused = false
+		client._unhandled_input(escape)
+		if phase_and_state[0] == "day":
+			check(client.networked() and client.pause_menu.paused, "Esc opens the online match pause overlay")
+		else:
+			check(not client.networked() and client.notice == "Left the room" and not client.pause_menu.paused,
+				"Esc leaves the online " + phase_and_state[0])
+		peer.close()
+		client.multiplayer.multiplayer_peer = null
+	client.free()
 
 
 func _check_managed_gameplay_input() -> void:
