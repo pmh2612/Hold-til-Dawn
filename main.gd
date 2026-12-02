@@ -401,6 +401,11 @@ func c_admission_begin(protocol: int, content: String, ticket: String, nonce: St
 	else:
 		s_admission_result.rpc_id(id, reply.code)
 
+@rpc("any_peer", "call_remote", "reliable")
+func c_join(pname: String, role: int) -> void:
+	if OS.is_debug_build() and sim and not worker:
+		sim.add_player(multiplayer.get_remote_sender_id(), pname, role)
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
