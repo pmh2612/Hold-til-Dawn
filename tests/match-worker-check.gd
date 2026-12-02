@@ -38,6 +38,7 @@ func _initialize() -> void:
 	_check_timeout_paths()
 	_check_stalled_input()
 	_check_pause_budget()
+	_check_pause_budget_after_departure_vote()
 	_check_resume_interactions()
 	_check_replacement()
 	_check_five_night_transitions()
@@ -749,6 +750,50 @@ func _check_pause_budget() -> void:
 		w.receive_input(3, now, now)
 		w.update_game(0, now)
 	check(w.connection_paused and w.admitted.size() == 2, "an honest three-second stall still pauses after shared stalls")
+
+
+func _check_pause_budget_after_departure_vote() -> void:
+	var w := _worker()
+	for peer in [2, 3, 4]:
+		_join(w, peer)
+	_ready_all(w)
+	w.action(2, "start", 0)
+	w.pause_spent[2] = Worker.MAX_PAUSE_MS_PER_PEER - 150
+	w.receive_input(3, 800, 800)
+	w.receive_input(4, 800, 800)
+	w.update_game(0, 900)
+	w.disconnected(4, 1060)
+	check(w.pause_spent[2] == Worker.MAX_PAUSE_MS_PER_PEER and w.timeout == "continue" and w.admitted.has(2),
+		"another departure opens the vote as the silent peer exhausts its budget")
+	for peer in [2, 3]:
+		w.receive_input(peer, 1076, 1076)
+		w.action(peer, "timeout_vote", ["continue", true], 1076)
+	w.update_game(0, 1076)
+	for peer in [2, 3]:
+		w.receive_input(peer, 1092, 1092)
+		w.action(peer, "timeout_vote", ["bot", false], 1092)
+	w.update_game(0, 1092)
+	check(w.timeout == "countdown", "the crew votes to resume after the departure")
+	var resume_at := w.deadline
+	for now in range(1108, resume_at, 16):
+		w.receive_input(2, now, now)
+		w.receive_input(3, now, now)
+		w.update_game(0, now)
+	w.update_game(0, resume_at)
+	var active_at := resume_at + 16
+	w.receive_input(2, active_at, active_at)
+	w.receive_input(3, active_at, active_at)
+	var removed := w.update_game(0, active_at)
+	var resumed_healthy := removed.is_empty() and w.admitted.has(2) and w.state() == "playing" and w.vacancies.is_empty()
+	check(resumed_healthy, "the active over-budget peer stays after resume without a second departure vote")
+	if not resumed_healthy:
+		return
+	var silent_at := active_at + Worker.ACTIVE_IDLE_MS
+	w.receive_input(3, silent_at - 1, silent_at - 1)
+	check(w.update_game(0, silent_at - 1).is_empty() and w.state() == "playing",
+		"the over-budget peer keeps the full input grace period")
+	check(w.update_game(0, silent_at) == [2] and w.timeout == "continue" and w.vacancies.has(2),
+		"renewed silence at the threshold counts as the over-budget peer's departure")
 
 
 func _check_replacement() -> void:
