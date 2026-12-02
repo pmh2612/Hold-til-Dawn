@@ -817,6 +817,9 @@ func supply_snapshot() -> Variant:
 func line_clear(a, b, ignore = null) -> Variant:
 	return SimWorld.line_clear(self, a, b, ignore)
 
+static func wall_dist(pos) -> Variant:
+	return SimWorld.wall_dist(pos)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
