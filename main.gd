@@ -211,6 +211,16 @@ func _move(dt: float) -> void:
 func escape_key() -> void:
 	pause_menu.escape_key()
 
+func result_without_winner() -> bool:
+	return snap.get("ph", "") == "result" and snap.get("result", "") == "no_winner"
+
+func result_triple() -> Array:
+	var data = snap.get("result_info", snap.get("result"))
+	if data is Array and data.size() >= 3:
+		return data
+	var local = snap.get("result")
+	return local if local is Array and local.size() >= 3 else []
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
