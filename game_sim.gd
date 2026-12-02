@@ -975,6 +975,12 @@ static func loaded(s) -> int:
 static func near_bench(pos: Vector2) -> bool:
 	return SimWorld.near_bench(pos)
 
+static func near_storage(pos: Vector2) -> bool:
+	return SimWorld.near_storage(pos)
+
+func nearest_door(pos) -> Variant:
+	return SimPhases.nearest_door(self, pos)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
