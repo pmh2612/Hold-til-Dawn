@@ -62,11 +62,11 @@ static func remove(sim) -> void:
 			sim.remove_player(id)
 			return
 
-# Assigns at most ONE bot per downed/dead teammate so the entire team never abandons posts to pile on one revive.
 static func can_gather(sim, p, nd) -> bool:
 	return nd.type != 3 and nd.amount > 0 and sim.room(p, GameSim.RES[int(nd.type)]) > 0 \
 		and (not p.get("replacement", false) or GameSim.wall_dist(nd.pos) <= GameSim.SAFE_D)
 
+# Assigns at most ONE bot per downed/dead teammate so the entire team never abandons posts to pile on one revive.
 static func assign_rescuers(sim) -> Dictionary:
 	var victims: Array = []
 	for q in sim.players.values():
