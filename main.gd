@@ -985,18 +985,26 @@ func _process(delta: float) -> void:
 		# dedicated server draws nothing
 		return
 	clock += dt
+	if headless_session:
+		if my_id != 0 and snap.has("ps"):
+			self._move(minf(dt, 0.05))
+		if snap.get("ph", "") == "lobby" and not front_end.roster.is_empty():
+			self._lobby_ui()
+		self.timeout_ui()
+		_advance_direct_smoke()
+		return
 	sound.tick(dt)
 	landmark_details.tick_landmark_ground()
 	build_menu.local_note_t -= dt
 	# Your own character moves every rendered frame (not at the 60 Hz physics rate), so it glides at any
 	# monitor refresh rate; the simulation still checks every position it receives.
 	if my_id != 0 and snap.has("ps") and not pause_menu.paused:
-		self.move(minf(dt, 0.05))
+		self._move(minf(dt, 0.05))
 	var ph = snap.get("ph", "")
 	var in_game = ph in ["day", "dusk", "night", "result"]
 	menu_panel.visible = ph == ""
 	lobby_panel.visible = ph == "lobby"
-	banner.visible = in_game and ph != "result" and not gameplay_hud.help_open
+	banner.visible = phase_banner_visible(ph)
 	front.visible = not in_game
 	if front.visible:
 		front.queue_redraw()
@@ -1011,12 +1019,14 @@ func _process(delta: float) -> void:
 		build_menu.close_build()
 	# the large map covers the middle of the screen: the radio line waits until it closes
 	# the large map and the workbench tab hide the radio line
-	banner.text = "" if minimap.map_big or craft_open else snap.get("msg", "")
+	banner.text = "Match ended by vote" if result_without_winner() else ("" if minimap.map_big or craft_open else snap.get("msg", ""))
 	# the night bar pushes the boss bar down (src/ai/view/enemy_view.gd); the banner moves down with it
 	var boss_shown: bool = ph == "night" and snap.get("en", []).any(func(e): return e[1] == GameSim.BOSS)
 	banner.offset_top = 86 + EnemyView.NIGHT_BAR_H if boss_shown else 60 + EnemyView.NIGHT_BAR_H if ph == "night" else 86
 	if ph == "lobby":
-		front_end.lobby_ui()
+		self._lobby_ui()
+	self.timeout_ui()
+	_advance_direct_smoke()
 	hud.queue_redraw()
 	queue_redraw()
 	if shot_path != "" and clock >= shot_at:
