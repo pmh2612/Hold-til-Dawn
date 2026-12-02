@@ -82,8 +82,8 @@ GODOT_BIN="$(command -v godot)" npm test --prefix multiplayer-server
 python3 tests/hosted-client-integration.py
 python3 tests/match-worker-integration.py "$(command -v godot)"
 python3 tests/release-verification.py --mode clean
-godot --headless --path . -s tests/sim_check.gd
-godot --headless --path . -s tests/geometry_check.gd
+godot --headless --path . tests/SimCheck.tscn
+godot --headless --path . tests/GeometryCheck.tscn
 ```
 
 - `npm test` builds the service and runs its unit and integration tests. `GODOT_BIN` defaults to `/Applications/Godot.app/Contents/MacOS/Godot`, so set it on other systems.
