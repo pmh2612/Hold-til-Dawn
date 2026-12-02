@@ -994,6 +994,7 @@ func _process(delta: float) -> void:
 			self._move(minf(dt, 0.05))
 		if snap.get("ph", "") == "lobby" and not front_end.roster.is_empty():
 			self._lobby_ui()
+		banner.visible = phase_banner_visible(snap.get("ph", ""))
 		self.timeout_ui()
 		_advance_direct_smoke()
 		return
