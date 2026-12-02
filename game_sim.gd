@@ -303,6 +303,32 @@ func add_player(id, pname, role) -> bool:
 	SimPlayers.reset_player(self, players[id])
 	return true
 
+func _drop_leaver_inventory(p, whole_inventory: bool) -> void:
+	for index in range(p.inv.size()):
+		var slot = p.inv[index]
+		if slot == null or (not whole_inventory and slot[0] not in COMPONENT_IDS):
+			continue
+		p.inv[index] = null
+		SimInventory.player_drop(self, p.pos, slot[0], int(slot[1]))
+		var arrows_loaded := SimInventory.loaded(slot)
+		if arrows_loaded > 0:
+			SimInventory.player_drop(self, p.pos, "arrow", arrows_loaded)
+		var explosive_loaded := SimInventory.loaded_explosive(slot)
+		if explosive_loaded > 0:
+			SimInventory.player_drop(self, p.pos, "explosive_arrow", explosive_loaded)
+
+func remove_character(id) -> void:
+	var leaving = players.get(id)
+	if leaving != null:
+		SimSupplies.cancel_chest_unlock(self, leaving)
+		if radio_builder == id:
+			SimSupplies.cancel_radio_build(self)
+	construction = construction.filter(func(job): return job.owner != id)
+	players.erase(id)
+	order.erase(id)
+	votes.erase(id)
+	SimSupplies.sync_rescue_components(self)
+
 func remove_player(id) -> void:
 	var leaving = players.get(id, null)
 	if leaving != null:
