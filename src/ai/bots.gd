@@ -626,6 +626,16 @@ static func nearest(sim, p, pred, radius) -> Variant:
 				best = q
 	return best
 
+static func repair_door(sim, p, dt: float, door: int) -> bool:
+	if p.role != 2 or sim.count(p, "repair_kit") <= 0 or sim.field_door_cap(door) <= sim.doors[door] + 1.0:
+		return false
+	var target: Vector2 = GameSim.DOOR_POS[door]
+	var stand: Vector2 = target + GameSim.DOOR_DIR[door] * 1.2 * T
+	if p.pos.distance_to(stand) > 1.2 * T:
+		move(sim, p, stand, dt)
+		return true
+	return sim.use_tactical_item(p, "repair_kit", target)
+
 static func repair(sim, p, dt, urgent_only: bool = false) -> Variant:
 	if sim.count(p, "repair_kit") <= 0:
 		return false
