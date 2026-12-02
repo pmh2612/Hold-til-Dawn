@@ -270,13 +270,12 @@ func _tactical_options(sim, p: Dictionary, base: Dictionary, doors: Array, optio
 		_offer_item(sim, options, base, p, "bandage", "self", p.id, 40.0)
 	for ally: Dictionary in sim.players.values():
 		if ally.state == 0 and ally.hp < 0.7 * ally.maxhp and p.pos.distance_to(ally.pos) <= 3.0 * T:
-			_offer_item(sim, options, base, p, "healer_flask", "ally", ally.id, 44.0)
 			_offer_item(sim, options, base, p, "healing_flask", "ally", ally.id, 40.0)
 	for door: Dictionary in doors:
 		if p.role != 2 or door.hp > 0.85 * GameSim.DOOR_HP:
 			continue
 		if sim.phase == "day" and _repairable(sim, p, door.id):
-			_offer(options, base, p, {"kind": "repair", "target": door.id, "wood_available": sim.count(p, "wood")}, 39.0)
+			_offer(options, base, p, {"kind": "repair", "target": door.id, "kits_available": sim.count(p, "repair_kit")}, 39.0)
 		if p.pos.distance_to(GameSim.DOOR_POS[door.id]) <= 3.0 * T:
 			_offer_item(sim, options, base, p, "repair_kit", "door", door.id, 41.0)
 	if sim.phase == "day":
