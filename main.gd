@@ -187,6 +187,12 @@ func _set_notice(why: String) -> void:
 	status.text = why
 	front_end.directory_ui()
 
+func _name() -> String:
+	return str(front_end.get_player_name())
+
+func _key(keycode: Key) -> float:
+	return float(self.key(keycode))
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
