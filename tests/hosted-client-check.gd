@@ -14,8 +14,9 @@ class Client extends "res://main.gd":
 		super._ready()
 		for skin in ROLE_SKIN:
 			csheet[skin] = load(CHARS + skin + ".png")
-		_build_ui()
-		name_edit.text = callsign
+		if front_end.play_btn == null:
+			_build_ui()
+		front_end.name_edit.text = callsign
 		role_opt.selected = initial_role
 		_open_directory()
 
