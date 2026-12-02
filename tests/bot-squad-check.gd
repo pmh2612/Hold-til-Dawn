@@ -293,18 +293,30 @@ func _check_local_survival(squad, sim: GameSim) -> void:
 	sim.players[1].hp = sim.players[1].maxhp
 	engineer.hp = engineer.maxhp
 	healer.hp = 20
-	healer.flasks = 1
+	sim.set_count(healer, "healing_flask", 1)
 	healer.bot_cd = 0.0
 	GameSim.Bots.think(sim, healer, 0, 0.05)
-	_check(healer.flasks == 0 and healer.hp == 60 and squad.metrics.get("survival_flask") == 1, "A wounded Healer can heal itself beside a full-health teammate")
+	sim.clock += 0.6
+	sim.tick_tactical_items()
+	_check(sim.count(healer, "healing_flask") == 0 and healer.hp > 20 and squad.metrics.get("survival_area_heal") == 1,
+		"A wounded Healer heals itself from the normal area item")
+	sim.tactical_areas.clear()
+	healer.channel = 0.0
+	healer.item_cd = 0.0
 	var scout: Dictionary = sim.players[1]
 	scout.pos = engineer.pos
 	scout.hp = 20
-	healer.flasks = 1
-	var order := {"kind": "item", "item": "healer_flask", "target": scout.id, "recipient": "ally", "source": "openrouter"}
+	sim.set_count(healer, "healing_flask", 1)
+	var order := {"kind": "item", "item": "healing_flask", "target": scout.id, "recipient": "ally", "source": "openrouter"}
 	squad.jobs[healer.id] = order
 	squad.run_first(sim, healer, healer.pos, null, 0.05)
-	_check(scout.hp == 60 and healer.flasks == 0, "An ordered flask heals the chosen ally even with another teammate on the same tile")
+	var heal_centred: bool = sim.tactical_areas.any(func(area):
+		return area.kind == "heal" and Vector2(area.pos).distance_to(Vector2(scout.pos)) <= 1.8 * GameSim.T
+	)
+	sim.clock += 0.6
+	sim.tick_tactical_items()
+	_check(heal_centred and scout.hp > 20 and sim.count(healer, "healing_flask") == 0,
+		"An ordered heal creates an area at the named ally and raises their HP")
 	squad.local_survival = false
 
 
