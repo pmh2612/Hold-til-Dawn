@@ -939,6 +939,12 @@ static func bow_slot(arrows_: int, explosive_: int = 0, mode_: int = -1, id_: St
 static func collide(pos, radius, open) -> Variant:
 	return SimWorld.collide(pos, radius, open)
 
+static func count_in(slots, id) -> int:
+	return SimInventory.count_in(slots, id)
+
+func craft_have(p, id) -> int:
+	return SimSupplies.craft_have(self, p, id)
+
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)
 
