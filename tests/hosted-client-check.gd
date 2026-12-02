@@ -12,6 +12,7 @@ class Client extends "res://main.gd":
 
 	func _ready() -> void:
 		super._ready()
+		cinfo = JSON.parse_string(FileAccess.get_file_as_string(CHARS + "chars.json"))
 		for skin in ROLE_SKIN:
 			csheet[skin] = load(CHARS + skin + ".png")
 		if front_end.play_btn == null:
