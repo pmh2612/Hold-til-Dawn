@@ -39,6 +39,7 @@ func _run_checks() -> void:
 	_check_demo_bots()
 	check(_check_lobby_labels(), "lobby and result UI check reached its end")
 	_check_online_escape()
+	await _check_solo_lobby()
 	_check_managed_gameplay_input()
 	_check_sim_action_guards()
 	_check_worker_actions()
@@ -508,6 +509,36 @@ func _check_online_escape() -> void:
 				"Esc leaves the online " + phase_and_state[0])
 		peer.close()
 		client.multiplayer.multiplayer_peer = null
+	client.free()
+
+
+func _check_solo_lobby() -> void:
+	var client := Main.new()
+	root.add_child(client)
+	var ui := client.front_end
+	ui.solo_btn.pressed.emit()
+	var in_lobby: bool = client.solo and not client.networked() and client.sim != null and client.sim.phase == "lobby"
+	check(in_lobby, "Play Solo opens the local lobby before starting a match")
+	if in_lobby:
+		for frame in 4:
+			await physics_frame
+		await process_frame
+		check(client.lobby_panel.visible and client.snap.leader == client.my_id and not ui.start_btn.disabled,
+			"the solo player leads the visible crew lobby and can start")
+		check(ui.mode_opt.selected == 1 and client.sim.players.size() == 3,
+			"the solo lobby defaults to Medium with two bots")
+		check(not ui.mode_opt.disabled and ui.bot_row.is_visible_in_tree()
+			and not ui.bot_buttons[0].disabled and not ui.bot_buttons[1].disabled,
+			"the solo leader can choose a mode and add or remove bots")
+		ui.mode_opt.item_selected.emit(2)
+		ui.bot_buttons[1].pressed.emit()
+		check(client.sim.players.size() == 2, "Remove bot removes an AI teammate before the match")
+		ui.bot_buttons[0].pressed.emit()
+		ui.bot_buttons[0].pressed.emit()
+		ui.start_btn.pressed.emit()
+		check(client.sim.phase == "day" and client.sim.mode == 2
+			and client.sim.players.values().filter(func(p): return p.bot).size() == 3,
+			"Start launches the solo match with the chosen mode and bot count")
 	client.free()
 
 
