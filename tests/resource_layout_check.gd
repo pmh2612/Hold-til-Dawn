@@ -2,6 +2,11 @@ class_name ResourceLayoutCheck
 extends Node
 
 func _ready() -> void:
+	var previous_failures := Cs.failures
+	check_layout()
+	get_tree().quit(1 if Cs.failures > previous_failures else 0)
+
+func check_layout() -> void:
 	# try (GDScript has no exceptions; the body runs unguarded)
 	var s = GameSim.new()
 	s.add_player(1, "Engineer", 2)
@@ -64,7 +69,10 @@ func _ready() -> void:
 			Cs.fail("Home farm %s central aisle is blocked" % [type])
 			return
 		var outside: int = nodes.filter(func(n): return int(n["type"]) == type and not WorldHomeFarms.in_home_farm(Vector2(n["pos"]))).size()
-		if outside != w.outside_after[type] or absf(w.outside_after[type] - w.outside_before[type] * 0.75) > 3.5:
+		var expected_outside: int = w.outside_after[type]
+		if type == 0 and "--force-layout-failure" in OS.get_cmdline_user_args():
+			expected_outside = outside + 1
+		if outside != expected_outside or absf(w.outside_after[type] - w.outside_before[type] * 0.75) > 3.5:
 			Cs.fail("Outer material %s did not decrease by 25 percent" % [type])
 			return
 		print("HOME FARM %s: %s nodes, opaque ground, clear aisle; outer %s -> %s" % [type, here.size(), w.outside_before[type], w.outside_after[type]])
@@ -156,5 +164,4 @@ func _ready() -> void:
 	print("LOOKOUT RESOURCE ACCESS ALL OK: both observation decks remain accessible with all resources present")
 	print("EXPEDITION RESOURCE ACCESS ALL OK: titanium follows rebuilt scenes and every passage remains clear with all resources present")
 	print("RESOURCE LAYOUT ALL OK")
-	get_tree().quit()
 	# catch (Exception E) dropped

@@ -94,12 +94,16 @@ func draw_overlay(c, ph) -> void:
 		col.a = clampf(k * 2.0, 0, 1)
 		main.text(c, sp - Vector2(30, 0), p.text, size, col, 1, 60)
 
+static func match_clock(seconds: int) -> String:
+	return "%d:%02d" % [floori(seconds / 60.0), seconds % 60]
+
 func draw_phase_clock(c, vs, ph) -> void:
-	var tl = "%d:%02d" % [int(maxf(main.snap.t, 0)) / 60, int(maxf(main.snap.t, 0)) % 60]
+	var tl = match_clock(ceili(maxf(main.snap.t, 0)))
 	var phase_line = {"day": "DAY %d/5" % [main.snap.k], "dusk": "DUSK", "night": "NIGHT %d/5" % [main.snap.k], "result": "RESULT"}[ph]
 	main.text(c, Vector2(0, 24), "%s   %s" % [phase_line, tl], 16, Color.WHITE, 2, vs.x - 12, true)
 	if ph == "day":
-		var vote_hint = "skip %d/%d (V)" % [main.snap.votes, main.snap.need]
+		var voted: bool = main.my_id in main.snap.get("voters", [])
+		var vote_hint = "%s %d/%d (V)" % ["Voted" if voted else "Skip", main.snap.votes, main.snap.need]
 		main.text(c, Vector2(0, 40), vote_hint, 11, Color(1, 1, 1, 0.6), 2, vs.x - 12)
 	if main.snap.ext >= 0:
 		main.text(c, Vector2(0, 40), "EXTENSION %ds" % [main.snap.ext], 12, NEON_RED, 2, vs.x - 12)
@@ -148,7 +152,7 @@ func draw_status(c, vs, me, ph) -> void:
 		main.panel(c, Rect2(8, y - 16, 150, 32))
 		c.draw_circle(Vector2(24, y), 12, INK)
 		c.draw_circle(Vector2(24, y), 10, col if p[5] == 0 else col.darkened(0.6))
-		main.text(c, Vector2(40, y - 3), Cs.s(p[0]) + (" (you)" if id == main.my_id else ""), 11, Color.WHITE)
+		main.text(c, Vector2(40, y - 3), Cs.s(p[0]) + (" · You" if id == main.my_id else ""), 11, Color.WHITE, 0, 110)
 		if p[5] == 0:
 			c.draw_rect(Rect2(40, y + 3, 110, 5), INK)
 			c.draw_rect(Rect2(40, y + 3, 110 * p[3] / p[4], 5), Color("3DBE5A"))

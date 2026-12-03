@@ -29,8 +29,176 @@ func _ready() -> void:
 	run_checks()
 	# catch (Exception error) dropped
 
+func check_day_vote_feedback() -> void:
+	var s := GameSim.new()
+	s.add_player(1, "Eng", 2)
+	s.add_player(2, "Scout", 0)
+	s.add_player(3, "Healer", 1)
+	s.action(1, "start", 0)
+	var snap: Dictionary = s.snapshot()
+	self.check(snap.ps.size() == 3 and snap.need == 2 and snap.voters.is_empty(), "three humans need two votes and start with an empty voter list")
+	s.action(1, "vote", 0)
+	snap = s.snapshot()
+	self.check(snap.votes == 1 and snap.voters == [1], "one vote appears in both the aggregate and the voter list")
+	s.action(1, "vote", 0)
+	snap = s.snapshot()
+	self.check(snap.votes == 0 and snap.voters.is_empty(), "pressing vote again withdraws it")
+	s.action(1, "vote", 0)
+	s.action(2, "vote", 0)
+	s.t = GameSim.DAY_MAX - GameSim.DAY_MIN + 0.05
+	s.tick(0.025)
+	self.check(s.phase == "day" and s.snapshot().voters == [1, 2], "two early votes wait for the configured day minimum")
+	s.tick(0.05)
+	self.check(s.phase == "dusk", "two votes skip the rest of the day after the minimum")
+	s.dawn()
+	self.check(s.snapshot().voters.is_empty(), "dawn clears the voter list")
+	s.action(1, "vote", 0)
+	s.action(2, "vote", 0)
+	s.mark_vacant(2)
+	self.check(GameSim.snapshot_for(s.snapshot(), 3).voters == [1], "a vacant player is removed from the shared voter list")
+
+func check_vacancy_inventory() -> void:
+	var s := GameSim.new()
+	s.managed = true
+	s.add_player(1, "Eng", 2)
+	s.add_player(2, "Scout", 0)
+	s.add_player(3, "Healer", 1)
+	s.start_match(37)
+	var leaver: Dictionary = s.players[2]
+	for part_id in GameSim.COMPONENT_IDS:
+		s.set_count(leaver, part_id, 1)
+	s.set_count(leaver, "herb", 9)
+	s.mark_vacant(2)
+	s.resolve_vacancy(2, true, true)
+	for part_id in GameSim.COMPONENT_IDS:
+		var found: Array = s.drops.filter(func(d): return d.item == part_id)
+		self.check(found.size() == 1 and int(found[0].n) == 1 and found[0].player
+			and found[0].pos == leaver.pos and s.count(leaver, part_id) == 0,
+			"replacement drops %s once at departure" % part_id)
+	self.check(leaver.bot and leaver.replacement and s.count(leaver, "herb") == 9 and s.leader() == 1,
+		"replacement keeps ordinary inventory and cannot lead")
+	var removed: Dictionary = s.players[3]
+	s.set_count(removed, "wood", 4)
+	s.mark_vacant(3)
+	s.resolve_vacancy(3, false, true)
+	self.check(not s.players.has(3) and s.drops.any(func(d): return d.item == "wood" and int(d.n) == 4 and d.player and d.pos == removed.pos),
+		"removal drops inventory through the player pickup path")
+
+func check_replay_doors() -> void:
+	var orders: Array = []
+	var consumed_seeded_rng := true
+	var s := GameSim.new()
+	s.add_player(1, "Eng", 2)
+	for run_index in 2:
+		self.check(s.start_match(37) == "", "seeded replay starts")
+		var order: Array = [s.active.duplicate()]
+		for night_index in range(2, 4):
+			s.k = night_index
+			var before: int = s.rng.state
+			s.dawn()
+			consumed_seeded_rng = consumed_seeded_rng and s.rng.state != before
+			order.append(s.active.duplicate())
+		orders.append(order)
+	self.check(orders[0] == orders[1] and consumed_seeded_rng,
+		"seed 37 replays three door orders using only match RNG")
+
+func check_titanium_placement() -> void:
+	var s := GameSim.new()
+	s.n0 = 2
+	var invalid := 0
+	for seed_value in range(1, 41):
+		s.rng.seed = seed_value
+		SimWorld.gen_nodes(s)
+		var geometry: WorldGeometry = s.world
+		var generated: Array = s.nodes
+		var fixed: Array = generated.filter(func(n): return n.has("sprite") or int(n.type) != 3)
+		var occupied: Array = fixed.filter(func(n): return not n.get("ambient", false))
+		var primary_index := 0
+		for node in generated:
+			if int(node.type) != 3 or node.has("sprite"):
+				continue
+			var p: Vector2 = node.pos
+			var site := -1
+			if not node.get("ambient", false):
+				site = SimWorld.TITANIUM_SITES[primary_index % SimWorld.TITANIUM_SITES.size()]
+				primary_index += 1
+			var centre: Vector2 = geometry.lm_at.get(site, Vector2.ZERO)
+			s.nodes = occupied
+			geometry.rebuild(fixed, s.towers)
+			var accepted := SimWorld.titanium_spot_valid(s, p, site, centre)
+			s.nodes = generated
+			geometry.rebuild(generated, s.towers)
+			var standable := false
+			for direction in 8:
+				var stand := p + Vector2.from_angle(direction * TAU / 8.0) * 1.2 * GameSim.T
+				if IslandMap.on_land(stand, 0.3 * GameSim.T) and geometry.move_body_fast(stand, stand, 0.3 * GameSim.T, []) == stand and SimWorld.line_clear(s, stand, p, p):
+					standable = true
+					break
+			if not accepted or not standable:
+				print("Titanium seed %d site %d at %s: accepted=%s standable=%s" % [seed_value, site, p, accepted, standable])
+				invalid += 1
+			occupied.append(node)
+		if primary_index != 10 * GameSim.NODE_MUL:
+			print("Titanium seed %d: expected %d primary veins, got %d" % [seed_value, 10 * GameSim.NODE_MUL, primary_index])
+			invalid += 1
+	self.check(invalid == 0, "procedural titanium accepts only valid mineable sites for seeds 1 to 40")
+
+func check_replacement_rules() -> void:
+	var s := GameSim.new()
+	s.managed = true
+	s.add_player(1, "Eng", 2)
+	s.add_player(2, "Scout", 0)
+	s.add_player(3, "Healer", 1)
+	s.start_match(37)
+	var leaver: Dictionary = s.players[1]
+	for part_id in GameSim.COMPONENT_IDS:
+		s.set_count(leaver, part_id, 1)
+	s.set_count(leaver, "herb", 9)
+	s.mark_vacant(1)
+	s.resolve_vacancy(1, true, false)
+	self.check(leaver.bot and leaver.replacement and s.leader() == 2, "a replacement bot cannot lead the crew")
+	var kept := 0
+	for part_id in GameSim.COMPONENT_IDS:
+		kept += s.count(leaver, part_id)
+	self.check(kept == 0 and s.count(leaver, "herb") == 9, "a replacement hands radio parts to the crew without an inventory drop")
+	var r := GameSim.new()
+	r.add_player(1, "Eng", 2)
+	r.add_player(2, "Scout", 0)
+	r.add_player(3, "Healer", 1)
+	r.start_match(37)
+	var helper: Dictionary = r.players[1]
+	var dead: Dictionary = r.players[2]
+	var downed: Dictionary = r.players[3]
+	helper.bot = true
+	helper.inter = true
+	r.set_count(helper, "revive", 1)
+	dead.state = 2
+	downed.state = 1
+	dead.pos = helper.pos + Vector2(0.5 * GameSim.T, 0)
+	downed.pos = helper.pos + Vector2(-0.5 * GameSim.T, 0)
+	helper.revive_target = dead.id
+	var target = SimPlayers.revive_target_for(r, helper)
+	self.check(target != null and target.id == downed.id, "an ordinary bot switches to a downed teammate in reach")
+
 func run_checks() -> void:
 	var arguments = OS.get_cmdline_user_args()
+	if arguments.has("--replay-doors-only"):
+		check_replay_doors()
+		print("FAILED %d" % [fails] if fails else "ALL OK")
+		get_tree().quit(1 if fails else 0)
+		return
+	if arguments.has("--titanium-only"):
+		check_titanium_placement()
+		print("FAILED %d" % [fails] if fails else "ALL OK")
+		get_tree().quit(1 if fails else 0)
+		return
+	if arguments.has("--multiplayer-only"):
+		check_day_vote_feedback()
+		check_vacancy_inventory()
+		check_replacement_rules()
+		print("FAILED %d" % [fails] if fails else "ALL OK")
+		get_tree().quit(1 if fails else 0)
+		return
 	if arguments.has("--bosses-only"):
 		check_bosses()
 		print("FAILED %d" % [fails] if fails else "ALL OK")
@@ -44,6 +212,11 @@ func run_checks() -> void:
 		check_bots()
 	if not arguments.has("--progression-only"):
 		check_items()
+		check_titanium_placement()
+		check_replay_doors()
+		check_day_vote_feedback()
+		check_vacancy_inventory()
+		check_replacement_rules()
 	if not arguments.has("--progression-only"):
 		check_bosses()
 	print("FAILED %d" % [fails] if fails else "ALL OK")

@@ -21,6 +21,15 @@ var lobby_count = Label.new()
 var role_cards = []
 var bot_buttons = []
 var portraits = {}
+var play_btn: Button
+var solo_btn: Button
+var directory_controls := VBoxContainer.new()
+var create_btn := Button.new()
+var refresh_btn := Button.new()
+var cancel_btn := Button.new()
+var room_rows: Array = []
+var ready_btn := Button.new()
+
 var audio_credits: AcceptDialog
 static var ROLE_INFO = [["MOBILITY", "Fast movement & attacks"], ["SUPPORT", "5 Healing flasks & fast revives"], ["DEFENCE", "Towers & repairs"]]
 
@@ -33,9 +42,62 @@ var main: Main
 func _init(host: Main) -> void:
 	main = host
 
+func directory_ui() -> void:
+	if main.directory == null or play_btn == null:
+		return
+	var online: bool = main.directory.state == Main.LobbyClient.State.ONLINE
+	var offline: bool = main.directory.state in [Main.LobbyClient.State.CLOSED, Main.LobbyClient.State.OFFLINE, Main.LobbyClient.State.DEGRADED]
+	var idle: bool = main.connection == Main.Connection.DIRECTORY
+	play_btn.visible = not main.directory_open
+	# Play Solo stays on the title screen in every main.directory state, so an offline server never blocks a crew
+	if solo_btn:
+		solo_btn.visible = not main.solo
+	directory_controls.visible = main.directory_open
+	create_btn.visible = online
+	create_btn.disabled = not idle or not main.directory.create_available
+	refresh_btn.visible = online or offline
+	refresh_btn.disabled = not idle
+	refresh_btn.text = "Refresh" if online else "Retry"
+	cancel_btn.visible = main.directory_open and main.connection <= Main.Connection.ADMITTED
+	var detail := main.notice
+	if main.directory_open and idle:
+		if offline:
+			detail = "Server offline" if main.notice.is_empty() or main.notice == "Server offline" else main.notice + "\nServer offline"
+		elif main.directory.state == Main.LobbyClient.State.CONNECTING:
+			detail = "Connecting…"
+		elif main.directory.create_code == "server_full" and detail != "Server full":
+			detail = "Server full" if main.notice.is_empty() else "Server full\n" + main.notice
+		elif main.directory.create_code == "server_draining" and detail != "Server maintenance":
+			detail = "Server maintenance" if main.notice.is_empty() else "Server maintenance\n" + main.notice
+		elif online and main.directory.rooms.is_empty() and main.notice.is_empty():
+			detail = "No rooms available."
+	main.status.text = detail
+	var ids: Array = main.directory.rooms.keys()
+	for i in room_rows.size():
+		var row: Dictionary = room_rows[i]
+		row.panel.visible = online and i < ids.size()
+		row.id = ids[i] if row.panel.visible else ""
+		if row.panel.visible:
+			var room: Dictionary = main.directory.rooms[row.id]
+			var state := str({"waiting": "Waiting", "playing": "Running", "timeout": "Paused",
+				"result": "Results", "recovering": "Recovering"}.get(room.state))
+			if room.state == "waiting" and room.available == 0:
+				state = "Full"
+			row.heading.text = room.name
+			row.info.text = "%d/5  ·  %s  ·  %s" % [room.humans, GameSim.MODES[room.mode], state]
+			row.join.disabled = not idle or not room.joinable
+
 func lobby_ui() -> void:
-	var eng = false
-	var ids = main.snap.ps.keys()
+	var eng: bool = false
+	var ids: Array = main.snap.ps.keys()
+	var managed: bool = main.connection == Main.Connection.CREW or main.snap.has("room")
+	var room: Dictionary = main.snap.get("room", {})
+	var development: bool = room.get("development", false)
+	var leader: bool = main.my_id == main.snap.leader
+	var can_manage_bots := leader and (not managed or development)
+	var ready_peers: Array = room.get("ready", [])
+	var bots: Array = room.get("bots", [])
+	var humans: int = ids.size() - bots.size()
 	for i in roster.size():
 		var row = roster[i]
 		var occupied = i < ids.size()
@@ -43,38 +105,124 @@ func lobby_ui() -> void:
 		if occupied:
 			var id: int = int(ids[i])
 			var p = main.snap.ps[id]
+			var bot: bool = id < 0 or id in bots
 			eng = eng or p[1] == 2
 			row.name.text = Cs.s(p[0]) + ("  / YOU" if id == main.my_id else "")
-			row.meta.text = Cs.s(GameSim.ROLES[p[1]]) + ("  ·  AI teammate" if id < 0 else "  ·  You")
-			row.badge.text = "LEADER" if id == main.snap.leader else "BOT" if id < 0 else "CREW"
+			# A managed room reports readiness; a direct room names the local player, remote humans and AI.
+			# Both a negative bot id and a managed bot identifier mean an AI teammate.
+			var readiness: String = "Ready" if id in ready_peers else "Not ready"
+			var who: String = "AI teammate" if bot else (readiness if managed else ("You" if id == main.my_id else "Crew"))
+			row.meta.text = Cs.s(GameSim.ROLES[p[1]]) + "  ·  " + who
+			row.badge.text = "LEADER" if id == main.snap.leader else ("BOT" if bot else ("READY" if id in ready_peers else "CREW"))
 			row.badge.add_theme_color_override("font_color", Main.ROLE_COL[p[1]])
 			row.icon.texture = self.portrait(p[1])
 			row.name.modulate = Color.WHITE
 		else:
-			row.name.text = "Empty slot"
+			row.name.text = "Open crew slot"
 			row.name.modulate = Color("64788A")
-			row.meta.text = "Add bot"
+			row.meta.text = "Add a bot to fill this slot" if can_manage_bots else "Waiting for a crewmate"
 			row.badge.text = "%02d" % [i + 1]
 			row.badge.add_theme_color_override("font_color", Color("435768"))
 	lobby_count.text = "%d / 5 CREW" % [ids.size()]
 	lobby_text.text = main.snap.get("msg", "")
-	var leader: bool = main.my_id == main.snap.leader
-	start_btn.text = "START  >" if leader else "WAITING FOR LEADER"
-	start_btn.disabled = not leader or not eng
-	lobby_hint.text = "Ready" if eng else "Need Engineer"
-	lobby_hint.modulate = Color("89A498") if eng else Color("F2B544")
+	start_btn.text = "START EXPEDITION  >" if leader else "WAITING FOR LEADER"
+	var reason := ""
+	# a development room with a bot may start from one Ready human
+	var dev_start := development and not bots.is_empty() and not ready_peers.is_empty()
+	if dev_start:
+		start_btn.text = "DEVELOPMENT START  >" if leader else "WAITING FOR LEADER"
+	if not eng:
+		reason = "An Engineer is required to start."
+	elif managed and ready_peers.size() != humans and not dev_start:
+		var waiting: int = humans - ready_peers.size()
+		reason = "1 player still needs to mark Ready." if waiting == 1 else "%d players still need to mark Ready." % waiting
+	start_btn.disabled = not leader or not reason.is_empty()
+	lobby_hint.text = reason if not reason.is_empty() else "Ready"
+	lobby_hint.modulate = Color("F2B544") if not reason.is_empty() else Color("89A498")
 	if not main.snap.ps.has(main.my_id):
-		lobby_hint.text = "Lobby full."
+		lobby_hint.text = "Lobby full or match running. Rejoin later."
 	lobby_role.disabled = not main.snap.ps.has(main.my_id)
 	if main.snap.ps.has(main.my_id) and not lobby_role.has_focus():
 		lobby_role.selected = main.snap.ps[main.my_id][1]
 	mode_opt.disabled = not leader
-	bot_row.visible = leader
-	bot_buttons[0].disabled = ids.size() >= 5
-	bot_buttons[1].disabled = not ids.any(func(id): return id < 0)
+	ready_btn.visible = managed
+	ready_btn.disabled = not main.snap.ps.has(main.my_id)
+	ready_btn.text = "Mark not ready" if main.my_id in ready_peers else "Mark ready"
+	bot_row.visible = can_manage_bots
+	if bot_buttons.size() == 2:
+		bot_buttons[0].disabled = ids.size() >= 5
+		bot_buttons[1].disabled = not ids.any(func(id): return id < 0 or id in bots)
 	if not mode_opt.has_focus():
 		mode_opt.selected = main.snap.mode
 	self.update_role_cards()
+
+func build_directory_ui() -> void:
+	directory_controls.add_theme_constant_override("separation", 6)
+	directory_controls.hide()
+	menu.add_child(directory_controls)
+	for i in 3:
+		var panel = PanelContainer.new()
+		panel.add_theme_stylebox_override("panel", self.ui_style(Color("152330"), Color("2C4050"), 1, 5))
+		panel.hide()
+		directory_controls.add_child(panel)
+		var line = HBoxContainer.new()
+		panel.add_child(line)
+		var labels = VBoxContainer.new()
+		labels.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(labels)
+		var heading = Label.new()
+		heading.add_theme_font_size_override("font_size", 15)
+		heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		var info = Label.new()
+		info.add_theme_font_size_override("font_size", 11)
+		info.add_theme_color_override("font_color", Color("A8B7C4"))
+		labels.add_child(heading)
+		labels.add_child(info)
+		var join = self.ui_button("Join")
+		line.add_child(join)
+		var row = {"id": "", "panel": panel, "heading": heading, "info": info, "join": join}
+		join.pressed.connect(func():
+			var room_id: String = row.id
+			if not room_id.is_empty():
+				main._request_room(room_id)
+		)
+		room_rows.append(row)
+	var actions = HBoxContainer.new()
+	directory_controls.add_child(actions)
+	create_btn.text = "Create room"
+	create_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	create_btn.custom_minimum_size.y = 32
+	create_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	self.style_primary(create_btn)
+	create_btn.pressed.connect(func():
+		var signal_args = []
+		main._request_room()
+	)
+	actions.add_child(create_btn)
+	refresh_btn.text = "Refresh"
+	refresh_btn.custom_minimum_size.y = 32
+	refresh_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	refresh_btn.pressed.connect(func():
+		if main.directory.state != Main.LobbyClient.State.ONLINE:
+			main._open_directory()
+		else:
+			main._set_notice("")
+			main.directory.refresh()
+	)
+	actions.add_child(refresh_btn)
+	cancel_btn.text = "Cancel"
+	cancel_btn.custom_minimum_size.y = 32
+	cancel_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	cancel_btn.pressed.connect(func():
+		if main.connection == Main.Connection.DIRECTORY:
+			main.directory_open = false
+			main.directory.close()
+			main._set_notice("")
+		else:
+			main._back_to_menu("Join cancelled")
+	)
+	actions.add_child(cancel_btn)
+	directory_controls.hide()
 
 func build_ui() -> void:
 	# variable fonts: a semi-bold weight reads better over the dark HUD and the busy ground
@@ -131,12 +279,13 @@ func build_ui() -> void:
 	menu.add_child(self.ui_label("ROLE", 10, Color("8499AC")))
 	menu.add_child(main.role_opt)
 	menu.add_child(self.role_card(main.role_opt))
-	var play_btn = self.ui_button("PLAY  >", true)
-	play_btn.pressed.connect(func():
-		var signal_args = []
-		main.start_local()
-	)
+	play_btn = self.ui_button("PLAY  >", true)
+	play_btn.pressed.connect(main._open_directory)
 	menu.add_child(play_btn)
+	solo_btn = self.ui_button("PLAY SOLO")
+	solo_btn.pressed.connect(main.start_solo)
+	menu.add_child(solo_btn)
+	build_directory_ui()
 	var credits_btn = self.ui_button("AUDIO CREDITS")
 	credits_btn.custom_minimum_size.y = 26
 	credits_btn.add_theme_font_size_override("font_size", 11)
@@ -223,6 +372,13 @@ func build_ui() -> void:
 		main.act("mode", signal_args[0])
 	)
 	setup.add_child(mode_opt)
+	ready_btn.text = "Mark ready"
+	ready_btn.pressed.connect(func():
+		var ready: Array = main.snap.get("room", {}).get("ready", [])
+		main.act("ready", main.my_id not in ready)
+	)
+	ready_btn.hide()
+	setup.add_child(ready_btn)
 	for b in [["Add bot", "add_bot"], ["Remove bot", "remove_bot"]]:
 		var bb = self.ui_button(b[0])
 		bb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -269,6 +425,7 @@ func build_ui() -> void:
 	main.banner.add_theme_constant_override("outline_size", 5)
 	main.banner.add_theme_color_override("font_outline_color", Color.BLACK)
 	root.add_child(main.banner)
+	main.pause_menu.setup_timeout(root)
 
 func theme() -> Variant:
 	var th = Theme.new()

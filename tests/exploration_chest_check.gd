@@ -21,7 +21,7 @@ func run() -> void:
 	s.add_player(1, "Scout", 0)
 	s.add_player(2, "Engineer", 2)
 	s.add_player(-1, "Bot helper", 1)
-	s.start_match()
+	s.start_match(37)
 	var w = s.world
 	var seen = {}
 	var amounts = {}

@@ -1,6 +1,8 @@
 class_name GameSim
 extends RefCounted
 
+signal rescue_progress(actor_id: int, target_id: int, progress: float)
+
 # Owner: Pham Minh Hieu. Server-only match rules (GDD chapters 2-3): the public API used by the network
 # (AddPlayer, RemovePlayer, Input, Action, Tick, Snapshot), core constants, match state and crafting.
 # The rules themselves are static parts, one file per owner (src/gameplay/sim_*.gd, src/ai/sim_*.gd,
@@ -70,6 +72,14 @@ var msg = ""
 var last_door = -1
 # [win, cause, night reached] while the result screen shows
 var result
+var result_info = null
+var seed_at_start: int = 0
+var managed: bool = false
+var frozen: bool = false
+var bot_decision_policy: Callable
+var bot_squad
+const Bots = preload("res://src/ai/bots.gd")
+
 var msg_t = 0.0
 var next_id = 0
 var n0 = 1
@@ -279,45 +289,110 @@ var harvest_snapshot_source
 var harvest_snapshot = []
 var harvest_snapshot_state = []
 
-func leader() -> Variant:
-	return order[0] if order.size() > 0 else 0
+func leader() -> int:
+	for id in order:
+		if not players[id].bot:
+			return id
+	return 0
 
-func add_player(id, pname, role) -> void:
-	# ponytail: no joining mid-match (GDD: rejoin is out of scope).
+func add_player(id, pname, role) -> bool:
 	if phase != "lobby" or players.size() >= 5 or players.has(id):
-		return
+		return false
 	players[id] = {"id": id, "name": pname.substr(0, 16), "role": clampi(role, 0, 2), "pos": Vector2.ZERO, "tp": 0, "bot": false}
 	order.append(id)
 	SimPlayers.reset_player(self, players[id])
+	return true
 
-func remove_player(id) -> void:
-	var leaving = players.get(id, null)
+func _drop_leaver_inventory(p, whole_inventory: bool) -> void:
+	for index in range(p.inv.size()):
+		var slot = p.inv[index]
+		if slot == null or (not whole_inventory and slot[0] not in COMPONENT_IDS):
+			continue
+		p.inv[index] = null
+		SimInventory.player_drop(self, p.pos, slot[0], int(slot[1]))
+		var arrows_loaded := SimInventory.loaded(slot)
+		if arrows_loaded > 0:
+			SimInventory.player_drop(self, p.pos, "arrow", arrows_loaded)
+		var explosive_loaded := SimInventory.loaded_explosive(slot)
+		if explosive_loaded > 0:
+			SimInventory.player_drop(self, p.pos, "explosive_arrow", explosive_loaded)
+
+func remove_character(id) -> void:
+	var leaving = players.get(id)
 	if leaving != null:
 		SimSupplies.cancel_chest_unlock(self, leaving)
-		for part_id in COMPONENT_IDS:
-			if SimInventory.take(self, leaving, part_id, 1):
-				SimInventory.player_drop(self, leaving.pos, part_id, 1)
+		if radio_builder == id:
+			SimSupplies.cancel_radio_build(self)
+	construction = construction.filter(func(job): return job.owner != id)
 	players.erase(id)
 	order.erase(id)
 	votes.erase(id)
-	if self.humans() == 0:
-		for b in players.keys():
-			players.erase(b)
-			order.erase(b)
+	SimSupplies.sync_rescue_components(self)
+
+func remove_player(id) -> void:
+	var leaving = players.get(id)
+	if leaving != null:
+		_drop_leaver_inventory(leaving, false)
+	remove_character(id)
+	if not managed and humans() == 0:
+		for bot_id in players.keys():
+			remove_character(bot_id)
 		if phase != "lobby":
 			SimPhases.to_lobby(self)
+
+func mark_vacant(id) -> void:
+	var p = players.get(id)
+	if p == null:
+		return
+	SimSupplies.cancel_chest_unlock(self, p)
+	if radio_builder == id:
+		SimSupplies.cancel_radio_build(self)
+	construction = construction.filter(func(job): return job.owner != id)
+	p.tower_build_t = 0.0
+	p.craft_idx = -1
+	p.open_chest = -1
+	p.gathering = false
+	p.gather_acc = 0.0
+	order.erase(id)
+	votes.erase(id)
+	p.atk = false
+	p.inter = false
+	p.ent = false
+
+func resolve_vacancy(id, replace, drop_inventory = true) -> void:
+	var p = players.get(id)
+	if p == null:
+		return
+	# Replacement bots cannot install radio parts, so the parts always go back to the crew.
+	if drop_inventory or replace:
+		_drop_leaver_inventory(p, drop_inventory and not replace)
+	if replace:
+		p.awaiting_resume_input = false
+		Bots.replace(p)
+		SimSupplies.sync_rescue_components(self)
+	else:
+		remove_character(id)
 
 func humans() -> Variant:
 	return players.values().filter(func(p): return not p.bot).size()
 
 func input(id, pos, aim, atk, inter, ent, tp, sequence = null) -> void:
-	if sequence == null: sequence = 0
+	if sequence == null:
+		sequence = 0
+	if frozen or (managed and (phase not in ["day", "dusk", "night"] or int(sequence) <= 0)):
+		return
 	var p = players.get(id)
 	if p == null or not pos.is_finite() or not is_finite(aim):
+		return
+	if managed and tp != p.tp:
 		return
 	if sequence > 0 and sequence <= p.input_sequence:
 		return
 	p.input_sequence = sequence
+	if p.get("awaiting_resume_input", false) and not inter:
+		p.gathering = false
+		p.gather_acc = 0.0
+	p.awaiting_resume_input = false
 	if SimPlayers.is_reacting(p):
 		p.atk = false
 		p.inter = false
@@ -344,7 +419,11 @@ func input(id, pos, aim, atk, inter, ent, tp, sequence = null) -> void:
 
 func action(id, kind, arg) -> void:
 	var p = players.get(id)
-	if p == null:
+	if p == null or frozen:
+		return
+	if managed and phase not in ["day", "dusk", "night"] and kind not in ["role", "mode", "add_bot", "remove_bot"]:
+		return
+	if p.get("replacement", false) and kind in ["craft", "tower", "build", "open_chest", "radio_insert", "radio_repair"]:
 		return
 	# Team communication remains available while stunned, downed or dead.
 	if kind == "chat" or kind == "quick_chat":
@@ -353,25 +432,26 @@ func action(id, kind, arg) -> void:
 	if SimPlayers.is_reacting(p) and not kind in ["select", "lobby", "cancel_craft"]:
 		return
 	if kind == "role":
-		if phase == "lobby":
-			p.role = clampi(int(arg), 0, 2)
+		if phase == "lobby" and arg is int:
+			p.role = clampi(arg, 0, 2)
 			SimPlayers.reset_player(self, p)
 	elif kind == "mode":
-		if phase == "lobby" and id == self.leader():
-			mode = clampi(int(arg), 0, 2)
+		if phase == "lobby" and id == self.leader() and arg is int:
+			mode = clampi(arg, 0, 2)
 	elif kind == "start":
 		if phase == "lobby" and id == self.leader():
 			var err = self.start_match()
 			if err != "":
 				SimPlayers.say(self, err)
 	elif kind == "add_bot":
-		if id == self.leader():
+		if id == self.leader() and (not managed or OS.is_debug_build()):
 			Bots.add(self)
 	elif kind == "remove_bot":
-		if id == self.leader():
+		if id == self.leader() and (not managed or OS.is_debug_build()):
 			Bots.remove(self)
 	elif kind == "craft":
-		SimPlayers.craft(self, p, int(arg))
+		if arg is int:
+			SimPlayers.craft(self, p, arg)
 	elif kind == "radio_open":
 		pass  # Opening the radio station panel no longer auto-installs parts; players deposit carried parts explicitly.
 	elif kind == "radio_insert":
@@ -393,11 +473,13 @@ func action(id, kind, arg) -> void:
 		elif p.state == 0 and SimInventory.count(self, p, "bandage") > 0 and p.hp < p.maxhp and p.channel <= 0:
 			p.channel = 2.0
 	elif kind == "select":
-		p.sel = clampi(int(arg), 0, HOTBAR - 1)
+		if arg is int:
+			p.sel = clampi(arg, 0, HOTBAR - 1)
 	elif kind == "move_item":
 		SimInventory.move_slot(self, p, arg)
 	elif kind == "open_chest":
-		SimSupplies.open_chest_panel(self, p, int(arg))
+		if arg is int:
+			SimSupplies.open_chest_panel(self, p, arg)
 	elif kind == "pickup":
 		SimInventory.pick_up(self, p)
 	elif kind == "drop_slot":
@@ -425,11 +507,11 @@ func action(id, kind, arg) -> void:
 			else:
 				votes[id] = true
 	elif kind == "skip":
-		if id == 1 and OS.is_debug_build() and phase in ["day", "dusk", "night"]:
+		if not managed and id == 1 and OS.is_debug_build() and phase in ["day", "dusk", "night"]:
 			enemies.clear()
 			t = 0.0
 
-func start_match() -> Variant:
+func start_match(replay_seed: Variant = null) -> String:
 	var eng = false
 	for p in players.values():
 		if p.role == 2:
@@ -437,7 +519,13 @@ func start_match() -> Variant:
 	if not eng:
 		return "Need at least one Engineer"
 	# ponytail: GDD wants 3-5 players, all Ready (BAL-01, card H08); 1+ allowed until the Ready lobby exists.
-	rng.randomize()
+	if bot_squad != null:
+		bot_squad.reset()
+	if replay_seed == null:
+		rng.randomize()
+	else:
+		rng.seed = int(replay_seed)
+	seed_at_start = int(rng.seed)
 	chat.clear()
 	n0 = players.size()
 	k = 1
@@ -463,6 +551,14 @@ func start_match() -> Variant:
 	built_walls = []
 	clock = 0.0
 	last_door = -1
+	bot_step_accumulator = 0.0
+	if managed:
+		result = ""
+		result_info = null
+		door_pause = [0.0, 0.0, 0.0]
+		ext = -1.0
+		pad_clear = [0.0, 0.0, 0.0]
+		next_id = 0
 	SimBosses.draw_bosses(self)
 	SimWorld.gen_nodes(self)
 	for p in players.values():
@@ -473,6 +569,8 @@ func start_match() -> Variant:
 	return ""
 
 func tick(dt) -> void:
+	if frozen:
+		return
 	chat.elapsed += maxf(0, float(dt))
 	if phase == "lobby":
 		return
@@ -480,6 +578,8 @@ func tick(dt) -> void:
 	msg_t -= dt
 	clock += dt
 	if phase == "result":
+		if managed and t <= 0:
+			SimPhases.to_lobby(self)
 		return
 	for i in 3:
 		door_pause[i] -= dt
@@ -565,7 +665,13 @@ func snapshot() -> Variant:
 	for id in players:
 		var p = players[id]
 		ps[id] = [p.name, p.role, p.pos, p.hp, p.maxhp, p.state, p.bleed, p.inv, p.weapon, p.armour, 0, p.swing > 0, p.aim, p.channel, p.revive_p, p.tp, p.note if p.note_t > 0 else "", p.kills, p.dmg, p.inside, p.entry, p.gather_acc, p.activity, p.activity_target, p.input_sequence, p.sel, p.craft_idx, p.craft_t / SimPlayers.player_craft_duration(self, p, int(p.craft_idx)) if p.craft_idx >= 0 else 0.0, p.revives, p.taken, p.get("haste_until", 0.0) > clock, p.get("repair_kit_t", 0.0), p.open_chest, p.unlock_chest, float(p.unlock_t) / CHEST_UNLOCK_TIME, p.chest_use_seq]
-	return {"chat": chat.snapshot(), "audio": audio_events.duplicate(), "ph": phase, "t": t, "k": k, "base": base_hp, "doors": doors, "active": active, "ps": ps, "attack_pose": snapshot_attack_poses(), "hit_reactions": snapshot_hit_reactions(), "poisoned": snapshot_poisoned(), "slowed": snapshot_slowed(), "rooted": snapshot_rooted(), "en": enemies.map(func(e): return [e.id, e.type, e.pos, e.hp, e.maxhp, e.r, e.get("kind", -1), SimBosses.boss_look(self, e), e.get("face", 0.0), e.get("swing", 0.0) > 0, e.get("stun_until", 0.0) > clock, e.get("slow_until", 0.0) > clock, float(e.get("act_t", 0.0)), clock - float(e.get("slam_at", -99.0))]), "chains": SimChainwarden.snapshot(self), "proj": proj.map(func(b): return [b.pos, b.get("kind", "spit"), Vector2(b.vel).angle()]), "tele": tele.filter(func(tl): return not tl.get("hidden", false)).map(func(tl): return [tl.pos, tl.r, tl.t / tl.dur, tl.kind, tl.end, tl.ang, tl.spread, tl.get("acid_from", null), tl.get("fx_style", ""), tl.get("ring_inner", 0.0)]), "acid_pools": SimBosses.acid_pools_snapshot(self), "boss_fx": SimBossSkills.snapshot(self), "nodes": snapshot_nodes(), "drops": drops.map(func(d): return [d.pos, d.item, d.n, d.ttl]), "msg": msg if msg_t > 0 or phase == "result" else "", "unlock": unlock, "votes": votes.size(), "need": ceili(0.6 * self.humans()), "leader": self.leader(), "mode": mode, "ext": ext, "pads": pad_clear, "broken": broken, "dpause": door_pause.map(func(v): return v > 0), "inside_en": SimPhases.enemy_inside(self), "tw": towers.filter(func(tw): return tw != null).map(func(tw): return [tw.slot, tw.pos, tw.hp, tw.wrecked, tw.target != null, tw.target if tw.target != null else Vector2.ZERO]), "free_tower": free_tower, "nq": [SimNightSpawns.night_killed(self), night_quota], "sup": SimSupplies.supply_snapshot(self), "chests": SimSupplies.chest_contents_snapshot(self), "rescue": SimSupplies.rescue_snapshot(self), "construction": SimConstruction.construction_snapshot(self), "boss_next": SimBosses.boss_kind_for(self, k) if k == 2 or k == 4 else -1, "sto": storage, "walls": built_walls.map(func(w): return [w.pos, w.vert, w.hp, w.maxhp, w.kind]), "result": result, "tactical": SimTacticalItems.tactical_snapshot(self), "arrows": arrows.map(func(a): return [a.pos, a.vel.angle(), a.get("explosive", false)])}
+	return {"chat": chat.snapshot(), "audio": audio_events.duplicate(), "ph": phase, "t": t, "k": k, "base": base_hp, "doors": doors, "active": active, "ps": ps, "attack_pose": snapshot_attack_poses(), "hit_reactions": snapshot_hit_reactions(), "poisoned": snapshot_poisoned(), "slowed": snapshot_slowed(), "rooted": snapshot_rooted(), "en": enemies.map(func(e): return [e.id, e.type, e.pos, e.hp, e.maxhp, e.r, e.get("kind", -1), SimBosses.boss_look(self, e), e.get("face", 0.0), e.get("swing", 0.0) > 0, e.get("stun_until", 0.0) > clock, e.get("slow_until", 0.0) > clock, float(e.get("act_t", 0.0)), clock - float(e.get("slam_at", -99.0))]), "chains": SimChainwarden.snapshot(self), "proj": proj.map(func(b): return [b.pos, b.get("kind", "spit"), Vector2(b.vel).angle()]), "tele": tele.filter(func(tl): return not tl.get("hidden", false)).map(func(tl): return [tl.pos, tl.r, tl.t / tl.dur, tl.kind, tl.end, tl.ang, tl.spread, tl.get("acid_from", null), tl.get("fx_style", ""), tl.get("ring_inner", 0.0)]), "acid_pools": SimBosses.acid_pools_snapshot(self), "boss_fx": SimBossSkills.snapshot(self), "nodes": snapshot_nodes(), "drops": drops.map(func(d): return [d.pos, d.item, d.n, d.ttl]), "msg": msg if msg_t > 0 or phase == "result" else "", "unlock": unlock, "votes": votes.size(), "voters": votes.keys(), "need": ceili(0.6 * self.humans()), "leader": self.leader(), "mode": mode, "ext": ext, "pads": pad_clear, "broken": broken, "dpause": door_pause.map(func(v): return v > 0), "inside_en": SimPhases.enemy_inside(self), "tw": towers.filter(func(tw): return tw != null).map(func(tw): return [tw.slot, tw.pos, tw.hp, tw.wrecked, tw.target != null, tw.target if tw.target != null else Vector2.ZERO]), "free_tower": free_tower, "nq": [SimNightSpawns.night_killed(self), night_quota], "sup": SimSupplies.supply_snapshot(self), "chests": SimSupplies.chest_contents_snapshot(self), "rescue": SimSupplies.rescue_snapshot(self), "construction": SimConstruction.construction_snapshot(self), "boss_next": SimBosses.boss_kind_for(self, k) if k == 2 or k == 4 else -1, "sto": storage, "walls": built_walls.map(func(w): return [w.pos, w.vert, w.hp, w.maxhp, w.kind]), "result": result, "result_info": result_info, "tactical": SimTacticalItems.tactical_snapshot(self), "arrows": arrows.map(func(a): return [a.pos, a.vel.angle(), a.get("explosive", false)])}
+
+static func snapshot_for(data: Dictionary, recipient: int) -> Dictionary:
+	var scoped := data.duplicate()
+	var views: Dictionary = data.chests
+	scoped.chests = {recipient: views[recipient]} if views.has(recipient) else {}
+	return scoped
 
 func tick_bots(dt: float) -> void:
 	bot_step_accumulator += dt
@@ -765,6 +871,12 @@ func night() -> void:
 func end(win, why) -> void:
 	SimPhases.end(self, win, why)
 
+func end_without_winner(why) -> void:
+	SimPhases.end_without_winner(self, why)
+
+func say(s) -> void:
+	SimPlayers.say(self, s)
+
 func to_lobby() -> void:
 	SimPhases.to_lobby(self)
 
@@ -806,6 +918,78 @@ func supply_snapshot() -> Variant:
 
 func line_clear(a, b, ignore = null) -> Variant:
 	return SimWorld.line_clear(self, a, b, ignore)
+
+static func wall_dist(pos) -> Variant:
+	return SimWorld.wall_dist(pos)
+
+func any_breach() -> Variant:
+	return SimPhases.any_breach(self)
+
+func at_storage(p) -> bool:
+	return SimInventory.at_storage(self, p)
+
+func boss_kind_for(night_) -> int:
+	return SimBosses.boss_kind_for(self, night_)
+
+static func boss_title(kind) -> Variant:
+	return SimBosses.boss_title(kind)
+
+static func bow_slot(arrows_: int, explosive_: int = 0, mode_: int = -1, id_: String = "bow") -> Variant:
+	return SimInventory.bow_slot(arrows_, explosive_, mode_, id_)
+
+static func count_in(slots, id) -> int:
+	return SimInventory.count_in(slots, id)
+
+func craft_have(p, id) -> int:
+	return SimSupplies.craft_have(self, p, id)
+
+func field_door_cap(i: int) -> float:
+	return SimTacticalItems.field_door_cap(self, i)
+
+func in_chest_reach(p, c) -> bool:
+	return SimSupplies.in_chest_reach(self, p, c)
+
+static func inside_base(pos, margin = null) -> Variant:
+	return SimWorld.inside_base(pos, margin)
+
+static func is_tactical_use(id) -> bool:
+	return SimTacticalItems.is_tactical_use(id)
+
+func nearest_door(pos) -> Variant:
+	return SimPhases.nearest_door(self, pos)
+
+func pad_is_clear(i) -> Variant:
+	return SimPhases.pad_is_clear(self, i)
+
+func plan_night_quota() -> void:
+	SimNightSpawns.plan_night_quota(self)
+
+func plan_night_wave() -> void:
+	SimNightSpawns.plan_night_wave(self)
+
+static func rescue_kind(id) -> int:
+	return SimSupplies.rescue_kind(id)
+
+func reset_night_spawns() -> void:
+	SimNightSpawns.reset_night_spawns(self)
+
+static func snap_to_tile(pos: Vector2) -> Vector2:
+	return SimWalls.snap_to_tile(pos)
+
+static func stack_of(id) -> int:
+	return SimInventory.stack_of(id)
+
+func take(p, id, n) -> bool:
+	return SimInventory.take(self, p, id, n)
+
+static func tactical_description(id) -> Variant:
+	return SimTacticalItems.tactical_description(id)
+
+func tick_pending_night_spawn() -> void:
+	SimNightSpawns.tick_pending_night_spawn(self)
+
+static func tower_spot_problem(pos: Vector2, world_) -> Variant:
+	return SimTowers.tower_spot_problem(pos, world_)
 
 func move_actor(from, to, radius) -> Variant:
 	return SimWorld.move_actor(self, from, to, radius)

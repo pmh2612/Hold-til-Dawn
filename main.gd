@@ -44,8 +44,37 @@ const TOWER_SCALE = 2.0
 const BODY_R = 0.3 * T
 const ENEMY_BODY = 0.6
 var sim
+const PORT := 7777
+static var MatchWorker: Script:
+	get:
+		return load("res://match-worker.gd")
+const LobbyClient = preload("res://multiplayer/lobby-client.gd")
+const BOT_POLICY_PATH := "res://src/ai/bot-door-policy.gd"
+const WORKER_LIVE_MS := 4800
+const MAX_SNAPSHOT_BYTES := 1_048_576
+enum Connection { DIRECTORY, RESERVING, CONNECTING, ADMITTED, CREW, MATCH }
+
+var worker
+var directory: LobbyClient
+var directory_open := false
+var directory_url := ""
+var connection := Connection.DIRECTORY
+var admission := {}
+var admission_deadline := 0
+var worker_linked := false
+var proof_sent := false
+var last_worker_packet := 0
+var last_worker_ack := 0
+var worker_ack := 0
+var notice := ""
+var solo := false
+var headless_session := false
+var direct_autojoin := false
+static var _direct_join_reported := false
+var bot_door_policy
+
 var snap = {}
-var my_id = 0
+var my_id := 0
 var local_pos = Vector2.ZERO
 var local_sim_prev = Vector2.ZERO
 var local_sim_curr = Vector2.ZERO
@@ -54,7 +83,7 @@ var react_prev = {}
 var react_curr = {}
 var local_tp = -1
 var send_acc = 0.0
-var input_sequence = 0
+var input_sequence := 0
 var pending_inputs = {}
 var frame = 0
 # client-side presentation state
@@ -72,7 +101,7 @@ var gen_flash = 0.0
 var door_flash = [0.0, 0.0, 0.0]
 var craft_open = false
 var deco = []
-var geometry = WorldGeometry.new()
+var geometry: WorldGeometry
 var camera_focus = Vector2.ZERO
 var camera_tp = -1
 var anim_state = {}
@@ -153,17 +182,482 @@ var chat_ui := TeamChatUi.new(self)
 var player_view := PlayerView.new(self)
 var dev := DevArgs.new(self)
 
+func _set_notice(why: String) -> void:
+	notice = why
+	status.text = why
+	front_end.directory_ui()
+
+func _name() -> String:
+	return str(front_end.get_player_name())
+
+func _key(keycode: Key) -> float:
+	return float(self.key(keycode))
+
+func _build_ui() -> void:
+	front_end.build_ui()
+
+func lobby_ui() -> void:
+	front_end.lobby_ui()
+
+func _lobby_ui() -> void:
+	self.lobby_ui()
+
+func _on_snap(data: Dictionary) -> void:
+	self.on_snap(data)
+
+func _move(dt: float) -> void:
+	self.move(dt)
+
+func escape_key() -> void:
+	pause_menu.escape_key()
+
+func networked() -> bool:
+	return multiplayer.multiplayer_peer != null and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer)
+
+func result_without_winner() -> bool:
+	var result = snap.get("result")
+	return snap.get("ph", "") == "result" and result is String and result == "no_winner"
+
+func result_triple() -> Array:
+	var data = snap.get("result_info", snap.get("result"))
+	if data is Array and data.size() >= 3:
+		return data
+	var local = snap.get("result")
+	return local if local is Array and local.size() >= 3 else []
+
+func phase_banner_visible(ph: String) -> bool:
+	return not pause_menu.paused and not gameplay_hud.help_open and (ph in ["day", "dusk", "night"] or (ph == "result" and result_without_winner()))
+
+func _back_to_menu(why: String) -> void:
+	self.back_to_menu(why)
+
+func _directory_ui() -> void:
+	front_end.directory_ui()
+
+func _reservation_rejected(code: String) -> void:
+	# an offline crew owns the title screen until it is left; a late directory callback must not touch it
+	if solo:
+		return
+	if connection == Connection.CONNECTING and code == "room_started":
+		_back_to_menu("Match already running")
+		return
+	if connection != Connection.RESERVING:
+		return
+	connection = Connection.DIRECTORY
+	_set_notice(str({
+		"server_full": "Server full",
+		"server_draining": "Server maintenance",
+		"full": "Room full",
+		"expired": "Seat reservation expired",
+		"room_started": "Match already running",
+		"client_incompatible": "Update the game to join this server",
+		"reservation_timeout": "Seat reservation timed out",
+		"lobby_offline": "Server offline",
+		"degraded": "Server offline",
+		"invalid_assignment": "Invalid room assignment",
+	}.get(code, "Room is no longer available")))
+
+func _worker_disconnected() -> void:
+	if solo:
+		return
+	if connection == Connection.CONNECTING:
+		_back_to_menu("Match worker disconnected during admission" if worker_linked else "Could not reach the match worker. UDP may be blocked.")
+	else:
+		_back_to_menu("Connection to the match worker lost")
+
+func _exit_tree() -> void:
+	if directory:
+		directory.close()
+
+func join_managed(host: String, port: int, room: String, generation: String, ticket: String, secret: String) -> Error:
+	if port not in [7778, 7779, 7780] or not MatchWorker.Protocol.token(room) or not MatchWorker.Protocol.token(generation) \
+			or not MatchWorker.Protocol.is_hex(ticket, 16) or not MatchWorker.Protocol.is_hex(secret, 32) \
+			or host.is_empty() or host.length() > 253 or ["/", "@", "?", "#", " ", "\n", "\r", "\t"].any(func(c): return host.contains(c)):
+		return ERR_INVALID_PARAMETER
+	var nonce: String = MatchWorker.Protocol.random_hex(32)
+	if nonce.length() != 64:
+		return ERR_UNAVAILABLE
+	var peer := ENetMultiplayerPeer.new()
+	var error := peer.create_client(host, port)
+	if error == OK:
+		connection = Connection.CONNECTING
+		worker_linked = false
+		proof_sent = false
+		admission = {"room": room, "generation": generation, "ticket": ticket, "secret": secret, "nonce": nonce}
+		admission_deadline = Time.get_ticks_msec() + MatchWorker.HANDSHAKE_MS
+		multiplayer.multiplayer_peer = peer
+	return error
+
+func _on_assignment(ticket: Dictionary) -> void:
+	if solo or connection != Connection.RESERVING:
+		return
+	var endpoint = ticket.get("udpEndpoint")
+	var remaining = ticket.get("ttlMs")
+	if not endpoint is Dictionary or not endpoint.get("host") is String \
+			or not MatchWorker.Protocol.integer(endpoint.get("port"), 7778, 7780) \
+			or not MatchWorker.Protocol.integer(remaining, 1, MatchWorker.TICKET_MS) \
+			or not MatchWorker.Protocol.token(ticket.get("roomId")) or not MatchWorker.Protocol.token(ticket.get("generation")) \
+			or not MatchWorker.Protocol.is_hex(ticket.get("ticketId"), 16) or not MatchWorker.Protocol.is_hex(ticket.get("secret"), 32):
+		_back_to_menu("Invalid room assignment")
+		return
+	var deadline := Time.get_ticks_msec() + int(remaining)
+	var error := join_managed(endpoint.host, int(endpoint.port), ticket.roomId, ticket.generation, ticket.ticketId, ticket.secret)
+	if error != OK:
+		_back_to_menu("Could not reach the match worker. UDP may be blocked.")
+		return
+	admission_deadline = mini(admission_deadline, deadline)
+	_set_notice("Connecting to the match worker…")
+
+func _setup_directory(args: PackedStringArray) -> void:
+	directory_url = LobbyClient.endpoint(args, OS.is_debug_build())
+	directory = LobbyClient.new()
+	directory.changed.connect(_directory_ui)
+	directory.assigned.connect(_on_assignment)
+	directory.rejected.connect(_reservation_rejected)
+
+func _open_directory() -> void:
+	directory_open = true
+	_set_notice("")
+	if directory.state in [LobbyClient.State.CLOSED, LobbyClient.State.OFFLINE, LobbyClient.State.DEGRADED]:
+		directory.open(directory_url)
+	_directory_ui()
+
+func _request_room(room_id := "") -> void:
+	if connection != Connection.DIRECTORY:
+		return
+	if not directory.request(room_id, _name(), role_opt.selected if role_opt else 2):
+		_set_notice("Room is no longer available" if not room_id.is_empty() else "")
+		return
+	connection = Connection.RESERVING
+	_set_notice("Reserving a seat…")
+
+func _configure_enet_timeout(peer: ENetPacketPeer) -> void:
+	if peer == null:
+		return
+	peer.ping_interval(MatchWorker.ENET_PING_MS)
+	peer.set_timeout(8, MatchWorker.ENET_TIMEOUT_MIN_MS, MatchWorker.ENET_TIMEOUT_MAX_MS)
+
+func _on_peer_left(id: int) -> void:
+	if worker:
+		worker.disconnected(id, Time.get_ticks_msec())
+	elif sim and multiplayer.is_server():
+		sim.remove_player(id)
+
+func _on_peer_connected(id: int) -> void:
+	if not worker:
+		return
+	var transport := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	var peer := transport.get_peer(id)
+	if peer == null:
+		transport.disconnect_peer(id)
+		return
+	_configure_enet_timeout(peer)
+	const WorkerScript = preload("res://match-worker.gd")
+	var admission_worker: WorkerScript = worker
+	if not admission_worker.connected(id, Time.get_ticks_msec(), peer.get_remote_address()):
+		transport.disconnect_peer(id)
+
+func _on_admission_result(code: String) -> void:
+	if connection != Connection.CONNECTING:
+		return
+	admission.clear()
+	admission_deadline = 0
+	if code != "admitted" or not proof_sent:
+		_back_to_menu(str({
+			"incompatible_content": "Game build does not match the worker",
+			"room_unavailable": "Room closed to admission",
+			"room_started": "Match already running",
+			"invalid_ticket": "Seat reservation is no longer valid",
+			"invalid_proof": "Worker rejected the seat credential",
+		}.get(code, "Could not join the room")))
+		return
+	if directory:
+		directory.finish_request()
+	connection = Connection.ADMITTED
+	last_worker_packet = Time.get_ticks_msec()
+	last_worker_ack = last_worker_packet
+	_set_notice("Entering the crew…")
+
+@rpc("authority", "call_remote", "reliable")
+func s_admission_result(code: String) -> void:
+	_on_admission_result(code)
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_admission_prove(proof: String) -> void:
+	if worker:
+		var id := multiplayer.get_remote_sender_id()
+		s_admission_result.rpc_id(id, worker.admit(id, proof, Time.get_ticks_msec()))
+
+func _on_admission_challenge(room: String, generation: String, challenge: String) -> void:
+	if connection != Connection.CONNECTING or admission.is_empty():
+		return
+	if room != admission.room or generation != admission.generation or not MatchWorker.Protocol.is_hex(challenge, 32):
+		_back_to_menu("Invalid worker challenge")
+		return
+	var proof: PackedByteArray = MatchWorker.ticket_proof(admission.secret, room, generation, admission.ticket, my_id, admission.nonce, challenge)
+	admission.clear()
+	proof_sent = true
+	c_admission_prove.rpc_id(1, proof.hex_encode())
+
+@rpc("authority", "call_remote", "reliable")
+func s_admission_challenge(room: String, generation: String, challenge: String) -> void:
+	_on_admission_challenge(room, generation, challenge)
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_admission_begin(protocol: int, content: String, ticket: String, nonce: String) -> void:
+	if not worker:
+		return
+	var id := multiplayer.get_remote_sender_id()
+	var reply: Dictionary = worker.challenge(id, protocol, content, ticket, nonce, Time.get_ticks_msec())
+	if reply.code == "challenge":
+		s_admission_challenge.rpc_id(id, reply.roomId, reply.generation, reply.challenge)
+	else:
+		s_admission_result.rpc_id(id, reply.code)
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_join(pname: String, role: int) -> void:
+	if OS.is_debug_build() and sim and not worker:
+		sim.add_player(multiplayer.get_remote_sender_id(), pname, role)
+
+func _on_connected() -> void:
+	my_id = multiplayer.get_unique_id()
+	if connection == Connection.CONNECTING and not admission.is_empty():
+		_configure_enet_timeout((multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(1))
+		worker_linked = true
+		c_admission_begin.rpc_id(1, MatchWorker.PROTOCOL, MatchWorker.CLIENT_BUILD, admission.ticket, admission.nonce)
+	elif connection == Connection.DIRECTORY and OS.is_debug_build():
+		c_join.rpc_id(1, _name(), 2 if direct_autojoin else role_opt.selected if role_opt.item_count > 0 else 2)
+
+func _join() -> void:
+	var peer := ENetMultiplayerPeer.new()
+	if peer.create_client("127.0.0.1", PORT) != OK:
+		_set_notice("Could not connect to the local server")
+		return
+	multiplayer.multiplayer_peer = peer
+	_set_notice("Connecting…")
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func c_input(pos: Vector2, aim: float, atk: bool, inter: bool, ent: bool, tp: int, sequence: int) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if sim and pos.is_finite() and is_finite(aim) and (not worker or worker.receive_input(id, sequence, Time.get_ticks_msec())):
+		sim.input(id, pos, aim, atk, inter, ent, tp, sequence)
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_action(kind: String, arg: Variant) -> void:
+	if worker:
+		worker.action(multiplayer.get_remote_sender_id(), kind, arg, Time.get_ticks_msec())
+	elif sim:
+		sim.action(multiplayer.get_remote_sender_id(), kind, arg)
+
+func _snapshot_wire(d: Dictionary, recipient: int) -> Dictionary:
+	var scoped := GameSim.snapshot_for(d, recipient)
+	if not worker:
+		return scoped
+	var bytes := var_to_bytes(scoped)
+	return {"snapshot": bytes.compress(FileAccess.COMPRESSION_FASTLZ), "size": bytes.size()}
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func s_snap(d: Dictionary) -> void:
+	if my_id == 0 or connection in [Connection.RESERVING, Connection.CONNECTING]:
+		return
+	if d.has("snapshot"):
+		var payload = d.snapshot
+		var size = d.get("size")
+		if not payload is PackedByteArray or not size is int or size <= 0 or size > MAX_SNAPSHOT_BYTES:
+			return
+		var decoded = bytes_to_var(payload.decompress(size, FileAccess.COMPRESSION_FASTLZ))
+		if not decoded is Dictionary:
+			return
+		d = decoded
+	if connection >= Connection.ADMITTED:
+		if not d.get("room") is Dictionary or not d.get("ps") is Dictionary or not d.ps.has(my_id):
+			return
+		var room: Dictionary = d.room
+		if room.get("state") not in ["waiting", "playing", "timeout", "result"] or not room.get("inputAcks") is Dictionary:
+			return
+		var now := Time.get_ticks_msec()
+		last_worker_packet = now
+		var ack: int = room.inputAcks.get(my_id, 0)
+		if ack > worker_ack and ack <= input_sequence:
+			last_worker_ack = now
+			worker_ack = ack
+		connection = Connection.CREW if room.state == "waiting" else Connection.MATCH
+	if OS.is_debug_build() and direct_autojoin and not _direct_join_reported \
+			and d.get("ph", "") in ["day", "dusk", "night"] and d.get("ps", {}).has(my_id):
+		_direct_join_reported = true
+		print("DIRECT MATCH SNAPSHOT peer=%d" % my_id)
+	self._on_snap(d)
+
+func _new_sim() -> GameSim:
+	var game := GameSim.new()
+	if not OS.is_debug_build():
+		return game
+	var squad_mode := OS.get_environment("HTD_BOT_SQUAD")
+	if squad_mode in ["local", "openrouter", "openrouter-first", "openrouter-survival"]:
+		if bot_door_policy:
+			bot_door_policy.queue_free()
+			bot_door_policy = null
+		game.bot_squad = load("res://src/ai/bot-squad.gd").new()
+		if squad_mode != "local":
+			bot_door_policy = load(BOT_POLICY_PATH).new("openrouter")
+			add_child(bot_door_policy)
+			game.bot_squad.advice = bot_door_policy.choose_squad
+			game.bot_squad.model_first = squad_mode in ["openrouter-first", "openrouter-survival"] and bot_door_policy.mode == "openrouter"
+			game.bot_squad.local_survival = game.bot_squad.model_first and squad_mode == "openrouter-survival"
+		return game
+	var policy := OS.get_environment("HTD_BOT_POLICY")
+	if policy.is_empty():
+		policy = OS.get_environment("HTD_BOT_DOOR_POLICY")
+	if policy in ["local", "openrouter"]:
+		if bot_door_policy:
+			bot_door_policy.queue_free()
+		bot_door_policy = load(BOT_POLICY_PATH).new(policy)
+		add_child(bot_door_policy)
+		game.bot_decision_policy = bot_door_policy.choose
+	return game
+
+func _host_worker() -> void:
+	var config: Dictionary = MatchWorker.config_from_environment()
+	if DisplayServer.get_name() != "headless" or config.is_empty():
+		push_error("Invalid managed match worker configuration")
+		get_tree().quit(1)
+		return
+	var peer := ENetMultiplayerPeer.new()
+	if peer.create_server(config.udp, MatchWorker.TRANSPORT_PEERS) != OK:
+		push_error("Could not bind managed match worker UDP port")
+		get_tree().quit(1)
+		return
+	# The dedicated simulation clock follows elapsed time without smoothing against render frames.
+	Engine.physics_jitter_fix = 0.0
+	sim = _new_sim()
+	worker = MatchWorker.new(sim, config, Time.get_ticks_msec())
+	multiplayer.server_relay = false
+	multiplayer.multiplayer_peer = peer
+
+func _host(play: bool) -> void:
+	var peer := ENetMultiplayerPeer.new()
+	if peer.create_server(PORT, 5) != OK:
+		var why := "UDP port %d is busy" % PORT
+		if status:
+			status.text = why
+		else:
+			push_error(why)
+		return
+	multiplayer.multiplayer_peer = peer
+	sim = _new_sim()
+	if not play or geometry == null:
+		geometry = sim.world
+	if play:
+		my_id = 1
+		sim.add_player(1, _name(), role_opt.selected)
+	else:
+		print("Hold 'til Dawn dedicated server on UDP %d" % PORT)
+
+func start_solo() -> void:
+	# Cancel any pending join so a late callback cannot interrupt the offline crew.
+	directory_open = false
+	_back_to_menu("")
+	solo = true
+	if directory:
+		directory.close()
+	self.start_local()
+	sim.action(1, "add_bot", 0)
+	sim.action(1, "add_bot", 0)
+	_directory_ui()
+
+func _act(kind, arg = null) -> void:
+	if arg == null: arg = 0
+	self.act(kind, arg)
+
+func _track_local_step(dt: float, now: int) -> bool:
+	var prev_map := {}
+	if my_id != 0:
+		for id in sim.players:
+			prev_map[id] = Vector2(sim.players[id].pos)
+		if prev_map.has(my_id):
+			local_sim_prev = prev_map[my_id]
+	if worker:
+		worker.update_control(now, int(Time.get_unix_time_from_system() * 1000.0))
+		for peer in worker.update_game(dt, now):
+			multiplayer.disconnect_peer(peer)
+		if worker.exit_code >= 0:
+			if worker.exit_code != 0:
+				push_error("Managed match worker control authentication failed")
+			multiplayer.multiplayer_peer.close()
+			get_tree().quit(worker.exit_code)
+			return false
+	elif not pause_menu.paused or networked():
+		sim.tick(dt)
+	elif sim:
+		return false
+	if my_id == 0:
+		return true
+	react_prev.clear()
+	react_curr.clear()
+	for id in sim.players:
+		var player = sim.players[id]
+		if SimPlayers.is_reacting(player):
+			react_prev[id] = prev_map.get(id, Vector2(player.pos))
+			react_curr[id] = Vector2(player.pos)
+	if sim.players.has(my_id):
+		local_sim_curr = Vector2(sim.players[my_id].pos)
+		if not local_sim_valid:
+			local_sim_prev = local_sim_curr
+		local_sim_valid = true
+	else:
+		local_sim_valid = false
+	return true
+
+func _cast_timeout_vote(yes: bool) -> void:
+	pause_menu.cast_timeout_vote(yes)
+
+func _timeout_ui() -> void:
+	pause_menu.timeout_ui()
+
+func timeout_ui() -> void:
+	self._timeout_ui()
+
+func _advance_direct_smoke() -> void:
+	if direct_autojoin and my_id != 0 and snap.get("ph", "") == "lobby" and my_id == snap.get("leader", -1) and snap.get("ps", {}).has(my_id):
+		self.act("start")
+
 func _ready() -> void:
 	# a cap on the frame rate (config/display/display.tres): on a 144 Hz screen the game would otherwise draw
 	# flat out all match long and the laptop's fans would follow
 	DisplaySettings.get_current().apply_fps_limit()
+	multiplayer.peer_connected.connect(_on_peer_connected)
+	multiplayer.peer_disconnected.connect(_on_peer_left)
+	multiplayer.connected_to_server.connect(_on_connected)
+	multiplayer.connection_failed.connect(_worker_disconnected)
+	multiplayer.server_disconnected.connect(_worker_disconnected)
+	var args := OS.get_cmdline_user_args()
+	var headless := DisplayServer.get_name() == "headless"
+	direct_autojoin = OS.is_debug_build() and "--autojoin" in args
+	if "--match-worker" in args:
+		_host_worker()
+		return
+	if OS.is_debug_build() and ("--server" in args or (headless and scene_file_path == "res://main.tscn" and not direct_autojoin and "--headless-client" not in args and "--autoplay" not in args and "--autohost" not in args and "--autolobby" not in args)):
+		_host(false)
+		return
+	headless_session = headless and (direct_autojoin or "--headless-client" in args)
+	if headless_session:
+		if not OS.is_debug_build():
+			get_tree().quit(1)
+			return
+		geometry = WorldGeometry.for_prediction()
+		_setup_directory(args)
+		if direct_autojoin:
+			_join()
+		return
+	if geometry == null:
+		geometry = WorldGeometry.new()
 	add_child(sound)
 	sound.setup(self)
 	self.build_scene()
-	front_end.build_ui()
+	self._build_ui()
 	hud.add_child(chat_ui)
 	hud.move_child(chat_ui, hud.get_node("ResultScreen").get_index())
-	var args = OS.get_cmdline_user_args()
+	_setup_directory(args)
 	for a_ in args:
 		if a_.begins_with("--shot="):
 			shot_path = a_.substr(7)
@@ -172,8 +666,14 @@ func _ready() -> void:
 		elif a_.begins_with("--at="):
 			var xy = a_.substr(5).split(",")
 			shot_pos = Vector2(xy[0].to_float(), xy[1].to_float()) * T
-	if "--autoplay" in args or "--autohost" in args or "--autolobby" in args:
-		self.start_local()
+	var auto_host: bool = "--autohost" in args or "--autolobby" in args
+	if OS.is_debug_build() and (auto_host or "--autoplay" in args):
+		if auto_host:
+			_host(true)
+			if sim == null:
+				return
+		else:
+			self.start_local()
 		var nb = 2
 		for a_ in args:
 			if a_.begins_with("--bots="):
@@ -189,56 +689,98 @@ func _ready() -> void:
 			sim.tick(0.01)
 			sim.elapsed = maxf(0.0, GameSim.FIRST_WAVE_DELAY - 0.5)
 		dev.dev_args(args)
+	elif direct_autojoin:
+		_join()
 
 # --- local match (multiplayer removed for now; GameSim keeps the same API for adding it back) ---------
 func start_local() -> void:
 	chat_ui.reset()
-	sim = GameSim.new()
+	multiplayer.multiplayer_peer = null
+	sim = _new_sim()
+	if headless_session or geometry == null:
+		geometry = sim.world
 	my_id = 1
-	sim.add_player(1, front_end.get_player_name(), role_opt.selected)
+	sim.add_player(1, self._name(), role_opt.selected if role_opt.item_count > 0 else 2)
 
 func back_to_menu(why) -> void:
 	chat_ui.reset()
+	var was_admitted: bool = connection >= Connection.ADMITTED
+	if directory:
+		directory.cancel_request()
+	connection = Connection.DIRECTORY
+	solo = false
+	admission.clear()
+	admission_deadline = 0
+	worker_linked = false
+	proof_sent = false
+	last_worker_packet = 0
+	last_worker_ack = 0
+	worker_ack = 0
+	if multiplayer.multiplayer_peer:
+		multiplayer.multiplayer_peer.close()
+	multiplayer.multiplayer_peer = null
 	sim = null
+	if bot_door_policy:
+		bot_door_policy.queue_free()
+		bot_door_policy = null
 	snap = {}
 	my_id = 0
+	local_tp = -1
+	camera_tp = -1
+	local_sim_valid = false
+	react_prev.clear()
+	react_curr.clear()
+	exploration_chests.bag_exploration_chest = -1
+	send_acc = 0.0
 	pending_inputs.clear()
 	input_sequence = 0
-	status.text = why
+	pause_menu.vote_choice = -1
+	craft_open = false
+	inventory.close_bag()
+	inventory.close_drop_prompt()
+	inventory.cancel_hotbar_drag()
+	minimap.map_big = false
+	pause_menu.paused = false
+	inventory.drag_from = null
+	build_menu.close_build()
+	for history in [shown_p, shown_e, prev_hp, prev_php, prev_pos, flash, cmove, anim_state, popups, fx]:
+		history.clear()
+	_set_notice(why)
+	if directory_open and was_admitted and directory:
+		directory.refresh()
 
 func act(kind, arg = null) -> void:
 	if arg == null: arg = 0
 	if sim:
 		sim.action(my_id, kind, arg)
+	elif my_id != 0 and (connection >= Connection.ADMITTED or (connection == Connection.DIRECTORY and OS.is_debug_build())):
+		c_action.rpc_id(1, kind, arg)
 
 func _physics_process(delta: float) -> void:
-	var dt = delta
-	# a solo match stops while the pause overlay is open
-	if sim and not pause_menu.paused:
-		var prev_map := {}
-		for id in sim.players:
-			prev_map[id] = Vector2(sim.players[id].pos)
-		if my_id != 0 and sim.players.has(my_id):
-			local_sim_prev = prev_map[my_id]
-		sim.tick(dt)
-		react_prev.clear()
-		react_curr.clear()
-		for id in sim.players:
-			var sp = sim.players[id]
-			if SimPlayers.is_reacting(sp):
-				react_prev[id] = prev_map.get(id, Vector2(sp.pos))
-				react_curr[id] = Vector2(sp.pos)
-		if my_id != 0 and sim.players.has(my_id):
-			local_sim_curr = Vector2(sim.players[my_id].pos)
-			if not local_sim_valid:
-				local_sim_prev = local_sim_curr
-			local_sim_valid = true
-		else:
-			local_sim_valid = false
-		frame += 1
-		# the renderer reads a snapshot 20 times per second, as a client would
-		if frame % 3 == 0:
-			self.on_snap(sim.snapshot())
+	var now := Time.get_ticks_msec()
+	if directory:
+		directory.tick(now)
+	if admission_deadline > 0 and now >= admission_deadline:
+		_back_to_menu("Room admission timed out" if worker_linked else "Could not reach the match worker. UDP may be blocked.")
+		return
+	if connection >= Connection.ADMITTED:
+		var packet_age := now - last_worker_packet
+		if packet_age >= WORKER_LIVE_MS or (packet_age < MatchWorker.ACTIVE_IDLE_MS and now - last_worker_ack >= WORKER_LIVE_MS):
+			_back_to_menu("Connection to the match worker lost")
+			return
+	if sim == null or not _track_local_step(delta, now):
+		return
+	frame += 1
+	if frame % 3 != 0:
+		return
+	var data: Dictionary = worker.snapshot(now) if worker else sim.snapshot()
+	if networked():
+		var public_wire := _snapshot_wire(data, 0)
+		for peer_id in (worker.admitted.keys() if worker else multiplayer.get_peers()):
+			if sim.players.has(peer_id):
+				s_snap.rpc_id(peer_id, _snapshot_wire(data, peer_id) if data.chests.has(peer_id) else public_wire)
+	if my_id == 1:
+		self._on_snap(GameSim.snapshot_for(data, 1))
 
 func move(dt) -> void:
 	var me = snap.ps.get(my_id)
@@ -250,8 +792,8 @@ func move(dt) -> void:
 		local_sim_prev = Vector2(me[2])
 		local_sim_curr = Vector2(me[2])
 		pending_inputs.clear()
-	var playing: bool = snap.ph in ["day", "dusk", "night"]
-	var input_blocked: bool = chat_ui.blocks_gameplay()
+	var playing: bool = snap.ph in ["day", "dusk", "night"] and snap.get("room", {}).get("timeout", "").is_empty()
+	var input_blocked: bool = chat_ui.blocks_gameplay() or pause_menu.paused
 	var sim_me = sim.players.get(my_id) if sim != null else null
 	var sim_reacting: bool = sim_me != null and SimPlayers.is_reacting(sim_me)
 	var reacting: bool = me[5] == 0 and (snap.get("hit_reactions", {}).has(my_id) or sim_reacting)
@@ -265,16 +807,17 @@ func move(dt) -> void:
 		else:
 			local_pos = Vector2(local_pos).lerp(Vector2(me[2]), minf(1.0, dt * 20.0))
 		pending_inputs.clear()
-	elif playing and me[5] == 0 and not inventory.drop_prompt_open:
-		var dir = Vector2(self.key(68) - self.key(65), self.key(83) - self.key(87))
+	elif playing and me[5] == 0 and not inventory.drop_prompt_open and not pause_menu.paused:
+		var dir = Vector2(self._key(68) - self._key(65), self._key(83) - self._key(87))
 		var slow_mul: float = 0.7 if snap.get("slowed", {}).has(my_id) else 1.0
 		var destination = local_pos + dir.normalized() * GameSim.SPEED * (1.2 if me[1] == 0 else 1.0) * (1.2 if me.size() > 30 and me[30] else 1.0) * slow_mul * dt
 		local_pos = geometry.move_body(local_pos, destination, BODY_R, SimWorld.walls(self.doors_open()))
 		local_pos = self.bump(local_pos, BODY_R)
-	local_pos = IslandMap.keep(local_before, Vector2(local_pos), float(BODY_R))
-	local_pos = SimWorld.collide(local_pos, 0.4 * T, self.doors_open())
-	if snap.ph == "night" and not self.breach() and not me[19] and not SimWorld.inside_base(local_pos):
-		local_pos = SimWorld.push_out(local_pos, 0.4 * T)
+	if playing:
+		local_pos = IslandMap.keep(local_before, Vector2(local_pos), float(BODY_R))
+		local_pos = SimWorld.collide(local_pos, 0.4 * T, self.doors_open())
+		if snap.ph == "night" and not self.breach() and not me[19] and not SimWorld.inside_base(local_pos):
+			local_pos = SimWorld.push_out(local_pos, 0.4 * T)
 	send_acc += dt
 	if send_acc >= 0.05:
 		send_acc = 0.0
@@ -288,11 +831,14 @@ func move(dt) -> void:
 		var inter = playing and not reacting and not input_blocked and not inventory.ui_captures_mouse() and Input.is_physical_key_pressed(69)
 		var ent = playing and not reacting and not input_blocked and Input.is_physical_key_pressed(70)
 		input_sequence += 1
-		pending_inputs[input_sequence] = local_pos
-		if pending_inputs.size() > 128:
-			pending_inputs.erase(pending_inputs.keys()[0])
+		if playing:
+			pending_inputs[input_sequence] = local_pos
+			if pending_inputs.size() > 128:
+				pending_inputs.erase(pending_inputs.keys()[0])
 		if sim:
 			sim.input(my_id, local_pos, aim, atk, inter, ent, local_tp, input_sequence)
+		elif networked():
+			c_input.rpc_id(1, local_pos, aim, atk, inter, ent, local_tp, input_sequence)
 
 func _unhandled_input(input_event) -> void:
 	# Text editing reaches the LineEdit first. No remaining chat input may trigger game shortcuts.
@@ -302,14 +848,19 @@ func _unhandled_input(input_event) -> void:
 	var ev = input_event
 	if ev is InputEventKey and ev.pressed and not ev.echo and ev.keycode == 4194334:
 		debug_geometry = not debug_geometry
-	if my_id == 0 or not snap.has("ph"):
+	if ev is InputEventKey and ev.pressed and not ev.echo and ev.physical_keycode == KEY_ESCAPE:
+		if connection in [Connection.RESERVING, Connection.CONNECTING, Connection.ADMITTED]:
+			back_to_menu("Join cancelled")
+			return
+		if my_id != 0 and snap.has("ph"):
+			self.escape_key()
+			return
+	if my_id == 0 or not snap.has("ph") or snap.get("room", {}).get("state", "playing") != "playing":
 		return
 	if ev is InputEventKey and ev.pressed and not ev.echo:
 		if inventory.drop_prompt_key(ev):
 			return
-		if ev.physical_keycode == 4194305:
-			pause_menu.escape_key()
-		elif pause_menu.paused:
+		if pause_menu.paused:
 			return
 		elif ev.physical_keycode == 66:
 			build_menu.note("T: tower")
@@ -338,7 +889,16 @@ func _unhandled_input(input_event) -> void:
 
 # --- hit feedback (derived from snapshot diffs, no extra network) -------
 func on_snap(d) -> void:
-	sound.from_snap(d)
+	var step: String = d.get("room", {}).get("timeout", "")
+	var previous_step: String = snap.get("room", {}).get("timeout", "")
+	if step != previous_step:
+		pause_menu.vote_choice = -1
+	if geometry == null:
+		geometry = WorldGeometry.for_prediction()
+	if headless_session:
+		geometry.rebuild(harvest_view.node_colliders(d.get("nodes", [])), d.get("tw", []).map(func(tw): return {"pos": tw[1]}), d.get("walls", []).map(func(w): return {"pos": w[0], "vert": w[1]}))
+	else:
+		sound.from_snap(d)
 	var same: bool = d.get("ph") == snap.get("ph") and d.get("k") == snap.get("k")
 	if same and d.ph in ["day", "dusk", "night"]:
 		var seen = {}
@@ -391,8 +951,18 @@ func on_snap(d) -> void:
 	prev_php.clear()
 	for id in d.get("ps", {}):
 		prev_php[id] = d.ps[id][3]
-	geometry.rebuild(harvest_view.node_colliders(d.get("nodes", [])), d.get("tw", []).map(func(tw): return {"pos": tw[1]}), d.get("walls", []).map(func(w): return {"pos": w[0], "vert": w[1]}))
-	if mine != null and (d.get("hit_reactions", {}).has(my_id) or snap.get("hit_reactions", {}).has(my_id)):
+	if not headless_session:
+		geometry.rebuild(harvest_view.node_colliders(d.get("nodes", [])), d.get("tw", []).map(func(tw): return {"pos": tw[1]}), d.get("walls", []).map(func(w): return {"pos": w[0], "vert": w[1]}))
+	if mine != null and (mine[15] != local_tp or not step.is_empty() or not previous_step.is_empty()):
+		var teleported: bool = mine[15] != local_tp
+		local_tp = mine[15]
+		local_pos = mine[2]
+		if teleported:
+			local_sim_prev = Vector2(mine[2])
+			local_sim_curr = Vector2(mine[2])
+			camera_tp = -1
+		pending_inputs.clear()
+	elif mine != null and (d.get("hit_reactions", {}).has(my_id) or snap.get("hit_reactions", {}).has(my_id)):
 		if sim == null or not local_sim_valid:
 			local_pos = mine[2]
 		pending_inputs.clear()
@@ -427,18 +997,27 @@ func _process(delta: float) -> void:
 		# dedicated server draws nothing
 		return
 	clock += dt
+	if headless_session:
+		if my_id != 0 and snap.has("ps"):
+			self._move(minf(dt, 0.05))
+		if snap.get("ph", "") == "lobby" and not front_end.roster.is_empty():
+			self._lobby_ui()
+		banner.visible = phase_banner_visible(snap.get("ph", ""))
+		self.timeout_ui()
+		_advance_direct_smoke()
+		return
 	sound.tick(dt)
 	landmark_details.tick_landmark_ground()
 	build_menu.local_note_t -= dt
 	# Your own character moves every rendered frame (not at the 60 Hz physics rate), so it glides at any
 	# monitor refresh rate; the simulation still checks every position it receives.
-	if my_id != 0 and snap.has("ps") and not pause_menu.paused:
-		self.move(minf(dt, 0.05))
+	if my_id != 0 and snap.has("ps") and (not pause_menu.paused or networked()):
+		self._move(minf(dt, 0.05))
 	var ph = snap.get("ph", "")
 	var in_game = ph in ["day", "dusk", "night", "result"]
 	menu_panel.visible = ph == ""
 	lobby_panel.visible = ph == "lobby"
-	banner.visible = in_game and ph != "result" and not gameplay_hud.help_open
+	banner.visible = phase_banner_visible(ph)
 	front.visible = not in_game
 	if front.visible:
 		front.queue_redraw()
@@ -453,12 +1032,14 @@ func _process(delta: float) -> void:
 		build_menu.close_build()
 	# the large map covers the middle of the screen: the radio line waits until it closes
 	# the large map and the workbench tab hide the radio line
-	banner.text = "" if minimap.map_big or craft_open else snap.get("msg", "")
+	banner.text = "Match ended by vote" if result_without_winner() else ("" if minimap.map_big or craft_open else snap.get("msg", ""))
 	# the night bar pushes the boss bar down (src/ai/view/enemy_view.gd); the banner moves down with it
 	var boss_shown: bool = ph == "night" and snap.get("en", []).any(func(e): return e[1] == GameSim.BOSS)
 	banner.offset_top = 86 + EnemyView.NIGHT_BAR_H if boss_shown else 60 + EnemyView.NIGHT_BAR_H if ph == "night" else 86
 	if ph == "lobby":
-		front_end.lobby_ui()
+		self._lobby_ui()
+	self.timeout_ui()
+	_advance_direct_smoke()
 	hud.queue_redraw()
 	queue_redraw()
 	if shot_path != "" and clock >= shot_at:

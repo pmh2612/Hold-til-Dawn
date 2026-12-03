@@ -242,6 +242,7 @@ static func reset_player(sim: GameSim, p) -> void:
 	p.gathering = false
 	p.gather_pos = Vector2.ZERO
 	p.repair_acc = 0.0
+	p.door_wood_used = 0
 	p.aim = 0.0
 	p.atk = false
 	p.inter = false
@@ -264,8 +265,10 @@ static func reset_player(sim: GameSim, p) -> void:
 	p.activity_target = Vector2.ZERO
 	p.move_credit = SPEED * 0.1
 	p.input_sequence = 0
+	p.awaiting_resume_input = false
 	# index of the resource node a bot is gathering
 	p.bot_node = -1
+	p.erase("gather_candidates")
 	# spawn beside the lighthouse, left or right (behind it the sprite hides you), in front of the workbench
 	# and the storage chest by the north wall
 	var side: float = -1.0 if sim.rng.randf() < 0.5 else 1.0
@@ -275,10 +278,14 @@ static func reset_player(sim: GameSim, p) -> void:
 static func revive_target_for(sim: GameSim, p) -> Variant:
 	if p.state != 0 or is_reacting(p) or not p.inter or p.inside or p.atk or sim.radio_builder == int(p.id) or p.craft_idx >= 0 or p.channel > 0 or p.get("tower_build_t", 0.0) > 0 or p.get("repair_kit_t", 0.0) > 0 or p.get("unlock_chest", -1) >= 0:
 		return null
+	if p.get("replacement", false) and p.role != 1:
+		return null
 	for state in [1, 2]:
 		if state == 2 and SimInventory.count(sim, p, "revive") == 0:
 			continue
 		for q in sim.players.values():
+			if p.get("replacement", false) and p.get("revive_target") != null and q.id != p.revive_target:
+				continue
 			if q.id != p.id and q.state == state and q.pos.distance_to(p.pos) <= 1.5 * T and SimWorld.line_clear(sim, p.pos, q.pos):
 				return q
 	return null
@@ -287,6 +294,8 @@ static func tick_players(sim: GameSim, dt) -> void:
 	SimSupplies.tick_chest_access(sim)
 	var being_revived = {}
 	for helper in sim.players.values():
+		if helper.get("awaiting_resume_input", false):
+			continue
 		var target = revive_target_for(sim, helper)
 		var target_id = null if target == null else target.id
 		if helper.get("revive_target") != target_id:
@@ -337,6 +346,8 @@ static func tick_players(sim: GameSim, dt) -> void:
 				p.channel -= dt
 				if p.channel <= 0 and SimInventory.take(sim, p, "bandage", 1):
 					p.hp = minf(p.maxhp, p.hp + 30.0 * (1.5 if p.role == 1 else 1.0))
+		if p.get("awaiting_resume_input", false):
+			continue
 		if SimConstruction.tick_tower_construction(sim, p, float(dt)):
 			continue
 		if SimTacticalItems.tick_field_repair(sim, p, float(dt)):
@@ -548,6 +559,8 @@ static func nearest_gather_node(sim: GameSim, p):
 	var best = null
 	var best_d: float = 1.5 * T
 	for nd in sim.nodes:
+		if p.get("replacement", false) and (sim.phase != "day" or not Bots.can_gather(sim, p, nd)):
+			continue
 		if nd.amount > 0:
 			var dist: float = nd.pos.distance_to(p.pos)
 			if dist <= best_d and SimWorld.line_clear(sim, p.pos, nd.pos, nd.pos):
@@ -634,7 +647,7 @@ static func interact_tap(sim: GameSim, p) -> void:
 		return
 	if revive_target_for(sim, p) != null:
 		return
-	if SimSupplies.has_locked_chest_with_key(sim, p):
+	if not p.get("replacement", false) and SimSupplies.has_locked_chest_with_key(sim, p):
 		p.gathering = false
 		p.gather_acc = 0.0
 		return
@@ -655,7 +668,8 @@ static func interact_tap(sim: GameSim, p) -> void:
 			p.gather_pos = Vector2(p.pos)
 			p.gather_acc = 0.0
 		return
-	SimSupplies.try_loot_chest(sim, p, 0.0)
+	if not p.get("replacement", false):
+		SimSupplies.try_loot_chest(sim, p, 0.0)
 
 static func interact(sim: GameSim, p, dt) -> void:
 	var revive_target = revive_target_for(sim, p)
@@ -666,6 +680,7 @@ static func interact(sim: GameSim, p, dt) -> void:
 			p.activity = "revive"
 			p.activity_target = q.pos
 			p.revive_p += dt / (10.0 if p.role == 1 else 20.0)
+			sim.rescue_progress.emit(p.id, q.id, p.revive_p)
 			if p.revive_p >= 1.0:
 				p.revive_p = 0.0
 				q.state = 0
@@ -684,6 +699,7 @@ static func interact(sim: GameSim, p, dt) -> void:
 				p.activity = "revive"
 				p.activity_target = q.pos
 				p.revive_p += dt / REVIVE_KIT_TIME
+				sim.rescue_progress.emit(p.id, q.id, p.revive_p)
 				if p.revive_p >= 1.0 and SimInventory.take(sim, p, "revive", 1):
 					# MEC-07: back where they fell, with 50% HP
 					p.revive_p = 0.0
@@ -696,7 +712,7 @@ static func interact(sim: GameSim, p, dt) -> void:
 				return
 	p.revive_p = 0.0
 	# Priority: locked chest WITH key comes first; in all other cases near a resource node, farm takes priority.
-	if SimSupplies.has_locked_chest_with_key(sim, p):
+	if not p.get("replacement", false) and SimSupplies.has_locked_chest_with_key(sim, p):
 		p.gathering = false
 		p.gather_acc = 0.0
 		if SimSupplies.try_loot_chest(sim, p, float(dt)):
@@ -715,7 +731,7 @@ static func interact(sim: GameSim, p, dt) -> void:
 		tick_gather(sim, p, float(dt))
 		return
 	# No farmable node in reach: open an already-unlocked chest or report missing chest key.
-	if SimSupplies.try_loot_chest(sim, p, float(dt)):
+	if not p.get("replacement", false) and SimSupplies.try_loot_chest(sim, p, float(dt)):
 		return
 	# nothing in reach
 	p.gathering = false

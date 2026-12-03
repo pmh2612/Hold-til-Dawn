@@ -30,7 +30,7 @@ static func snap_to_tile(pos: Vector2) -> Vector2:
 
 # Action "build": [kind, position, vertical]; kind is "wood", "stone" or "tower".
 static func build(sim: GameSim, p, arg) -> void:
-	if not arg is Array or arg.size() < 3 or not arg[1] is Vector2:
+	if not arg is Array or arg.size() < 3 or not arg[0] is String or not arg[1] is Vector2 or not arg[1].is_finite() or not arg[2] is bool:
 		return
 	var kind = Cs.s(arg[0])
 	var pos: Vector2 = Vector2(arg[1])

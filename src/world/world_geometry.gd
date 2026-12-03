@@ -191,9 +191,24 @@ var weather_visibility: Rect2:
 		return Rect2(weather_room.position - Vector2(12, 66), weather_room.size + Vector2(24, 80))
 var weather_walls = []
 var weather_wall_faces = []
+static var prediction_template: WorldGeometry
+var _trail_boxes: Dictionary = {}
 
-func _init() -> void:
-	self.generate()
+func _init(static_layout: Array = []) -> void:
+	if static_layout.is_empty():
+		generate()
+		return
+	if prediction_template == null:
+		prediction_template = WorldGeometry.new()
+	static_solids = static_layout.duplicate(true)
+	cave_walls = prediction_template.cave_walls.duplicate(true)
+	weather_walls = prediction_template.weather_walls.duplicate(true)
+	rebuild([], [])
+
+static func for_prediction() -> WorldGeometry:
+	if prediction_template == null:
+		prediction_template = WorldGeometry.new()
+	return WorldGeometry.new(prediction_template.static_solids)
 
 static func wall_dist(p) -> Variant:
 	return Vector2(maxf(absf(p.x) - HALF.x, 0), maxf(absf(p.y) - HALF.y, 0)).length()

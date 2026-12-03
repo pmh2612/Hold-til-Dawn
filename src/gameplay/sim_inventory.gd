@@ -419,13 +419,15 @@ static func _sync_chest_component(sim: GameSim, box: String) -> void:
 				return
 
 static func move_slot(sim: GameSim, p, arg) -> void:
-	if p.state != 0 or not arg is Array or arg.size() < 4:
+	if p.state != 0 or not arg is Array or arg.size() < 4 or not arg[0] is String or not arg[1] is int or not arg[2] is String or not arg[3] is int:
 		return
 	var from_box = Cs.s(arg[0])
 	var to_box = Cs.s(arg[2])
 	var a: int = int(arg[1])
 	var b: int = int(arg[3])
 	if from_box == "inv" and to_box == "radio":
+		if p.get("replacement", false):
+			return
 		if a < 0 or a >= p.inv.size() or p.inv[a] == null:
 			return
 		var comp: int = GameSim.COMPONENT_IDS.find(Cs.s(p.inv[a][0]))
