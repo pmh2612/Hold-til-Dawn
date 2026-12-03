@@ -171,7 +171,7 @@ func _ready() -> void:
 	check(cfg.load(audio.config_path) == OK and is_equal_approx(float(cfg.get_value("volume", "Music", -1)), 0.5), "volume settings persist")
 	var fps_choice: OptionButton = pause.get_node("Box/DisplaySettings/FpsLimit")
 	var physics_rate: int = Engine.physics_ticks_per_second
-	check(fps_choice.item_count == DisplaySettings.FPS_LIMITS.size(), "Esc settings expose 30 / 45 / 60 / 90 / 120 / Unlimited FPS")
+	check(fps_choice.item_count == 3 and DisplaySettings.FPS_LIMITS == [30, 45, 60], "Esc settings expose only 30 / 45 / 60 FPS")
 	for i in fps_choice.item_count:
 		fps_choice.select(i)
 		fps_choice.item_selected.emit(i)

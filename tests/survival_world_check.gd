@@ -1,9 +1,11 @@
 class_name SurvivalWorldCheck
 extends Node
 var checks: int = 0
+var failed := false
 
 func check(pass_: bool, message) -> void:
 	if not pass_:
+		failed = true
 		Cs.fail(message)
 		return
 	checks += 1
@@ -12,8 +14,8 @@ func check(pass_: bool, message) -> void:
 func _ready() -> void:
 	# try (GDScript has no exceptions; the body runs unguarded)
 	run()
-	print("SURVIVAL WORLD ALL OK: %s checks" % [checks])
-	get_tree().quit()
+	print("SURVIVAL WORLD %s: %s checks" % ["FAILED" if failed else "ALL OK", checks])
+	get_tree().quit(1 if failed else 0)
 	# catch (Exception Error) dropped
 
 func run() -> void:
@@ -24,10 +26,10 @@ func run() -> void:
 	var w = s.world
 	check(IslandMap.by_id(8).pos.y < -30 * 32 and w.swamp_centre.y < 0, "swamp marker, pools and scene moved north")
 	check(w.harvest_sites.size() > 650 and Cs.sum(w.outside_after) < Cs.sum(w.outside_before), "concentrated home farms and sparser outer world: %s sites" % [w.harvest_sites.size()])
-	check(IslandMap.rivers.size() == 2 and IslandMap.bridges.size() == 5 and w.ramps.size() >= 3, "two rivers with %s bridges and %s slopes" % [IslandMap.bridges.size(), w.ramps.size()])
+	check(IslandMap.rivers.size() == 2 and IslandMap.bridges.size() == 4 and w.ramps.size() >= 3, "two rivers with %s bridges and %s slopes" % [IslandMap.bridges.size(), w.ramps.size()])
 	for r in range(2):
 		var path = IslandMap.rivers[r]
-		check(IslandMap.bridges.filter(func(b): return b[0] == r).size() == (3 if r == 0 else 2), "river %s has its exploration bridges" % [r])
+		check(IslandMap.bridges.filter(func(b): return b[0] == r).size() == 2, "river %s has its exploration bridges" % [r])
 		check(IslandMap.depth(path[0]) < 0 and IslandMap.depth(path[-1]) < 0 and path[0].y < -60 * 32 and path[-1].y > 60 * 32, "river %s runs from the north coast to the south coast" % [r])
 		check(path.all(func(p): return p.x < -25 * 32) if r == 0 else path.all(func(p): return p.x > 25 * 32), "river %s keeps to its side of the island" % [r])
 	for _it1 in IslandMap.bridges:
@@ -126,15 +128,18 @@ func run() -> void:
 	s.tick_tower_construction(p, 0.2)
 	check(s.towers[0] != null and s.count(p, "wood") == 0 and s.count(p, "titanium") == 0, "six seconds completes the tower and consumes materials")
 	s.unlock = 2
+	s.k = 2 # The second tower requires day two, independently of weapon unlock tiers.
 	p.pos = s.free_tower_spot(2)
 	s.set_count(p, "wood", 20)
 	s.set_count(p, "titanium", 10)
 	s.build_tower(p)
+	check(s.construction.size() == 1, "day two permits reserving the second tower")
 	p.pos += Vector2(10, 0)
 	s.tick_tower_construction(p, 1)
 	check(s.construction.size() == 0 and s.count(p, "wood") == 20, "movement cancels construction without spending materials")
 	p.pos = s.free_tower_spot(2)
 	s.build_tower(p)
+	check(s.construction.size() == 1, "cancelled construction can be reserved again")
 	p.taken += 1
 	s.tick_tower_construction(p, 1)
 	check(s.construction.size() == 0 and s.count(p, "titanium") == 10, "damage cancels construction without spending titanium")

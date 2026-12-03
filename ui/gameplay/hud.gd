@@ -12,6 +12,15 @@ const INK = Main.INK
 const NEON_RED = Main.NEON_RED
 const T = Main.T
 
+const TEAM_LEFT: float = 8.0
+const TEAM_TOP: float = 142.0
+const TEAM_WIDTH: float = 124.0
+const TEAM_ROW_HEIGHT: float = 24.0
+const TEAM_ROW_STEP: float = 28.0
+
+static func team_list_rect(count: int) -> Rect2:
+	return Rect2(TEAM_LEFT, TEAM_TOP, TEAM_WIDTH, maxf(0.0, count * TEAM_ROW_STEP - (TEAM_ROW_STEP - TEAM_ROW_HEIGHT)))
+
 var main: Main
 
 func _init(host: Main) -> void:
@@ -94,16 +103,42 @@ func draw_overlay(c, ph) -> void:
 		col.a = clampf(k * 2.0, 0, 1)
 		main.text(c, sp - Vector2(30, 0), p.text, size, col, 1, 60)
 
-static func match_clock(seconds: int) -> String:
-	return "%d:%02d" % [floori(seconds / 60.0), seconds % 60]
+static func rescue_countdown_active(snapshot: Dictionary) -> bool:
+	return snapshot.get("ph", "") == "night" and int(snapshot.get("k", 0)) == 5 and float(snapshot.get("ext", -1.0)) >= 0
+
+# Read every pad from the authoritative snapshot, including enemies outside shared sight.
+static func rescue_pad_states(snapshot: Dictionary) -> Array:
+	var states: Array = []
+	var active := rescue_countdown_active(snapshot)
+	var pads = snapshot.get("pads", [0.0, 0.0, 0.0])
+	for i in range(3):
+		var clear: bool = not snapshot.get("en", []).any(func(e): return Vector2(e[2]).distance_to(SimWorld.pad_pos(i)) < GameSim.PAD_R)
+		var held: float = clampf(float(pads[i]), 0, SimPhases.LANDING_HOLD) if active and clear else 0.0
+		states.append({"seconds": ceili(SimPhases.LANDING_HOLD - held), "progress": held / SimPhases.LANDING_HOLD, "status": "BLOCKED" if not clear else "CLEAR" if active else "WAIT"})
+	return states
+
+func draw_rescue_countdown(c, right: float, y: float) -> void:
+	var box_ := Rect2(right - 158, y + 12, 158, 76)
+	main.panel(c, box_)
+	main.text(c, box_.position + Vector2(6, 12), "HELIPADS", 9, GOLD, 0, box_.size.x - 12, true)
+	var states := rescue_pad_states(main.snap)
+	for i in range(3):
+		var state: Dictionary = states[i]
+		var colour: Color = NEON_RED if state.status == "BLOCKED" else Color("A8F0AC") if state.status == "CLEAR" else GOLD
+		var cell := Rect2(box_.position + Vector2(6 + i * 50, 18), Vector2(46, 52))
+		c.draw_rect(cell, INK)
+		c.draw_rect(cell, Color(colour, 0.55), false, 1)
+		main.text(c, cell.position + Vector2(0, 11), GameSim.DOOR_NAMES[i], 10, colour, 1, cell.size.x, true)
+		main.text(c, cell.position + Vector2(0, 31), "%ds" % state.seconds, 18, colour, 1, cell.size.x, true)
+		main.text(c, cell.position + Vector2(0, 43), state.status, 8, colour, 1, cell.size.x)
+		c.draw_rect(Rect2(cell.position + Vector2(4, 47), Vector2(38 * state.progress, 2)), colour)
 
 func draw_phase_clock(c, vs, ph) -> void:
-	var tl = match_clock(ceili(maxf(main.snap.t, 0)))
+	var tl = "%d:%02d" % [int(maxf(main.snap.t, 0)) / 60, int(maxf(main.snap.t, 0)) % 60]
 	var phase_line = {"day": "DAY %d/5" % [main.snap.k], "dusk": "DUSK", "night": "NIGHT %d/5" % [main.snap.k], "result": "RESULT"}[ph]
 	main.text(c, Vector2(0, 24), "%s   %s" % [phase_line, tl], 16, Color.WHITE, 2, vs.x - 12, true)
 	if ph == "day":
-		var voted: bool = main.my_id in main.snap.get("voters", [])
-		var vote_hint = "%s %d/%d (V)" % ["Voted" if voted else "Skip", main.snap.votes, main.snap.need]
+		var vote_hint = "skip %d/%d (V)" % [main.snap.votes, main.snap.need]
 		main.text(c, Vector2(0, 40), vote_hint, 11, Color(1, 1, 1, 0.6), 2, vs.x - 12)
 	if main.snap.ext >= 0:
 		main.text(c, Vector2(0, 40), "EXTENSION %ds" % [main.snap.ext], 12, NEON_RED, 2, vs.x - 12)
@@ -112,9 +147,13 @@ func draw_phase_clock(c, vs, ph) -> void:
 func draw_status(c, vs, me, ph) -> void:
 	var pulse = 0.5 + 0.5 * sin(Time.get_ticks_msec() / 150.0)
 	draw_phase_clock(c, vs, ph)
-	# Locator radio checklist and assembly progress (day and night).
+	# Night 5 replaces the radio checklist with all three independent landing timers.
 	if ph != "result" and not main.minimap.map_big:
-		main.supplies.draw_supply_row(c, float(vs.x) - 12, 50.0 if main.snap.ext >= 0 else 34.0)
+		var objective_y: float = 50.0 if main.snap.ext >= 0 else 34.0
+		if ph == "night" and int(main.snap.k) == 5:
+			draw_rescue_countdown(c, float(vs.x) - 12, objective_y)
+		else:
+			main.supplies.draw_supply_row(c, float(vs.x) - 12, objective_y)
 	# top centre: generator + doors (under the large map, which takes the middle of the screen)
 	var cx = vs.x / 2
 	if not main.minimap.map_big:
@@ -145,20 +184,22 @@ func draw_status(c, vs, me, ph) -> void:
 		main.enemy_view.draw_night_bar(c, float(cx))
 		main.enemy_view.draw_boss_bar(c, cx)
 	# left: team list, under the minimap (top left, ui/gameplay/minimap.gd)
-	var y = 160.0
+	var top: float = TEAM_TOP
 	for id in main.snap.ps:
 		var p = main.snap.ps[id]
 		var col: Color = Main.ROLE_COL[p[1]]
-		main.panel(c, Rect2(8, y - 16, 150, 32))
-		c.draw_circle(Vector2(24, y), 12, INK)
-		c.draw_circle(Vector2(24, y), 10, col if p[5] == 0 else col.darkened(0.6))
-		main.text(c, Vector2(40, y - 3), Cs.s(p[0]) + (" · You" if id == main.my_id else ""), 11, Color.WHITE, 0, 110)
+		main.panel(c, Rect2(TEAM_LEFT, top, TEAM_WIDTH, TEAM_ROW_HEIGHT))
+		c.draw_circle(Vector2(TEAM_LEFT + 12, top + 12), 9, INK)
+		c.draw_circle(Vector2(TEAM_LEFT + 12, top + 12), 7, col if p[5] == 0 else col.darkened(0.6))
+		var text_x: float = TEAM_LEFT + 25
+		var bar_width: float = TEAM_WIDTH - 31
+		main.text(c, Vector2(text_x, top + 10), Cs.s(p[0]) + (" (you)" if id == main.my_id else ""), 9, Color.WHITE, 0, bar_width)
 		if p[5] == 0:
-			c.draw_rect(Rect2(40, y + 3, 110, 5), INK)
-			c.draw_rect(Rect2(40, y + 3, 110 * p[3] / p[4], 5), Color("3DBE5A"))
+			c.draw_rect(Rect2(text_x, top + 16, bar_width, 4), INK)
+			c.draw_rect(Rect2(text_x, top + 16, bar_width * clampf(float(p[3]) / maxf(1, float(p[4])), 0, 1), 4), Color("3DBE5A"))
 		else:
-			main.text(c, Vector2(40, y + 11), "DOWN %ds" % [p[6]] if p[5] == 1 else "DEAD", 10, NEON_RED)
-		y += 38
+			main.text(c, Vector2(text_x, top + 21), "DOWN %ds" % [p[6]] if p[5] == 1 else "DEAD", 9, NEON_RED, 0, bar_width)
+		top += TEAM_ROW_STEP
 	if me == null:
 		return
 	# bottom left: HP hexagon + small hexes

@@ -513,21 +513,12 @@ func check_mechanics() -> void:
 	for spawn_step in range(100):
 		s.elapsed = spawn_step * 0.5
 		s.tick_waves()
-	var in_band = func(e):
-		var rel: Vector2 = Vector2(e.pos - GameSim.DOOR_POS[e.door])
-		var dd: Vector2 = Vector2(GameSim.DOOR_DIR[e.door])
-		var fwd = rel.dot(dd) / 32.0
-		return fwd >= 24.99 and fwd <= 35.01 and absf(rel.dot(Vector2(-dd.y, dd.x))) <= 5.01 * 32
-	var south = func(e): return absf(e.pos.x) < GameSim.HALF.x and e.pos.y > GameSim.HALF.y
+	var in_ring = func(e):
+		var distance: float = Vector2(e.pos).distance_to(GameSim.DOOR_POS[e.door]) / GameSim.T
+		return distance >= 24.99 and distance <= 35.01
 	self.check(not s.enemies.is_empty(), "night wave spawns enemies")
-	if GameSim.SPAWN_ALL_SIDES:
-		self.check(s.enemies.all(func(e): return IslandMap.on_land(Vector2(e.pos)) and SimWorld.wall_dist(e.pos) >= 8 * GameSim.T), "wave spawns stay on the island and outside the base")
-		self.check(s.enemies.any(func(e): return e.pos.x < -GameSim.HALF.x) and s.enemies.any(func(e): return e.pos.x > GameSim.HALF.x) and s.enemies.any(func(e): return e.pos.y < -GameSim.HALF.y) and s.enemies.any(func(e): return e.pos.y > GameSim.HALF.y), "night wave comes from west, east, north and south")
-		self.check(s.enemies.any(func(e): return SimWorld.wall_dist(e.pos) < 20 * GameSim.T) and s.enemies.any(func(e): return SimWorld.wall_dist(e.pos) > 45 * GameSim.T), "night wave spreads from near the base to the outer island")
-		self.check(s.enemies.all(func(e): return e.door == s.nearest_active_door(e.pos)), "each enemy heads for its nearest attacked door")
-	else:
-		self.check(s.enemies.all(in_band), "night spawns in a 10 x 10 tile band 25-35 tiles in front of each active door")
-		self.check(not s.enemies.any(south), "no night spawn south of the base")
+	self.check(s.enemies.all(in_ring), "night spawns stay in the 25-35 tile ring around their assigned door")
+	self.check(s.enemies.all(func(e): return IslandMap.on_land(e.pos) and not SimWorld.inside_base(e.pos)), "night ring spawns remain on land and outside the base")
 	s.nodes = kept_nodes
 	# island map (src/world/IslandMap.cs): most wood, stone and herbs round the three clusters in the safe zone,
 	# a few at outer landmarks; all titanium past it; every node on land, off the door corridors
@@ -556,7 +547,7 @@ func check_mechanics() -> void:
 	s.boss_plan = [0, 1]
 	s.spawn_boss()
 	var b = s.boss()
-	self.check(b != null and b.pos.distance_to(GameSim.DOOR_POS[1] + GameSim.DOOR_DIR[1] * 60 * 32) < 1.0, "boss starts 60 tiles in front of its door")
+	self.check(b != null and absf(b.pos.distance_to(GameSim.DOOR_POS[1]) / 32 - 35.0) < 0.01, "boss starts 35 tiles around its door")
 	self.check(absf(b.spd - 2.16 * GameSim.T) < 0.01, "night-2 boss moves at a night-2 Grunt's speed, 2.16 tiles/s (BAL-39)")
 	var snap = s.snapshot()
 	self.check(snap.has("ps") and snap.ps.size() == 2, "snapshot has both players")
@@ -1007,7 +998,7 @@ func check_items() -> void:
 	self.check(s.count(eng, "herb") == 0 and s.drops.size() == 1, "E no longer picks up dropped items")
 	s.action(1, "pickup", 0)
 	self.check(s.count(eng, "herb") == 3 and s.drops.is_empty(), "G picks a dropped item back up")
-	s.set_count(eng, "wood", 1)
+	s.set_count(eng, "wood", 2)
 	# Crafting is a 3 s channel at the workbench; leaving cancels it (BAL-19)
 	eng.pos = GameSim.STORAGE_POS + Vector2(0, 24)
 	s.set_count(eng, "herb", 2)
@@ -1017,18 +1008,18 @@ func check_items() -> void:
 	self.run(s, 1.0)
 	eng.pos = Vector2(0, 15 * 32)
 	self.run(s, 2.5)
-	self.check(s.count(eng, "arrow") == 0 and s.count(eng, "wood") == 1 and eng.craft_idx == -1, "leaving the workbench cancels a craft and keeps the materials")
+	self.check(s.count(eng, "arrow") == 0 and s.count(eng, "wood") == 2 and eng.craft_idx == -1, "leaving the workbench cancels a craft and keeps the materials")
 	# Bow and arrows (MEC-03, BAL-10, BAL-42): craftable on Day 1 with wood + stone (no titanium)
 	s.unlock = 0
 	eng.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
-	s.set_count(eng, "wood", 14)
-	s.set_count(eng, "stone", 8)
+	s.set_count(eng, "wood", 22)
+	s.set_count(eng, "stone", 12)
 	s.action(1, "craft", 2)
 	self.run(s, 3.1)
-	self.check(s.count(eng, "bow") == 1 and s.count(eng, "arrow") == 0 and s.count(eng, "wood") == 2 and s.count(eng, "stone") == 0, "Bow alone costs 12 wood + 8 stone on day 1 (no titanium)")
+	self.check(s.count(eng, "bow") == 1 and s.count(eng, "arrow") == 0 and s.count(eng, "wood") == 4 and s.count(eng, "stone") == 0, "Bow alone costs 18 wood + 12 stone on day 1 (no titanium)")
 	s.action(1, "craft", 0)
 	self.run(s, 3.1)
-	self.check(s.count(eng, "arrow") == 5 and s.count(eng, "wood") == 1, "5 arrows cost 1 wood separately")
+	self.check(s.count(eng, "arrow") == 5 and s.count(eng, "wood") == 2, "5 arrows cost 2 wood separately")
 	s.action(1, "craft", 0)
 	self.run(s, 3.1)
 	var the_bow = eng.inv.filter(func(x): return SimInventory.is_bow(x))[0]
@@ -1123,8 +1114,8 @@ func check_items() -> void:
 	var fell: Vector2 = Vector2(dead.pos)
 	var crafter = s.players[1]
 	crafter.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
-	s.set_count(crafter, "herb", 4)
-	s.set_count(crafter, "titanium", 4)
+	s.set_count(crafter, "herb", 6)
+	s.set_count(crafter, "titanium", 6)
 	s.craft(crafter, 9)
 	self.run(s, 3.1)
 	self.check(dead.state == 2 and s.count(crafter, "revive") == 1, "a crafted Revival kit is carried and revives nobody by itself")

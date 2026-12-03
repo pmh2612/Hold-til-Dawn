@@ -17,7 +17,8 @@ var start_btn = Button.new()
 var bot_row = HBoxContainer.new()
 var roster = []
 var lobby_hint = Label.new()
-var lobby_count = Label.new()
+# build_ui creates and parents this label; allocating here would leave an orphan when it is replaced.
+var lobby_count: Label
 var role_cards = []
 var bot_buttons = []
 var portraits = {}
@@ -89,7 +90,7 @@ func directory_ui() -> void:
 
 func lobby_ui() -> void:
 	var eng: bool = false
-	var ids: Array = main.snap.ps.keys()
+	var ids: Array = [main.my_id, -1, -2, -3, -4] if main.solo else main.snap.ps.keys()
 	var managed: bool = main.connection == Main.Connection.CREW or main.snap.has("room")
 	var room: Dictionary = main.snap.get("room", {})
 	var development: bool = room.get("development", false)
@@ -97,10 +98,14 @@ func lobby_ui() -> void:
 	var can_manage_bots := leader and (not managed or development)
 	var ready_peers: Array = room.get("ready", [])
 	var bots: Array = room.get("bots", [])
-	var humans: int = ids.size() - bots.size()
+	var humans: int = main.snap.ps.size() - bots.size()
 	for i in roster.size():
 		var row = roster[i]
-		var occupied = i < ids.size()
+		var occupied: bool = i < ids.size() and main.snap.ps.has(ids[i])
+		row.solo_role.visible = main.solo and i > 0
+		row.badge.visible = not row.solo_role.visible
+		if row.solo_role.visible:
+			row.solo_role.select(int(main.snap.ps[ids[i]][1]) + 1 if occupied else 0)
 		row.icon.visible = occupied
 		if occupied:
 			var id: int = int(ids[i])
@@ -123,7 +128,7 @@ func lobby_ui() -> void:
 			row.meta.text = "Add a bot to fill this slot" if can_manage_bots else "Waiting for a crewmate"
 			row.badge.text = "%02d" % [i + 1]
 			row.badge.add_theme_color_override("font_color", Color("435768"))
-	lobby_count.text = "%d / 5 CREW" % [ids.size()]
+	lobby_count.text = "%d / 5 CREW" % [main.snap.ps.size()]
 	lobby_text.text = main.snap.get("msg", "")
 	start_btn.text = "START EXPEDITION  >" if leader else "WAITING FOR LEADER"
 	var reason := ""
@@ -148,7 +153,7 @@ func lobby_ui() -> void:
 	ready_btn.visible = managed
 	ready_btn.disabled = not main.snap.ps.has(main.my_id)
 	ready_btn.text = "Mark not ready" if main.my_id in ready_peers else "Mark ready"
-	bot_row.visible = can_manage_bots
+	bot_row.visible = can_manage_bots and not main.solo
 	if bot_buttons.size() == 2:
 		bot_buttons[0].disabled = ids.size() >= 5
 		bot_buttons[1].disabled = not ids.any(func(id): return id < 0 or id in bots)
@@ -350,7 +355,13 @@ func build_ui() -> void:
 		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(badge)
 		crew.add_child(card)
-		roster.append({"icon": icon, "name": pname, "meta": meta, "badge": badge})
+		var solo_role := OptionButton.new()
+		for title in ["Empty", "Scout", "Healer", "Engineer"]: solo_role.add_item(title)
+		solo_role.custom_minimum_size = Vector2(110, 26)
+		solo_role.hide()
+		solo_role.item_selected.connect(func(choice): main.set_solo_bot(i, int(choice) - 1))
+		row.add_child(solo_role)
+		roster.append({"icon": icon, "name": pname, "meta": meta, "badge": badge, "solo_role": solo_role})
 	var setup = VBoxContainer.new()
 	var component6 = setup.custom_minimum_size
 	component6.x = 248

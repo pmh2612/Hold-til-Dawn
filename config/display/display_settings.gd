@@ -2,7 +2,7 @@ class_name DisplaySettings
 extends Resource
 ## Camera and display tuning (client only). Owner: Mai Thien Ngon. Edit config/display/display.tres in the Godot Inspector; restart the game after a change.
 static var _current = null
-const FPS_LIMITS: Array[int] = [30, 45, 60, 90, 120, 0]
+const FPS_LIMITS: Array[int] = [30, 45, 60]
 var config_path: String = "user://display.cfg"
 
 ## The shared settings file, loaded once (defaults when the file is missing).
@@ -17,10 +17,10 @@ func load_preferences() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(config_path) == OK:
 		var saved: int = int(cfg.get_value("display", "max_fps", max_fps))
-		if saved in FPS_LIMITS:
-			max_fps = saved
+		max_fps = saved if saved in FPS_LIMITS else 60
 
 func apply_fps_limit() -> void:
+	if max_fps not in FPS_LIMITS: max_fps = 60
 	Engine.max_fps = max_fps
 
 func set_fps_limit(value: int) -> void:
@@ -37,5 +37,5 @@ func set_fps_limit(value: int) -> void:
 
 @export var camera_follow_rate: float = 8
 
-## Render FPS cap (0 = no explicit cap; VSync may still limit frames). Physics stays at 60 Hz.
-@export var max_fps: int = 60
+## Render FPS cap. Physics stays at 60 Hz.
+@export_enum("30 FPS:30", "45 FPS:45", "60 FPS:60") var max_fps: int = 60

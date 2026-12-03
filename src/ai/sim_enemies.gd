@@ -31,7 +31,6 @@ static func tick_waves(sim: GameSim) -> void:
 		sim.next_wave = float(sim.elapsed) + sim.night_wave_interval
 		spawn_wave(sim)
 	if sim.boss_night and not sim.boss_spawned and float(sim.elapsed) >= sim.boss_at:
-		sim.boss_spawned = true
 		spawn_boss(sim)
 		return  # keep a regular birth off the boss's creation tick
 	SimNightSpawns.tick_pending_night_spawn(sim)
@@ -43,7 +42,7 @@ static func spawn_wave(sim: GameSim) -> void:
 static func spawn(sim: GameSim, ty, door, dist_tiles, any_side = null) -> Variant:
 	return spawn_enemy(sim, int(ty), int(door), float(dist_tiles), SPAWN_ALL_SIDES if any_side == null else any_side)
 
-static func spawn_enemy(sim: GameSim, type: int, door: int, distance: float, any_side: bool) -> Variant:
+static func spawn_enemy(sim: GameSim, type: int, door: int, distance: float, any_side: bool, position: Vector2 = Vector2.INF) -> Variant:
 	var stats = GameSim.ENEMY[type]
 	var night_: int = int(sim.k)
 	var mode_: int = int(sim.mode)
@@ -52,7 +51,7 @@ static func spawn_enemy(sim: GameSim, type: int, door: int, distance: float, any
 	var hp: float = SimBalance.enemy_hp(float(stats[0]), night_, mode_)
 	var dmg: float = SimBalance.enemy_damage(float(stats[1]), night_, mode_)
 	var spd: float = SimBalance.night_speed_tiles(float(stats[2]), night_, mode_) * T * ENEMY_SPEED_MUL
-	var pos: Vector2 = spawn_position(sim, door, distance, any_side)
+	var pos: Vector2 = spawn_position(sim, door, distance, any_side) if not position.is_finite() else position
 	pos = sim.world.resolve_fast(pos, radius)
 	var enemy = {"id": id, "type": type, "pos": pos, "hp": hp, "maxhp": hp, "dmg": dmg, "spd": spd, "door": door, "state": 0, "cd": 0.0, "hits": [], "target": 0, "anchor": Vector2.ZERO, "nodmg": 0.0, "r": radius}
 	sim.next_id = id + 1
@@ -61,10 +60,12 @@ static func spawn_enemy(sim: GameSim, type: int, door: int, distance: float, any
 
 static func spawn_boss(sim: GameSim) -> void:
 	var door: int = int(sim.active[sim.rng.randi() % sim.active.size()])
-	var e = spawn(sim, GRUNT, door, 60.0, false)
-	# BAL-34: 60 tiles in front of its door; BAL-39: a Grunt's speed of this night
-	e.pos = IslandMap.pull_inland(Vector2(GameSim.DOOR_POS[door] + GameSim.DOOR_DIR[door] * 60.0 * T), 2 * T)
+	var at: Vector2 = night_spawn_position(sim, door, BOSS)
+	# Retry on a later tick if this bounded search finds no safe place for the full boss body.
+	if not at.is_finite(): return
+	var e = spawn_enemy(sim, GRUNT, door, 35.0, true, at)
 	SimBosses.setup_boss(sim, e, SimBosses.boss_kind_for(sim, sim.k))
+	sim.boss_spawned = true
 	# the boss is the last enemy of the night's quota
 	e.quota = true
 	sim.night_spawned += 1
@@ -127,8 +128,6 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 		if e.hp <= 0 or e.get("stun_until", 0.0) > sim.clock:
 			index += 1
 			continue
-		if e.get("slow_until", 0.0) > sim.clock:
-			dt = frame_dt * 0.75
 		if e.type == BOSS:
 			SimBosses.tick_hunt(sim, e, dt)
 			index += 1
@@ -189,7 +188,7 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 				e.state = 0
 			else:
 				if e.pos.distance_to(tw.pos) > e.r + 0.7 * T + 2.0:
-					e.pos += (enemy_waypoint(sim, e, tw.pos) - e.pos).normalized() * minf(e.spd * dt, e.pos.distance_to(tw.pos))
+					e.pos += (enemy_waypoint(sim, e, tw.pos) - e.pos).normalized() * minf(SimEnemies.movement_speed(sim, e) * dt, e.pos.distance_to(tw.pos))
 				elif e.cd <= 0:
 					tower_attack(sim, e, tw)
 				e.pos = SimWorld.push_out(SimWorld.move_actor(sim, old_pos, e.pos, e.r), e.r)
@@ -218,7 +217,7 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 			var way: Vector2 = base_waypoint(sim, e.pos, goal, float(e.r), int(e.door), float(e.get("stuck_t", 0.0))) if use_base_nav else Vector2(enemy_waypoint(sim, e, goal, true))
 			var step_vec: Vector2 = way - e.pos
 			if step_vec.length_squared() > 0.0001:
-				e.pos += step_vec.normalized() * minf(e.spd * dt, maxf(step_vec.length(), minf(e.spd * dt, e.pos.distance_to(goal))))
+				e.pos += step_vec.normalized() * minf(SimEnemies.movement_speed(sim, e) * dt, maxf(step_vec.length(), minf(SimEnemies.movement_speed(sim, e) * dt, e.pos.distance_to(goal))))
 		elif e.cd <= 0:
 			enemy_attack(sim, e, target_p)
 		e.pos = SimWorld.move_actor(sim, old_pos, e.pos, e.r)
@@ -285,7 +284,7 @@ static func damage_door(sim: GameSim, e, dmg) -> void:
 
 # MEC-11: an enemy that cannot get past a built wall for a second attacks it (as it would a door).
 static func tick_blocked(sim: GameSim, e, old_pos: Vector2, arrived, dt) -> void:
-	var stuck: bool = not arrived and e.pos.distance_to(old_pos) < maxf(e.spd * dt * 0.3, 0.2)
+	var stuck: bool = not arrived and e.pos.distance_to(old_pos) < maxf(SimEnemies.movement_speed(sim, e) * dt * 0.3, 0.2)
 	e.stuck_t = e.get("stuck_t", 0.0) + dt if stuck else 0.0
 	if e.stuck_t < 1.0 or e.cd > 0:
 		return
@@ -328,7 +327,7 @@ static func tick_spitter(sim: GameSim, e, dt) -> void:
 			var way: Vector2 = base_waypoint(sim, e.pos, front, float(e.r), int(e.door), float(e.get("stuck_t", 0.0))) if in_base_now else Vector2(enemy_waypoint(sim, e, front))
 			var step_v: Vector2 = way - e.pos
 			if step_v.length_squared() > 0.0001:
-				e.pos += step_v.normalized() * e.spd * dt
+				e.pos += step_v.normalized() * SimEnemies.movement_speed(sim, e) * dt
 			if not in_base_now:
 				e.pos = SimWorld.push_out(e.pos, e.r)
 	elif bd > 5.5 * T or not SimWorld.line_clear(sim, e.pos, best.pos):
@@ -336,7 +335,7 @@ static func tick_spitter(sim: GameSim, e, dt) -> void:
 		var way: Vector2 = base_waypoint(sim, e.pos, best.pos, float(e.r), int(e.door), float(e.get("stuck_t", 0.0))) if use_base else Vector2(enemy_waypoint(sim, e, best.pos))
 		var step_v: Vector2 = way - e.pos
 		if step_v.length_squared() > 0.0001:
-			e.pos += step_v.normalized() * e.spd * dt
+			e.pos += step_v.normalized() * SimEnemies.movement_speed(sim, e) * dt
 		if not use_base:
 			e.pos = SimWorld.push_out(e.pos, e.r)
 	elif e.cd <= 0:
@@ -472,6 +471,33 @@ static func separate(sim: GameSim) -> void:
 
 static func spawn_pos(sim: GameSim, door, dist_tiles, any_side) -> Variant:
 	return spawn_position(sim, int(door), float(dist_tiles), any_side)
+
+const NIGHT_SPAWN_MIN: float = 25.0 * T
+const NIGHT_SPAWN_MAX: float = 35.0 * T
+const NIGHT_SPAWN_TRIES: int = 48
+
+static func night_spawn_position(sim: GameSim, door: int, type: int) -> Vector2:
+	var centre: Vector2 = GameSim.DOOR_POS[door]
+	var radius: float = (1.1 if type == BOSS else 0.625 if type == WRECKER else 0.5) * T
+	var angle: float = sim.rng.randf_range(0.0, TAU)
+	for i in NIGHT_SPAWN_TRIES:
+		# Uniform area within the annulus, with a bounded search across all directions.
+		var distance: float = NIGHT_SPAWN_MAX if type == BOSS else sqrt(sim.rng.randf_range(NIGHT_SPAWN_MIN * NIGHT_SPAWN_MIN, NIGHT_SPAWN_MAX * NIGHT_SPAWN_MAX))
+		var at: Vector2 = centre + Vector2.from_angle(angle + i * 2.399963) * distance
+		if not IslandMap.on_land(at, radius + 4.0) or SimWorld.inside_base(at, radius): continue
+		if WorldCave.is_cave_interior(sim.world, at) or WorldWeatherStation.is_weather_interior(sim.world, at): continue
+		if Vector2(sim.world.resolve_fast(at, radius)).distance_squared_to(at) > 0.01: continue
+		if sim.players.values().any(func(p): return p.state == 0 and Vector2(p.pos).distance_squared_to(at) < pow(1.5 * T, 2)): continue
+		if sim.enemies.any(func(e): return e.hp > 0 and Vector2(e.pos).distance_squared_to(at) < pow(float(e.r) + radius + 4.0, 2)): continue
+		return at
+	return Vector2.INF
+
+# Slow movement only; attack cooldowns and special timers still run in real time.
+static func movement_speed(sim: GameSim, e) -> float:
+	var mul: float = 0.75 if float(e.get("slow_until", 0.0)) > float(sim.clock) else 1.0
+	if float(e.get("poison_slow_until", 0.0)) > float(sim.clock):
+		mul = minf(mul, SimTacticalItems.POISON_SPEED_MUL)
+	return float(e.spd) * mul
 
 static func spawn_position(sim: GameSim, door: int, distance: float, any_side: bool) -> Vector2:
 	var random = sim.rng

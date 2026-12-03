@@ -148,18 +148,18 @@ func draw_supply_row(c, right: float, y: float) -> void:
 	if rescue == null:
 		return
 	var built: bool = rescue[1]
-	var box_ = Rect2(right - 232, y + 12, 232, 48)
+	var box_ = Rect2(right - 98, y + 12, 98, 48)
 	var cw = c
 	c.draw_rect(box_, ExpeditionSitesView.ep("192027"))
 	c.draw_rect(box_, SUPPLY_COL, false, 1)
-	main.text(cw, box_.position + Vector2(6, 13), "LOCATOR RADIO", 10, Color.LIGHT_GREEN if built else SUPPLY_COL)
+	main.text(cw, box_.position + Vector2(6, 12), "LOCATOR RADIO", 9, Color.LIGHT_GREEN if built else SUPPLY_COL, 0, box_.size.x - 12)
 	for i in range(3):
 		var installed: bool = int(rescue[3][i]) > 0
 		var found: bool = int(rescue[0][i]) > 0
-		var slot = Rect2(box_.position + Vector2(6 + i * 74, 19), Vector2(70, 22))
+		var slot = Rect2(box_.position + Vector2(6 + i * 30, 17), Vector2(26, 26))
 		var bg: Color = ExpeditionSitesView.ep("285637") if installed else ExpeditionSitesView.ep("7A5E22") if found else ExpeditionSitesView.ep("30363D")
 		c.draw_rect(slot, bg)
 		draw_component_icon(c, i, slot.get_center(), 1)
 	var progress: float = float(rescue[2])
 	if progress > 0:
-		c.draw_rect(Rect2(box_.position + Vector2(6, 43), Vector2(220 * progress, 3)), SUPPLY_COL)
+		c.draw_rect(Rect2(box_.position + Vector2(6, 45), Vector2((box_.size.x - 12) * clampf(progress, 0, 1), 2)), SUPPLY_COL)

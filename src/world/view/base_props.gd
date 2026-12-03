@@ -16,6 +16,7 @@ var chest_clock: float = 0.0
 # fades so you can see yourself.
 var lighthouse_fade: float = 0.0
 var lighthouse_clock: float = 0.0
+var lighthouse_pad_fade: float = 0.0
 
 # constants shared with Main
 const LIGHTHOUSE = Main.LIGHTHOUSE
@@ -31,6 +32,7 @@ func lighthouse_tint() -> Color:
 	var dt: float = clampf(now - lighthouse_clock, 0.0, 0.1)
 	lighthouse_clock = now
 	var behind: bool = false
+	var hides_pad_b: bool = false
 	var p = main.prop.get("lighthouse")
 	if p != null:
 		var size: Vector2 = p[0].get_size() * float(LIGHTHOUSE_SCALE)
@@ -39,8 +41,14 @@ func lighthouse_tint() -> Color:
 		var me: Vector2 = Vector2(main.local_pos)
 		# your sprite (about a tile wide, 1.3 tiles tall) overlaps the tower and your feet are behind its foot
 		behind = me.y < Vector2(LIGHTHOUSE).y and body.intersects(Rect2(me - Vector2(12, 40), Vector2(24, 40)))
+		# The tower also covers B's approach and painted letter even when nobody stands behind it.
+		# Fade only when the local player approaches that hidden ground, not just when B is on screen.
+		var pad_b := Rect2(Vector2(SimWorld.pad_pos(1)) - Vector2.ONE * GameSim.PAD_R, Vector2.ONE * GameSim.PAD_R * 2)
+		var overlap: Rect2 = body.intersection(pad_b)
+		hides_pad_b = overlap.has_area() and overlap.grow(1.5 * Main.T).has_point(me)
 	lighthouse_fade = move_toward(lighthouse_fade, 1.0 if behind else 0.0, dt * 4.0)
-	return Color(1, 1, 1, 1.0 - 0.6 * lighthouse_fade)
+	lighthouse_pad_fade = move_toward(lighthouse_pad_fade, 1.0 if hides_pad_b else 0.0, dt * 4.0)
+	return Color(1, 1, 1, minf(1.0 - 0.6 * lighthouse_fade, 1.0 - 0.8 * lighthouse_pad_fade))
 
 # call once per frame while building the world items
 func tick_chest() -> void:

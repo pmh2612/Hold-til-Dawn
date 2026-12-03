@@ -238,6 +238,23 @@ func draw_base_floor() -> void:
 	px(floor_.position.x, floor_.position.y, floor_.size.x, 8, Color(0, 0, 0, 0.12))
 
 # --- lamps ---------------------------------------------------------------------
+func draw_gate_stencils() -> void:
+	# Weathered yellow paint on the stone threshold, like the outpost's landing markings.
+	var letters := [["01110", "11011", "11011", "11111", "11011", "11011", "11011"], ["11110", "11011", "11011", "11110", "11011", "11011", "11110"], ["01111", "11000", "11000", "11000", "11000", "11000", "01111"]]
+	for i in range(3):
+		# The north wall is drawn upward, so its floor stencil needs to clear that face.
+		var at: Vector2 = GameSim.DOOR_POS[i] + GameSim.DOOR_DIR[i] * (48.0 + WALL_H if i == 1 else 48.0)
+		var slab := Rect2((at - Vector2(14, 16)).round(), Vector2(28, 32))
+		main.draw_rect(slab, Color("6E6A55"))
+		main.draw_rect(slab.grow(-2), Color("8B846A"), false, 1)
+		var origin: Vector2 = slab.position + Vector2(6, 5)
+		for y in range(7):
+			for x in range(5):
+				if letters[i][y][x] == "1":
+					var paint := Color("D4B558") if hash_(x + 7 * i, y) % 5 else Color("B09C61")
+					main.draw_rect(Rect2(origin + Vector2(x, y) * 3, Vector2(3, 3)), paint)
+		main.draw_rect(Rect2(origin + Vector2(2, 13), Vector2(3, 1)), Color("8B846A"))
+
 func setup_base_lamps(tex) -> void:
 	var spots = []
 	for i in range(3):

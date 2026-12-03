@@ -267,8 +267,10 @@ static func scattered_chest_spot(sim: GameSim, random, region: int) -> Vector2:
 		return best
 	# A deterministic bounded fallback also prefers inland ground and obeys the coastal cap.
 	var coastal_fallback: Vector2 = Vector2.INF
-	for y in range(ceili(bounds.position.y), floori(bounds.end.y), 96):
-		for x in range(ceili(bounds.position.x), floori(bounds.end.x), 96):
+	# A tile-sized scan can find narrow dry pockets between the cave, river and coast.
+	# The old three-tile scan skipped these pockets for some chest layouts.
+	for y in range(ceili(bounds.position.y), floori(bounds.end.y), 32):
+		for x in range(ceili(bounds.position.x), floori(bounds.end.x), 32):
 			var at = Vector2(x, y)
 			if scattered_chest_free(sim, at):
 				if not coastal_chest(at):

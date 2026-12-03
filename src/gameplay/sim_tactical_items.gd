@@ -16,12 +16,16 @@ const VINE_TRAP_ROOT: float = 4.0
 const VINE_TRAP_BOSS_SLOW: float = 3.5
 const POISON_DURATION: float = 7.0
 const POISON_RADIUS: float = 2.4
-const POISON_PULSE_DAMAGE: float = 12.0
-const POISON_SLOW: float = 1.0
+const POISON_PULSE_DAMAGE: float = 18.0
+const POISON_SLOW: float = 1.25
+const POISON_SPEED_MUL: float = 0.5
 const LONG_SPEAR_TARGETS: int = 4
 const STUN_MAUL_STUN: float = 1.5
 const STUN_MAUL_BOSS_SLOW: float = 2.0
 const TITANIUM_BLADE_CRIT_MUL: float = 1.6
+const HEAL_DURATION: float = 5.0
+const HEAL_RADIUS: float = 1.8 * T
+const BOT_HEAL_GAP: float = HEAL_DURATION
 
 # constants shared with GameSim
 const ARROW_SPEED = GameSim.ARROW_SPEED
@@ -52,8 +56,8 @@ static func tactical_description(id) -> Variant:
 	if id == "vine_trap":
 		return ["%d AoE DMG | Roots group %.1fs" % [int(VINE_TRAP_DAMAGE), VINE_TRAP_ROOT], "%d DMG + %.1fs slow vs Boss" % [int(VINE_TRAP_BOSS_DAMAGE), VINE_TRAP_BOSS_SLOW]]
 	if id == "poison_flask":
-		return ["%d DMG/s + Slow | %ds toxic cloud" % [int(POISON_PULSE_DAMAGE * 2.0), int(POISON_DURATION)], "Wide %.1f-tile corrosive area" % POISON_RADIUS]
-	return ["+8 HP/s | 5s"] if id == "healing_flask" else ["Speed +20%% | %ds" % int(HASTE_DURATION)] if id == "haste_tonic" else ["Hold E 2s: unlock", "Single use"] if id == "chest_key" else ["+100 HP: base / door / tower", "Engineer only | 3s channel"] if id == "repair_kit" else []
+		return ["%d DMG/s | Speed -50%%" % int(POISON_PULSE_DAMAGE * 2.0), "Toxic cloud | %ds" % int(POISON_DURATION)]
+	return ["+8 HP/s | 5s"] if id == "healing_flask" else ["Speed +20%% | Immune %ds" % int(HASTE_DURATION)] if id == "haste_tonic" else ["Hold E 2s: unlock", "Single use"] if id == "chest_key" else ["+100 HP: base / door / tower", "Engineer only | 3s channel"] if id == "repair_kit" else []
 
 static func player_speed(sim: GameSim, p) -> float:
 	var speed: float = float(SPEED) * (1.2 if int(p.role) == 0 else 1.0) * (1.2 if p.get("haste_until", 0.0) > float(sim.clock) else 1.0)
@@ -76,6 +80,20 @@ static func selected_item(sim: GameSim, p) -> Variant:
 
 static func use_selected_item(sim: GameSim, p, aim_point: Vector2) -> void:
 	use_tactical_item(sim, p, selected_item(sim, p), aim_point)
+
+static func bot_ally_needs_heal(sim: GameSim, ally) -> bool:
+	if int(ally.state) != 0 or ally.hp >= ally.maxhp * 0.7 or SimPlayers.is_poisoned(sim, ally): return false
+	for area in sim.tactical_areas:
+		if area.kind == "heal" and float(area.until) > float(sim.clock) and Vector2(area.pos).distance_squared_to(ally.pos) <= HEAL_RADIUS * HEAL_RADIUS and SimWorld.line_clear(sim, area.pos, ally.pos):
+			return false
+	return true
+
+static func bot_can_throw_heal(sim: GameSim, p, at: Vector2) -> bool:
+	if float(p.get("bot_heal_ready_at", 0.0)) > float(sim.clock): return false
+	for ally in sim.players.values():
+		if Vector2(ally.pos).distance_squared_to(at) <= HEAL_RADIUS * HEAL_RADIUS and bot_ally_needs_heal(sim, ally) and SimWorld.line_clear(sim, at, ally.pos):
+			return true
+	return false
 
 static func use_tactical_item(sim: GameSim, p, id, aim_point: Vector2) -> bool:
 	if id == "explosive_arrow":
@@ -112,7 +130,9 @@ static func use_tactical_item(sim: GameSim, p, id, aim_point: Vector2) -> bool:
 				SimPlayers.note(sim, p, "Wait")
 				return false
 			var is_poison: bool = id == "poison_flask"
-			sim.tactical_areas.append({"pos": at, "owner": p.id, "kind": "poison" if is_poison else "heal", "until": now + (POISON_DURATION if is_poison else 5.0), "next": now + 0.5})
+			if not is_poison and p.get("bot", false) and not bot_can_throw_heal(sim, p, at): return false
+			sim.tactical_areas.append({"pos": at, "owner": p.id, "kind": "poison" if is_poison else "heal", "until": now + (POISON_DURATION if is_poison else HEAL_DURATION), "next": now + 0.5})
+			if not is_poison and p.get("bot", false): p.bot_heal_ready_at = now + BOT_HEAL_GAP
 	SimInventory.take(sim, p, id, 1)
 	if id in ["poison_flask", "healing_flask"]:
 		SimAudio.emit(sim, "flask", pos, p.id)
@@ -176,10 +196,11 @@ static func tick_tactical_items(sim: GameSim) -> void:
 					if e.hp > 0 and SimBosses.hittable(sim, e) and e.get("area_poison_at", 0.0) <= now and Vector2(e.pos).distance_to(Vector2(area.pos)) <= POISON_RADIUS * T + float(e.r) and SimWorld.line_clear(sim, area.pos, e.pos) and Cs.set_add(sim.poisoned, int(e.id)):
 						e.area_poison_at = now + 0.5
 						e.slow_until = maxf(float(e.get("slow_until", 0.0)), now + POISON_SLOW)
+						e.poison_slow_until = maxf(float(e.get("poison_slow_until", 0.0)), now + POISON_SLOW)
 						SimPlayers.hit(sim, e, POISON_PULSE_DAMAGE, owner)
 			elif Cs.s(area.kind) == "heal":
 				for q in sim.players.values():
-					if int(q.state) == 0 and not SimPlayers.is_poisoned(sim, q) and q.get("area_heal_at", 0.0) <= now and Vector2(q.pos).distance_to(Vector2(area.pos)) <= 1.8 * T and SimWorld.line_clear(sim, area.pos, q.pos) and Cs.set_add(sim.healed, int(q.id)):
+					if int(q.state) == 0 and not SimPlayers.is_poisoned(sim, q) and q.get("area_heal_at", 0.0) <= now and Vector2(q.pos).distance_to(Vector2(area.pos)) <= HEAL_RADIUS and SimWorld.line_clear(sim, area.pos, q.pos) and Cs.set_add(sim.healed, int(q.id)):
 						q.area_heal_at = now + 0.5
 						q.hp = minf(float(q.maxhp), float(q.hp) + 4.0)
 		if now >= until:

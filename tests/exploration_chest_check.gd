@@ -12,8 +12,8 @@ func check(pass_: bool, label) -> void:
 func _ready() -> void:
 	# try (GDScript has no exceptions; the body runs unguarded)
 	run()
-	print("EXPLORATION CHESTS ALL OK: %s checks" % [checks])
-	get_tree().quit()
+	print("EXPLORATION CHESTS %s: %s checks" % ["FAILED" if Cs.failures else "ALL OK", checks])
+	get_tree().quit(1 if Cs.failures else 0)
 	# catch (Exception E) dropped
 
 func run() -> void:
@@ -279,8 +279,8 @@ func run() -> void:
 	s.try_build_radio(q, 1)
 	check(s.radio_parts_placed.count(1) == 3 and s.snapshot().rescue[3] == [1, 1, 1], "inserting carried parts at the radio consumes them from bag and occupies all three slots")
 	check(s.radio_builder == -1 and s.radio_build_t == 1, "negative bot IDs own the channel and a second teammate cannot speed it up")
-	s.set_count(helper, "wood", 1)
-	s.set_count(q, "wood", 1)
+	s.set_count(helper, "wood", GameSim.RECIPES[0][1].wood)
+	s.set_count(q, "wood", GameSim.RECIPES[0][1].wood)
 	q.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
 	check(not s.can_craft(helper, 0, false) and s.can_craft(q, 0, false), "only the radio builder is prevented from crafting another item at the same time")
 	helper.inter = false
@@ -329,6 +329,8 @@ func run() -> void:
 	s.enemies = []
 	s.t = 0
 	s.check_end(0.05)
+	check(s.phase == "night" and s.ext == 60.0, "radio plus a clear pad starts the ten-second rescue countdown")
+	s.check_end(SimPhases.LANDING_HOLD)
 	check(s.phase == "result" and s.result[0], "radio plus a clear pad leads to rescue")
 	s.start_match()
 	s.k = 5
@@ -343,20 +345,20 @@ func run() -> void:
 	q.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
 	q.inv = SimInventory.empty_slots(8)
 	s.unlock = 0
-	s.set_count(q, "wood", 12)
-	s.set_count(q, "stone", 8)
+	s.set_count(q, "wood", 18)
+	s.set_count(q, "stone", 12)
 	s.finish_craft(q, GameSim.recipe_idx("bow"))
 	check(s.count(q, "bow") == 1 and s.count(q, "arrow") == 0, "crafting a day-one bow needs no titanium and gives no free arrows")
-	s.set_count(q, "wood", 1)
+	s.set_count(q, "wood", 2)
 	s.finish_craft(q, GameSim.recipe_idx("arrow"))
 	check(s.count(q, "arrow") == 5, "arrows are crafted separately and load into the empty bow")
 	var rk_idx: int = GameSim.recipe_idx("repair_kit")
 	check(is_equal_approx(s.player_craft_duration(q, 0), 3.0) and is_equal_approx(s.player_craft_duration(q, rk_idx), 3.0), "crafting uses normal three-second recipes including unified repair kit")
 	q.role = 2
 	s.base_hp = 500
-	s.set_count(q, "wood", 4)
-	s.set_count(q, "stone", 3)
-	s.set_count(q, "titanium", 1)
+	s.set_count(q, "wood", 6)
+	s.set_count(q, "stone", 5)
+	s.set_count(q, "titanium", 2)
 	s.finish_craft(q, rk_idx)
 	check(s.count(q, "repair_kit") == 1 and s.count(q, "wood") == 0 and s.count(q, "stone") == 0 and s.count(q, "titanium") == 0, "unified repair kit crafts cleanly")
 	q.pos = Vector2(0, 48)
@@ -366,8 +368,8 @@ func run() -> void:
 	q.role = 0
 	q.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
 	q.inv = SimInventory.empty_slots(8)
-	s.set_count(q, "wood", 2)
-	s.set_count(q, "stone", 2)
+	s.set_count(q, "wood", 4)
+	s.set_count(q, "stone", 4)
 	check(Bots.fetch_rescue_by_day(s, q, 0.05) and q.craft_idx >= 0 and GameSim.RECIPES[q.craft_idx][3] == "chest_key", "Scout bot still starts the chest key recipe after kit removal")
 	s.tick_craft(q, 3.0)
 	check(s.count(q, "chest_key") == 1 and s.count(q, "wood") == 0 and s.count(q, "stone") == 0, "bot chest key craft completes and spends the correct materials")

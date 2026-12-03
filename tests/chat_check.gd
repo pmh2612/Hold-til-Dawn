@@ -158,7 +158,7 @@ func _ready() -> void:
 	check(Vector2(s.players[1].pos).distance_to(game.local_pos) < 0.1, "movement during chat reaches the authoritative simulation")
 	chat.entry.text = "Meet at the cave."
 	await capture("chat-text-preview")
-	check(not chat.panel.get_rect().intersects(Rect2(8, 144, 150, 184)), "compact chat does not cover any of the five teammate health bars")
+	check(not chat.panel.get_rect().intersects(HudUi.team_list_rect(5)), "compact chat does not cover any of the five teammate health bars")
 	allow_send()
 	Input.parse_input_event(key_event(KEY_ENTER))
 	Input.parse_input_event(key_event(KEY_ENTER, 0, false))
@@ -209,7 +209,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	chat.open_chat(true)
 	await capture("chat-quick-preview")
-	check(chat.quick_panel.size.y <= 106 and not chat.quick_panel.get_rect().intersects(Rect2(8, 144, 150, 184)), "compact quick chat fits below all five teammate health bars")
+	check(chat.quick_panel.size.y <= 106 and not chat.quick_panel.get_rect().intersects(HudUi.team_list_rect(5)), "compact quick chat fits below all five teammate health bars")
 	Input.parse_input_event(key_event(KEY_5))
 	Input.parse_input_event(key_event(KEY_5, 0, false))
 	await get_tree().process_frame

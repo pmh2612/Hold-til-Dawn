@@ -233,15 +233,7 @@ func _tactical_event(sim, crew: Array) -> Array:
 
 
 func _near_foe(sim, p):
-	var nearest = null
-	var distance := 6.0 * T
-	for e in sim.enemies:
-		var d: float = p.pos.distance_to(e.pos)
-		if e.hp > 0 and d < distance and sim.line_clear(p.pos, e.pos):
-			nearest = e
-			distance = d
-	return nearest
-
+	return Bots.foe(sim, p, p.pos)
 
 func _enemy(sim, id: int):
 	for enemy in sim.enemies:
@@ -324,6 +316,8 @@ func _item_aim(sim, p, job: Dictionary) -> Vector2:
 	var item: String = job.item
 	if sim.count(p, item) <= 0:
 		return Vector2.INF
+	if item == "healing_flask" and not SimTacticalItems.bot_can_throw_heal(sim, p, p.pos + (Vector2(sim.players.get(job.target, p).pos) - Vector2(p.pos)).limit_length(5.5 * T)):
+		return Vector2.INF
 	if item == "bandage":
 		var foe = _near_foe(sim, p)
 		return p.pos if p.hp < p.maxhp and (foe == null or p.pos.distance_to(foe.pos) > 3.0 * T) else Vector2.INF
@@ -365,7 +359,7 @@ func _valid(sim, p, job: Dictionary) -> bool:
 			return true
 		"fight":
 			var enemy = _enemy(sim, job.target)
-			return enemy != null and p.pos.distance_to(enemy.pos) <= 8.0 * T
+			return enemy != null and p.pos.distance_to(enemy.pos) <= Bots.LEASH and Bots.team_sees_enemy(sim, enemy)
 		"craft":
 			var recipe: Array = GameSim.RECIPES[job.target]
 			var role: int = SimPlayers.craft_role(recipe)
@@ -862,7 +856,7 @@ func _trip(sim, p, job: Dictionary, dt: float) -> bool:
 		job.erase("unlock_committed")
 	if sim.count(p, "chest_key") == 0:
 		for resource in ["wood", "stone"]:
-			if sim.count(p, resource) < 2:
+			if sim.craft_have(p, resource) < GameSim.RECIPES[CHEST_KEY][1][resource]:
 				return _material(sim, p, job, resource, dt)
 		if not sim.at_bench(p):
 			return _go(sim, p, job, BENCH, dt)
@@ -913,20 +907,19 @@ func _prepare(sim, p, job: Dictionary, dt: float) -> bool:
 					return true
 			return _material(sim, p, job, "wood", dt)
 	if sim.count(p, "bandage") < 2:
-		if sim.count(p, "herb") < 2:
+		if sim.craft_have(p, "herb") < GameSim.RECIPES[GameSim.recipe_idx("bandage")][1].herb:
 			return _material(sim, p, job, "herb", dt)
 		return _craft(sim, p, job, GameSim.recipe_idx("bandage"), dt)
 	if p.armour == 0:
 		var reserve := _wood_goal(sim) if p.role == 2 else 0
-		if sim.count(p, "wood") < reserve + 6:
+		if sim.craft_have(p, "wood") < reserve + GameSim.RECIPES[GameSim.recipe_idx("light_armour")][1].wood:
 			return _material(sim, p, job, "wood", dt)
 		return _craft(sim, p, job, GameSim.recipe_idx("light_armour"), dt)
 	if sim.unlock >= 1 and sim.count(p, "long_spear") + sim.count(p, "stone_spear") == 0:
 		var reserve := _wood_goal(sim) if p.role == 2 else 0
-		if sim.count(p, "wood") < reserve + 10:
-			return _material(sim, p, job, "wood", dt)
-		if sim.count(p, "stone") < 8:
-			return _material(sim, p, job, "stone", dt)
+		for material in GameSim.RECIPES[GameSim.recipe_idx("long_spear")][1]:
+			if sim.craft_have(p, material) < GameSim.RECIPES[GameSim.recipe_idx("long_spear")][1][material] + (reserve if material == "wood" else 0):
+				return _material(sim, p, job, material, dt)
 		return _craft(sim, p, job, GameSim.recipe_idx("long_spear"), dt)
 	if p.role == 1:
 		if sim.count(p, "herb") < 8 and sim.count(p, "wood") < 6:

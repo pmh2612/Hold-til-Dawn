@@ -3,7 +3,7 @@ extends RefCounted
 
 const Protocol = preload("res://worker-control.gd")
 const PROTOCOL := 1
-const CONTENT := "island-2"
+const CONTENT := "island-7"
 const CLIENT_BUILD := CONTENT + "-client-1"
 const CAPACITY := 5
 const TRANSPORT_PEERS := 13

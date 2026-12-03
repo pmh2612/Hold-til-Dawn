@@ -100,8 +100,8 @@ func dev_args(args) -> void:
 				main.sim.radio_built = true
 			main.sim.dawn()
 			main.sim.night()
-		elif a_ == "--rescue-preview":
-			# Final-night extension: pad A is already clear for 5 of the required 10 seconds.
+		elif a_ in ["--rescue-preview", "--rescue-countdown"]:
+			# Review the full countdown after eight minutes of night 5, or its last five seconds.
 			main.sim.k = 5
 			main.sim.rescue_components = [1, 1, 1]
 			main.sim.radio_parts_placed = [1, 1, 1]
@@ -112,10 +112,13 @@ func dev_args(args) -> void:
 			main.sim.dawn()
 			main.sim.night()
 			main.sim.t = 0.0
-			main.sim.ext = 60.0
-			main.sim.pad_clear = [5.0, 0.0, 0.0]
+			main.sim.elapsed = GameSim.NIGHT_LEN[4]
+			main.sim.ext = 60.0 if a_ == "--rescue-preview" else -1.0
+			main.sim.pad_clear = [5.0, 0.0, 0.0] if a_ == "--rescue-preview" else [0.0, 0.0, 0.0]
+			main.sim.night_quota = 0
+			SimNightSpawns.reset_night_spawns(main.sim)
 			main.sim.next_wave = INF
-			# Stationary blockers keep the other pads from progressing during this five-second review.
+			# Stationary blockers keep the other pads from progressing during this review.
 			for i in [1, 2]:
 				var guard = main.sim.spawn(GameSim.GRUNT, i, 10)
 				guard.pos = SimWorld.pad_pos(i)

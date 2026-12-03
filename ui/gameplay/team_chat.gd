@@ -134,7 +134,7 @@ func build_quick_panel() -> void:
 		grid.add_child(button)
 
 func available() -> bool:
-	return main.my_id != 0 and main.snap.get("ph", "") in ["day", "dusk", "night"] \
+	return not main.loading_active() and main.my_id != 0 and main.snap.get("ph", "") in ["day", "dusk", "night"] \
 		and main.snap.get("room", {}).get("state", "playing") == "playing" and main.snap.get("ps", {}).has(main.my_id)
 
 func can_open() -> bool:
@@ -292,8 +292,9 @@ func update_layout() -> void:
 	visible = available() and not obstructed and (captures_input() or recent)
 	mouse_filter = Control.MOUSE_FILTER_STOP if captures_input() else Control.MOUSE_FILTER_IGNORE
 	var width_: float = minf(250, size.x - 24)
-	# The fifth teammate ends at y=328. Leave a gap above chat and below it for local HP.
-	var roster_bottom: float = 138 + main.snap.get("ps", {}).size() * 38
+	# Share the compact team list's bounds so chat also fits when the window is short.
+	var roster: Rect2 = HudUi.team_list_rect(main.snap.get("ps", {}).size())
+	var roster_bottom: float = roster.end.y
 	var free_height: float = size.y - 100 - roster_bottom - 6
 	panel.visible = composing or (recent and not quick_open)
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP if composing else Control.MOUSE_FILTER_IGNORE
@@ -305,11 +306,11 @@ func update_layout() -> void:
 	log_view.selection_enabled = composing
 	var height_: float = minf(112, maxf(panel.get_combined_minimum_size().y, free_height)) if composing else 64
 	panel.size = Vector2(width_, height_)
-	panel.position = Vector2(12 if panel.size.y <= free_height else 166, size.y - panel.size.y - 100)
+	panel.position = Vector2(12 if panel.size.y <= free_height else roster.end.x + 8, size.y - panel.size.y - 100)
 	quick_panel.visible = quick_open
 	quick_panel.size = Vector2(width_, quick_panel.get_combined_minimum_size().y)
 	# On short windows, shift beside the roster rather than cover a teammate's health.
-	quick_panel.position = Vector2(12 if quick_panel.size.y <= free_height else 166, size.y - quick_panel.size.y - 100)
+	quick_panel.position = Vector2(12 if quick_panel.size.y <= free_height else roster.end.x + 8, size.y - quick_panel.size.y - 100)
 	if composing != last_expanded or recent != last_recent:
 		last_expanded = composing
 		last_recent = recent

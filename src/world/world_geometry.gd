@@ -194,9 +194,9 @@ var weather_wall_faces = []
 static var prediction_template: WorldGeometry
 var _trail_boxes: Dictionary = {}
 
-func _init(static_layout: Array = []) -> void:
+func _init(static_layout: Array = [], layout_data: Variant = null) -> void:
 	if static_layout.is_empty():
-		generate()
+		generate(layout_data)
 		return
 	if prediction_template == null:
 		prediction_template = WorldGeometry.new()
@@ -222,7 +222,8 @@ static func near_pad(p: Vector2) -> bool:
 static func lane(p) -> Variant:
 	return absf(p.y) < 2.5 * T and absf(p.x) > HALF.x or absf(p.x) < 2.5 * T and p.y < -HALF.y
 
-func generate() -> void:
+func generate(layout_data: Variant = null) -> void:
+	var placed: Array = read_layout() if layout_data == null else layout_data
 	deco.clear()
 	scatter.clear()
 	harvest_sites.clear()
@@ -323,7 +324,6 @@ func generate() -> void:
 		var ls = _it1[1]
 		deco.append([lp, ls, 1.0, COLD])
 	# Hand-placed objects are editable with Godot's 2D editor.
-	var layout = LAYOUT.instantiate()
 	static_solids.clear()
 	# index.json gives each sprite's solid radius in pixels: a trunk, a boulder's footprint, 0 for shrubs
 	for d in deco:
@@ -331,21 +331,19 @@ func generate() -> void:
 		if radius > 0:
 			static_solids.append([d[0], radius, true, charge_blocks_sprite(str(d[1]))])
 	WorldTerrain.add_terrain_solids(self, static_solids)
-	for child in layout.get_children():
-		if child is Sprite2D and child.texture != null:
-			var sprite = child.texture.resource_path.get_file().get_basename()
-			if sprite.begins_with("dead_"):
-				continue
-			var resource_type: int = Harvestables.type_of(sprite)
-			if resource_type >= 0:
-				var site = Harvestables.Site.new(Vector2(child.position), sprite, resource_type, float(child.solid_radius * absf(child.scale.x)))
-				harvest_sites.append(site)
-				Cs.set_add(hand_placed, site)
-				continue
-			deco.append([child.position, child.texture.resource_path.get_file().get_basename(), child.scale.x, child.modulate])
-			if child.solid_radius > 0:
-				static_solids.append([child.position, child.solid_radius * absf(child.scale.x), child.blocks_attacks, charge_blocks_sprite(sprite)])
-	layout.free()
+	for child in placed:
+		var sprite: String = child.sprite
+		if sprite.begins_with("dead_"):
+			continue
+		var resource_type: int = Harvestables.type_of(sprite)
+		if resource_type >= 0:
+			var site = Harvestables.Site.new(Vector2(child.position), sprite, resource_type, float(child.solid_radius * absf(child.scale)))
+			harvest_sites.append(site)
+			Cs.set_add(hand_placed, site)
+			continue
+		deco.append([child.position, sprite, child.scale, child.modulate])
+		if child.solid_radius > 0:
+			static_solids.append([child.position, child.solid_radius * absf(child.scale), child.blocks_attacks, charge_blocks_sprite(sprite)])
 	WorldHomeFarms.thin_outside_resources(self)
 	static_solids.append([Vector2(0, 0.3 * T - 6), 22.0, true])
 	# the workbench and the storage chest (src/world/sim_world.gd)
@@ -671,6 +669,17 @@ func move_body_fast(from: Vector2, to: Vector2, radius: float, walls, ignore_sce
 	var pos: Vector2 = from
 	for i in range(count):
 		var next: Vector2 = resolve_fast(pos + step, radius, ignore_scenery)
+		# Exact continuous rails prevent a scenery push (or gaps between circle samples)
+		# from sending an actor through the bridge side. Keep movement along the rail free.
+		for rail in IslandMap.bridge_rails:
+			if maxf(pos.x, next.x) < rail.position.x - radius or minf(pos.x, next.x) > rail.end.x + radius or maxf(pos.y, next.y) < rail.position.y - radius or minf(pos.y, next.y) > rail.end.y + radius: continue
+			var barrier: Rect2 = rail.grow(radius)
+			if barrier.has_point(pos) or not segment_box_fast(pos, next, barrier): continue
+			var along_x := Vector2(next.x, pos.y)
+			var along_y := Vector2(pos.x, next.y)
+			if not segment_box_fast(pos, along_x, barrier): next = along_x
+			elif not segment_box_fast(pos, along_y, barrier): next = along_y
+			else: next = pos
 		for w in walls:
 			var q: Vector2 = next.clamp(w.position, w.end)
 			var d: Vector2 = next - q
@@ -949,3 +958,14 @@ class LandmarkSoil:
 		ry_ = self.ry
 		hex_ = self.hex
 		bare_ = self.bare
+
+static func read_layout() -> Array:
+	# Extract rendering nodes on the main thread; background generation uses only data.
+	var layout: Node = LAYOUT.instantiate()
+	var records: Array = []
+	for child in layout.get_children():
+		if child is Sprite2D and child.texture != null:
+			records.append({"sprite": child.texture.resource_path.get_file().get_basename(), "position": child.position,
+				"scale": child.scale.x, "modulate": child.modulate, "solid_radius": child.solid_radius, "blocks_attacks": child.blocks_attacks})
+	layout.free()
+	return records

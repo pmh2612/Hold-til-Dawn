@@ -16,7 +16,7 @@ static func is_poisoned(sim: GameSim, p) -> bool:
 	return int(p.state) == 0 and float(p.get("poison_until", 0.0)) > float(sim.clock)
 
 static func apply_poison(sim: GameSim, p) -> void:
-	if int(p.state) != 0:
+	if int(p.state) != 0 or haste_immune(sim, p):
 		return
 	var now: float = float(sim.clock)
 	var active: bool = is_poisoned(sim, p)
@@ -46,6 +46,7 @@ static func tick_poison(sim: GameSim, p) -> void:
 	var now: float = float(sim.clock)
 	while is_poisoned(sim, p) and now >= float(p.get("poison_next", INF)):
 		p.poison_next = float(p.poison_next) + POISON_INTERVAL
+		if haste_immune(sim, p): continue
 		var tick_dmg: float = float(p.get("poison_dmg", POISON_DAMAGE))
 		p.hp -= tick_dmg
 		p.taken += tick_dmg
@@ -210,6 +211,7 @@ static func reset_player(sim: GameSim, p) -> void:
 	p.hp = ROLE_HP[p.role]
 	p.maxhp = p.hp
 	p.haste_until = 0.0
+	p.bot_heal_ready_at = 0.0
 	p.item_cd = 0.0
 	p.repair_kit_t = 0.0
 	p.area_heal_at = 0.0
@@ -739,7 +741,7 @@ static func interact(sim: GameSim, p, dt) -> void:
 
 static func hurt(sim: GameSim, p, dmg) -> void:
 	# An Engineer inside the base can be hit too, but only enemies that broke in can reach them.
-	if p.state != 0 or p.invuln > 0:
+	if p.state != 0 or p.invuln > 0 or haste_immune(sim, p):
 		return
 	p.entry = 0.0
 	# FML-06: armour reduces the hit, never below 1 damage; BAL-13: 1 s invulnerability
@@ -774,3 +776,6 @@ static func say(sim: GameSim, s) -> void:
 static func note(sim: GameSim, p, s) -> void:
 	p.note = s
 	p.note_t = 3.0
+
+static func haste_immune(sim: GameSim, p) -> bool:
+	return float(p.get("haste_until", 0.0)) > float(sim.clock)

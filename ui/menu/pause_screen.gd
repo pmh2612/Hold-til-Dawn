@@ -78,7 +78,7 @@ func setup_display() -> void:
 	HudLabels.style_text(choice, main)
 	var settings: DisplaySettings = DisplaySettings.get_current()
 	for fps in DisplaySettings.FPS_LIMITS:
-		choice.add_item("Unlimited" if fps == 0 else "%d FPS" % fps, fps)
+		choice.add_item("%d FPS" % fps, fps)
 		if fps == settings.max_fps:
 			choice.select(choice.item_count - 1)
 	row.add_child(choice)

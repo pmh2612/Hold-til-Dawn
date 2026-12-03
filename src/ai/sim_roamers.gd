@@ -129,5 +129,5 @@ static func roamer_count(sim: GameSim) -> Variant:
 static func wander(sim: GameSim, e, dt) -> void:
 	if e.pos.distance_to(e.wander) < 4.0:
 		e.wander = e.home + Vector2.from_angle(sim.rng.randf() * TAU) * sim.rng.randf_range(0.0, 3.0) * T
-	e.pos += (SimEnemies.enemy_waypoint(sim, e, e.wander) - e.pos).normalized() * minf(e.spd * 0.4 * dt, e.pos.distance_to(e.wander))
+	e.pos += (SimEnemies.enemy_waypoint(sim, e, e.wander) - e.pos).normalized() * minf(SimEnemies.movement_speed(sim, e) * 0.4 * dt, e.pos.distance_to(e.wander))
 	e.pos = SimWorld.push_out(e.pos, e.r)

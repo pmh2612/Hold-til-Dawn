@@ -212,7 +212,7 @@ static func tick_hunt(sim: GameSim, e, dt: float) -> void:
 		var way: Vector2 = e.goal if escaping else SimEnemies.base_waypoint(sim, e.pos, e.goal, float(e.r), int(e.door), float(e.get("stuck_t", 0.0))) if use_base_nav else Vector2(SimEnemies.enemy_waypoint(sim, e, e.goal, false))
 		var move_vec: Vector2 = way - old
 		if move_vec.length_squared() > 0.0001:
-			e.pos = SimWorld.move_actor(sim, old, old + move_vec.normalized() * minf(e.spd * dt, maxf(move_vec.length(), minf(e.spd * dt, old.distance_to(e.goal)))), e.r, escaping)
+			e.pos = SimWorld.move_actor(sim, old, old + move_vec.normalized() * minf(SimEnemies.movement_speed(sim, e) * dt, maxf(move_vec.length(), minf(SimEnemies.movement_speed(sim, e) * dt, old.distance_to(e.goal)))), e.r, escaping)
 	elif e.cd <= 0:
 		var aim: Vector2 = GameSim.DOOR_POS[e.door] if e.state == 2 else e.goal
 		e.face = (aim - e.pos).angle()
@@ -408,7 +408,7 @@ static func tick_burrow(sim: GameSim, e, dt) -> bool:
 		var old: Vector2 = Vector2(e.pos)
 		var away: Vector2 = (old - Vector2(p.pos)).normalized() if old.distance_to(p.pos) > 1.0 else Vector2.RIGHT
 		want = Vector2(p.pos) + away * (1.5 * T)
-		var step: Vector2 = (want - old).limit_length(e.spd * BURROW_SPEED_MUL * dt)
+		var step: Vector2 = (want - old).limit_length(SimEnemies.movement_speed(sim, e) * BURROW_SPEED_MUL * dt)
 		e.pos = SimWorld.move_actor(sim, old, old + step, e.r)
 		if e.pos.distance_to(old) > 0.5:
 			e.face = (e.pos - old).angle()
@@ -444,7 +444,7 @@ static func tick_cloak(sim: GameSim, e, dt) -> bool:
 	var old: Vector2 = Vector2(e.pos)
 	if old.distance_to(p.pos) > 1.5 * T:
 		var way: Vector2 = SimEnemies.enemy_waypoint(sim, e, p.pos, false)
-		e.pos = SimWorld.move_actor(sim, old, old + (way - old).normalized() * e.spd * CLOAK_SPEED_MUL * dt, e.r)
+		e.pos = SimWorld.move_actor(sim, old, old + (way - old).normalized() * SimEnemies.movement_speed(sim, e) * CLOAK_SPEED_MUL * dt, e.r)
 		if e.pos.distance_to(old) > 0.5:
 			e.face = (e.pos - old).angle()
 	# Only exits cloak once it actually catches up to the player (never times out mid-chase).

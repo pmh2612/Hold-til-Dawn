@@ -6,7 +6,6 @@ extends RefCounted
 static var SPAWN_MUL: float = AiSettings.get_current().spawn_multiplier
 static var WAVE_INTERVAL: float = AiSettings.get_current().wave_interval
 static var FINAL_WAVE_INTERVAL: float = AiSettings.get_current().final_wave_interval
-const WAVE_MIN_DISTANCE = 8.0
 static var NIGHT_BUDGET = [18, 30, 45, 60, 80]
 static var SPAWN_GAP = [6, 4, 3, 2, 1.5]
 static var NIGHT_ALIVE_CAP = [12, 16, 20, 24, 28]
@@ -16,10 +15,6 @@ const CLEARED_WAVE_DELAY: float = 5.0
 
 # constants shared with GameSim
 const BOSS = GameSim.BOSS
-const HALF = GameSim.HALF
-const ISLAND = GameSim.ISLAND
-const SPAWN_ALL_SIDES = GameSim.SPAWN_ALL_SIDES
-const T = GameSim.T
 
 static func plan_night_quota(sim: GameSim) -> void:
 	var crew: float = 1.0 + 0.35 * maxi(0, sim.players.size() - 1)
@@ -145,10 +140,10 @@ static func tick_pending_night_spawn(sim: GameSim) -> void:
 	var _old2 = sim.wave_spawn_ordinal
 	sim.wave_spawn_ordinal += 1
 	var door: int = int(sim.active[_old2 % sim.active.size()])
-	var distance: float = random.randf_range(float(WAVE_MIN_DISTANCE), (float(ISLAND) - Vector2(HALF).length()) / T - 2) if SPAWN_ALL_SIDES else random.randf_range(25.0, 35.0)
-	var enemy = SimEnemies.spawn_enemy(sim, kind, door, distance, SPAWN_ALL_SIDES)
-	if SPAWN_ALL_SIDES:
-		enemy["door"] = SimEnemies.nearest_active_door(sim, enemy.get("pos"))
+	var position: Vector2 = SimEnemies.night_spawn_position(sim, door, kind)
+	# A blocked ring defers this birth rather than moving it closer or doing unbounded work.
+	if not position.is_finite(): return
+	var enemy = SimEnemies.spawn_enemy(sim, kind, door, 0.0, false, position)
 	enemy["quota"] = true
 	sim.night_spawned += 1
 	var chosen_stats = GameSim.ENEMY[kind]

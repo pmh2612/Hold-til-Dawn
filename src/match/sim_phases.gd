@@ -1,6 +1,8 @@
 class_name SimPhases
 extends RefCounted
 
+const LANDING_HOLD: float = 10.0
+
 # Part of GameSim (game_sim.gd); in the C# version this was src/match/GameSim.Phases.cs.
 # Rules only: the match state lives on GameSim, passed in as `sim`.
 
@@ -184,18 +186,18 @@ static func check_end(sim: GameSim, dt) -> void:
 	for i in 3:
 		clear.append(pad_is_clear(sim, i))
 	if sim.ext < 0:
-		if true in clear:
-			end(sim, true, "Helicopter landed at pad %s" % [GameSim.DOOR_NAMES[clear.find(true)]])
-		elif sim.base_hp > 500:
+		# A clear pad must always stay clear for ten seconds, including at first arrival.
+		if true in clear or sim.base_hp > 500:
 			sim.ext = 60.0
-			SimPlayers.say(sim, "Clear a landing pad")
+			sim.pad_clear = [0.0, 0.0, 0.0]
+			SimPlayers.say(sim, "Rescue incoming")
 		else:
 			end(sim, false, "Landing pads blocked")
 		return
 	sim.ext -= dt
 	for i in 3:
 		sim.pad_clear[i] = sim.pad_clear[i] + dt if clear[i] else 0.0
-		if sim.pad_clear[i] >= 10.0:
+		if sim.pad_clear[i] >= LANDING_HOLD:
 			end(sim, true, "Helicopter landed at pad %s" % [GameSim.DOOR_NAMES[i]])
 			return
 	if sim.ext <= 0:

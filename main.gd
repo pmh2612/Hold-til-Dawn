@@ -1,6 +1,17 @@
 class_name Main
 extends Node2D
 
+const LoadingOverlay = preload("res://ui/menu/loading_overlay.gd")
+@export var animated_loading := false
+var loading: LoadingOverlay
+var initializing := false
+var preparing_match := false
+var preparation_thread: Thread
+var loading_reason := ""
+var loading_finishing := false
+var teammate_lights: Array[PointLight2D] = []
+
+
 # Owner: Mai Thien Ngon. Client: the frame loop, input, camera, prediction, snapshots and the drawing helpers.
 # The rest of the client is split into parts, one file per owner (see the list of parts below); each part
 # starts with an Owner comment and reaches back to this node through `main`. Rules live in GameSim (server only).
@@ -203,7 +214,13 @@ func _lobby_ui() -> void:
 	self.lobby_ui()
 
 func _on_snap(data: Dictionary) -> void:
-	self.on_snap(data)
+	var phase: String = data.get("ph", "")
+	if loading and phase == "day" and snap.get("ph", "") == "lobby" and not loading.active:
+		loading_reason = "match"
+		loading.begin("ENTERING ISLAND")
+	on_snap(data)
+	if loading and loading.active and ((loading_reason == "room" and phase == "lobby") or (loading_reason == "match" and phase in ["day", "dusk", "night", "result"])):
+		_finish_loading_after_draw()
 
 func _move(dt: float) -> void:
 	self.move(dt)
@@ -243,6 +260,7 @@ func _reservation_rejected(code: String) -> void:
 		return
 	if connection != Connection.RESERVING:
 		return
+	_clear_loading()
 	connection = Connection.DIRECTORY
 	_set_notice(str({
 		"server_full": "Server full",
@@ -266,6 +284,7 @@ func _worker_disconnected() -> void:
 		_back_to_menu("Connection to the match worker lost")
 
 func _exit_tree() -> void:
+	if preparation_thread and preparation_thread.is_started(): preparation_thread.wait_to_finish()
 	if directory:
 		directory.close()
 
@@ -329,6 +348,9 @@ func _request_room(room_id := "") -> void:
 		_set_notice("Room is no longer available" if not room_id.is_empty() else "")
 		return
 	connection = Connection.RESERVING
+	if loading:
+		loading_reason = "room"
+		loading.begin("CREATING ROOM" if room_id.is_empty() else "JOINING ROOM", true)
 	_set_notice("Reserving a seat…")
 
 func _configure_enet_timeout(peer: ENetPacketPeer) -> void:
@@ -489,7 +511,7 @@ func s_snap(d: Dictionary) -> void:
 	self._on_snap(d)
 
 func _new_sim() -> GameSim:
-	var game := GameSim.new()
+	var game := GameSim.new(geometry)
 	if not OS.is_debug_build():
 		return game
 	var squad_mode := OS.get_environment("HTD_BOT_SQUAD")
@@ -561,8 +583,7 @@ func start_solo() -> void:
 	if directory:
 		directory.close()
 	self.start_local()
-	sim.action(1, "add_bot", 0)
-	sim.action(1, "add_bot", 0)
+	_on_snap(GameSim.snapshot_for(sim.snapshot(), my_id))
 	_directory_ui()
 
 func _act(kind, arg = null) -> void:
@@ -649,7 +670,28 @@ func _ready() -> void:
 		if direct_autojoin:
 			_join()
 		return
-	if geometry == null:
+	if animated_loading and DisplayServer.get_name() != "headless":
+		initializing = true
+		loading = LoadingOverlay.new()
+		add_child(loading)
+		loading.cancelled.connect(func(): _back_to_menu(""))
+		await loading.present("LOADING ISLAND")
+		if geometry == null:
+			# No active nodes or renderer resources are touched by this worker.
+			var layout_data := WorldGeometry.read_layout()
+			preparation_thread = Thread.new()
+			if preparation_thread.start(func(): return WorldGeometry.new([], layout_data)) != OK:
+				get_tree().quit(1)
+				return
+			while preparation_thread.is_alive(): await get_tree().process_frame
+			geometry = preparation_thread.wait_to_finish()
+			preparation_thread = null
+		loading.heading = "LOADING ASSETS"
+		if not await loading.preload_assets(_loading_asset_paths()):
+			push_error("Could not preload game assets")
+			get_tree().quit(1)
+			return
+	elif geometry == null:
 		geometry = WorldGeometry.new()
 	add_child(sound)
 	sound.setup(self)
@@ -658,6 +700,10 @@ func _ready() -> void:
 	hud.add_child(chat_ui)
 	hud.move_child(chat_ui, hud.get_node("ResultScreen").get_index())
 	_setup_directory(args)
+	initializing = false
+	if loading:
+		await get_tree().process_frame
+		loading.finish()
 	for a_ in args:
 		if a_.begins_with("--shot="):
 			shot_path = a_.substr(7)
@@ -681,7 +727,8 @@ func _ready() -> void:
 		for i in nb:
 			sim.action(1, "add_bot", 0)
 		if not "--autolobby" in args:
-			sim.action(1, "start", 0)
+			if loading: await _prepare_local_match()
+			else: sim.action(1, "start", 0)
 		if "--night" in args:
 			sim.action(1, "skip", 0)
 			sim.tick(0.01)
@@ -693,6 +740,7 @@ func _ready() -> void:
 		_join()
 
 # --- local match (multiplayer removed for now; GameSim keeps the same API for adding it back) ---------
+
 func start_local() -> void:
 	chat_ui.reset()
 	multiplayer.multiplayer_peer = null
@@ -703,6 +751,7 @@ func start_local() -> void:
 	sim.add_player(1, self._name(), role_opt.selected if role_opt.item_count > 0 else 2)
 
 func back_to_menu(why) -> void:
+	_clear_loading()
 	chat_ui.reset()
 	var was_admitted: bool = connection >= Connection.ADMITTED
 	if directory:
@@ -751,12 +800,21 @@ func back_to_menu(why) -> void:
 
 func act(kind, arg = null) -> void:
 	if arg == null: arg = 0
+	if initializing or preparing_match: return
+	if kind == "start" and loading:
+		if sim and not worker and sim.phase == "lobby" and my_id == sim.leader():
+			_prepare_local_match()
+			return
+		elif sim == null and connection >= Connection.ADMITTED:
+			loading_reason = "match"
+			loading.begin("ENTERING ISLAND")
 	if sim:
 		sim.action(my_id, kind, arg)
 	elif my_id != 0 and (connection >= Connection.ADMITTED or (connection == Connection.DIRECTORY and OS.is_debug_build())):
 		c_action.rpc_id(1, kind, arg)
 
 func _physics_process(delta: float) -> void:
+	if initializing or preparing_match: return
 	var now := Time.get_ticks_msec()
 	if directory:
 		directory.tick(now)
@@ -841,6 +899,7 @@ func move(dt) -> void:
 			c_input.rpc_id(1, local_pos, aim, atk, inter, ent, local_tp, input_sequence)
 
 func _unhandled_input(input_event) -> void:
+	if initializing or preparing_match: return
 	# Text editing reaches the LineEdit first. No remaining chat input may trigger game shortcuts.
 	if chat_ui.blocks_gameplay():
 		get_viewport().set_input_as_handled()
@@ -888,6 +947,7 @@ func _unhandled_input(input_event) -> void:
 			gameplay_hud.gameplay_right_click()
 
 # --- hit feedback (derived from snapshot diffs, no extra network) -------
+
 func on_snap(d) -> void:
 	var step: String = d.get("room", {}).get("timeout", "")
 	var previous_step: String = snap.get("room", {}).get("timeout", "")
@@ -992,6 +1052,9 @@ func sparks(pos, n, col, speed = null) -> void:
 
 # --- per-frame ----------------------------------------------------------
 func _process(delta: float) -> void:
+	if initializing or preparing_match: return
+	if loading and loading.active and loading_reason == "match" and loading.elapsed > 3.0 and snap.get("ph") == "lobby":
+		_clear_loading()
 	var dt = delta
 	if sim and my_id == 0:
 		# dedicated server draws nothing
@@ -1032,7 +1095,7 @@ func _process(delta: float) -> void:
 		build_menu.close_build()
 	# the large map covers the middle of the screen: the radio line waits until it closes
 	# the large map and the workbench tab hide the radio line
-	banner.text = "Match ended by vote" if result_without_winner() else ("" if minimap.map_big or craft_open else snap.get("msg", ""))
+	banner.text = "Match ended by vote" if result_without_winner() else ("" if minimap.map_big or craft_open or HudUi.rescue_countdown_active(snap) else snap.get("msg", ""))
 	# the night bar pushes the boss bar down (src/ai/view/enemy_view.gd); the banner moves down with it
 	var boss_shown: bool = ph == "night" and snap.get("en", []).any(func(e): return e[1] == GameSim.BOSS)
 	banner.offset_top = 86 + EnemyView.NIGHT_BAR_H if boss_shown else 60 + EnemyView.NIGHT_BAR_H if ph == "night" else 86
@@ -1109,7 +1172,7 @@ func _process(delta: float) -> void:
 	night_level = float(night)
 	tint.color = DAY_TINT.lerp(NIGHT_TINT, night)
 	base_look.tick_base_lamps(float(night))
-	my_light.enabled = night > 0
+	my_light.enabled = night > 0 and me != null and int(me[5]) != 2
 	beacon.enabled = night > 0
 	for l in tower_lights:
 		l.enabled = false
@@ -1124,6 +1187,16 @@ func _process(delta: float) -> void:
 	if me != null:
 		var r = night_sight_radius(int(me[1]))
 		my_light.texture_scale = lerpf(30.0 * T, r, night) * 2.0 / 256.0
+	var light_index := 0
+	for id in snap.get("ps", {}):
+		if id == my_id or light_index >= teammate_lights.size(): continue
+		var ally: Array = snap.ps[id]
+		var light := teammate_lights[light_index]
+		light_index += 1
+		light.enabled = night > 0.02 and int(ally[5]) != 2
+		light.position = Vector2(shown_p.get(id, ally[2]))
+		light.texture_scale = lerpf(30.0 * T, night_sight_radius(int(ally[1])), night) * 2.0 / 256.0
+	for i in range(light_index, teammate_lights.size()): teammate_lights[i].enabled = false
 
 static func night_sight_radius(role: int) -> float:
 	return GameSim.SCOUT_NIGHT_SIGHT if role == 0 else 5.0 * T
@@ -1137,8 +1210,11 @@ func enemy_visible_at(pos: Vector2, enemy_type: int = -1) -> bool:
 	var me = snap.get("ps", {}).get(my_id)
 	if me == null:
 		return true
-	if local_pos.distance_squared_to(pos) <= pow(night_sight_radius(int(me[1])), 2):
-		return true
+	for id in snap.ps:
+		var ally: Array = snap.ps[id]
+		if int(ally[5]) == 2: continue
+		var origin: Vector2 = local_pos if id == my_id else Vector2(shown_p.get(id, ally[2]))
+		if origin.distance_squared_to(pos) <= pow(night_sight_radius(int(ally[1])), 2): return true
 	for tw in snap.get("tw", []):
 		if tw[2] > 0 and Vector2(tw[1]).distance_squared_to(pos) <= GameSim.TOWER_LIGHT * GameSim.TOWER_LIGHT:
 			return true
@@ -1194,6 +1270,7 @@ func _draw() -> void:
 	# base floor: stone paving (src/world/view/base_look.gd)
 	draw_rect(Rect2(-h, h * 2), Color("4F4B42"))
 	base_look.draw_base_floor()
+	base_look.draw_gate_stencils()
 	enemy_view.draw_acid_pools()
 	enemy_view.draw_telegraphs()
 	boss_fx_view.draw_ground_fx()
@@ -1243,7 +1320,7 @@ func _draw() -> void:
 	base_props.tick_chest()
 	items.append([GameSim.STORAGE_POS.y, 6, "chest", GameSim.STORAGE_POS])
 	# the old lighthouse carries the beacon (GDD 5.1)
-	# it fades while you stand behind it (src/world/view/base_props.gd)
+	# It fades to reveal the player and pad B's approach (src/world/view/base_props.gd).
 	items.append([LIGHTHOUSE.y, 6, "lighthouse", LIGHTHOUSE, base_props.lighthouse_tint()])
 	for tw in snap.get("tw", []):
 		items.append([tw[1].y, 9, tw])
@@ -1322,8 +1399,7 @@ func _draw() -> void:
 					draw_rect(Rect2((drop_pos - Vector2.ONE * (sz * 0.5)).round(), Vector2(sz, sz)), drop_col)
 				inventory.draw_fx("orb", lift_pos, ang + wobble * 0.1, 1.3, orb_mod)
 			else:
-				draw_circle(lift_pos, 6, Color(1.6, 1.9, 0.4, 0.28))
-				inventory.draw_fx(b[1], lift_pos, 0.0)
+				tactical_items.draw_spit(lift_pos, float(b[2]) if b.size() > 2 else 0.0)
 		elif kind == 5:
 			var d = it[2]
 			if d[3] >= 0.0 and d[3] < 5.0 and fmod(tnow, 0.3) < 0.12:
@@ -1672,6 +1748,17 @@ func build_scene() -> void:
 	beacon.texture_scale = GameSim.HALF.x * 1.2 / 0.7 * 2.0 / 256.0
 	add_child(my_light)
 	add_child(beacon)
+	# A fixed pool for the four other crew members; no lights are allocated during play.
+	for i in range(4):
+		var light := PointLight2D.new()
+		light.texture = tex
+		light.color = my_light.color
+		light.energy = my_light.energy
+		light.enabled = false
+		light.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		light.texture_repeat = CanvasItem.TEXTURE_REPEAT_DISABLED
+		add_child(light)
+		teammate_lights.append(light)
 	# warm lamps on the door pillars and the north wall (src/world/view/base_look.gd)
 	base_look.setup_base_lamps(tex)
 	for i in 3:
@@ -1732,3 +1819,73 @@ func breach() -> Variant:
 		if d <= 0:
 			return true
 	return false
+
+func loading_active() -> bool:
+	return initializing or preparing_match or (loading != null and loading.active)
+
+func _clear_loading() -> void:
+	loading_reason = ""
+	loading_finishing = false
+	if loading: loading.finish()
+
+func _finish_loading_after_draw() -> void:
+	if loading_finishing: return
+	loading_finishing = true
+	var revision: int = loading.revision
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	await get_tree().create_timer(maxf(0.0, 0.35 - loading.elapsed)).timeout
+	if loading and loading.revision == revision:
+		_clear_loading()
+
+func _prepare_local_match() -> void:
+	if preparing_match or sim == null or sim.phase != "lobby": return
+	preparing_match = true
+	loading_reason = "match"
+	await loading.present("PREPARING ISLAND")
+	var game: GameSim = sim
+	preparation_thread = Thread.new()
+	if preparation_thread.start(game.start_match) != OK:
+		preparing_match = false
+		_clear_loading()
+		_set_notice("Could not start match")
+		return
+	while preparation_thread.is_alive(): await get_tree().process_frame
+	var error: String = preparation_thread.wait_to_finish()
+	preparation_thread = null
+	preparing_match = false
+	if not error.is_empty():
+		game.say(error)
+		_clear_loading()
+	_on_snap(GameSim.snapshot_for(game.snapshot(), my_id))
+
+func _loading_asset_paths() -> PackedStringArray:
+	var paths: Dictionary = {}
+	for folder in [NATURE, "res://art/landmarks/", CHARS, PROPS, "res://art/items/", "res://art/fx/"]:
+		for file in DirAccess.get_files_at(folder):
+			# Exported projects remap source paths; the loader resolves these names too.
+			var name: String = file.trim_suffix(".remap")
+			if name.ends_with(".png"): paths[folder + name] = true
+	for path in [FrontEndUi.FONT_UI, FrontEndUi.FONT_TITLE]: paths[path] = true
+	var catalog: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(Sound.CATALOG))
+	for cue in catalog.effects:
+		for path in catalog.effects[cue]: paths[path] = true
+	for path in catalog.loops.values(): paths[path] = true
+	for music in catalog.music.values(): paths[music.path] = true
+	return PackedStringArray(paths.keys())
+
+func set_solo_bot(slot: int, role: int) -> void:
+	if not solo or sim == null or sim.managed or sim.phase != "lobby" or slot < 1 or slot > 4 or role < -1 or role > 2:
+		return
+	var id := -slot
+	if sim.players.has(id) and not sim.players[id].bot: return
+	if role == -1:
+		sim.remove_player(id)
+	else:
+		var bot_name := "Bot %s %d" % [GameSim.ROLES[role], slot]
+		if sim.players.has(id):
+			sim.action(id, "role", role)
+			sim.players[id].name = bot_name
+		elif sim.add_player(id, bot_name, role):
+			sim.players[id].bot = true
+	_on_snap(GameSim.snapshot_for(sim.snapshot(), my_id))

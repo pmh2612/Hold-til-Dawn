@@ -8,8 +8,8 @@ var build_kind = ""
 var build_vert = false
 # A placement click stays consumed until release, even after the preview closes.
 var placement_click_held: bool = false
-# [kind, label, cost text, unlock tier]
-static var BUILD_OPTIONS = [["tower", "Tower | 300 HP | 6s", "10 wood + 5 titanium", 2]]
+# [kind, label]; resource icons and amounts come from the authoritative tower cost.
+static var BUILD_OPTIONS = [["tower", "Tower | 300 HP | 6s"]]
 
 # constants shared with Main
 const GOLD = Main.GOLD
@@ -85,7 +85,7 @@ func build_problem(me) -> Variant:
 	var cost = GameSim.TOWER_COST
 	for res in cost:
 		if InventoryUi.carried(me, res) < cost[res]:
-			return "Need %d %s" % [cost[res], res]
+			return "Materials"
 	return ""
 
 # World space: the green or red ghost of the structure under the cursor.
@@ -115,10 +115,16 @@ func draw_build_menu(c, vs, me) -> void:
 	for i in range(BUILD_OPTIONS.size()):
 		var o = BUILD_OPTIONS[i]
 		var locked: bool = existing_towers >= limit
-		var cost = o[2]
 		var picked: bool = o[0] == build_kind
 		var col: Color = Color(1, 1, 1, 0.35) if locked else GOLD if picked else Color.WHITE
-		main.text(c, box_.position + Vector2(10, 38 + i * 18), "%d  %s - %s%s" % [i + 1, o[1], cost, "  DAY %d" % [limit + 1] if (locked and limit < GameSim.MAX_TOWERS) else "  MAX" if locked else ""], 11, col)
+		main.text(c, box_.position + Vector2(10, 38 + i * 18), "%s%s" % [o[1], "  DAY %d" % [limit + 1] if (locked and limit < GameSim.MAX_TOWERS) else "  MAX" if locked else ""], 11, col)
+	var x: float = box_.position.x + 24
+	for resource in GameSim.TOWER_COST:
+		var needed: int = int(GameSim.TOWER_COST[resource])
+		var enough: bool = InventoryUi.carried(me, resource) >= needed
+		main.inventory.draw_item_icon(c, resource, Vector2(x, box_.position.y + 64), 1.5)
+		main.text(c, Vector2(x + 20, box_.position.y + 69), str(needed), 12, Color.WHITE if enough else NEON_RED)
+		x += 88
 	if build_kind != "":
 		var why = self.build_problem(me)
 		main.text(c, box_.position + Vector2(10, 100), "LMB: place" if why == "" else why, 11, Color(0.4, 1.0, 0.5) if why == "" else NEON_RED)

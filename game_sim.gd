@@ -22,14 +22,32 @@ static var MODES = ["Easy", "Medium", "Hard"]
 static var MODE_MUL = [[0.75, 0.80, 0.75], [1.0, 1.0, 1.0], [1.25, 1.20, 1.25]]
 static var RES = ["wood", "stone", "herb", "titanium"]
 # Permanent equipment, healing and maintenance are craftable. Tactical buffs/traps are chest loot only.
-static var RECIPES = [["Arrows", {"wood": 1}, 0, "arrow", 5, false], ["Stone spear", {"wood": 8, "stone": 10}, 0, "stone_spear", 1, false], ["Bow", {"wood": 12, "stone": 8}, 0, "bow", 1, false], ["Long spear", {"wood": 14, "stone": 14, "titanium": 4}, 1, "long_spear", 1, false], ["Titanium blade", {"wood": 12, "stone": 10, "titanium": 26}, 2, "titanium_blade", 1, false], ["Stun maul", {"wood": 14, "stone": 12, "titanium": 16}, 2, "stun_maul", 1, false], ["Explosive arrows", {"wood": 4, "stone": 6, "titanium": 4}, 2, "explosive_arrow", 3, false], ["Light armour", {"wood": 6}, 0, "light_armour", 1, false], ["Bandage", {"herb": 2}, 0, "bandage", 1, false], ["Revival kit", {"herb": 4, "titanium": 4}, 0, "revive", 1, false], ["Repair kit", {"wood": 4, "stone": 3, "titanium": 1}, 0, "repair_kit", 1, true], ["Stone armour", {"wood": 8, "stone": 16}, 0, "stone_armour", 1, false], ["Titanium armour", {"titanium": 24}, 2, "titanium_armour", 1, false], ["Healing flask", {"herb": 6, "titanium": 2}, 0, "healing_flask", 1, false], ["Chest key", {"wood": 2, "stone": 2}, 0, "chest_key", 1, false], ["Hammer", {"wood": 6, "stone": 4}, 0, "hammer", 1, false], ["Cargo frame", {"wood": 12, "stone": 6, "titanium": 2}, 0, "cargo_frame", 1, false]]
+static var RECIPES = [
+	["Arrows", {"wood": 2}, 0, "arrow", 5, false],
+	["Stone spear", {"wood": 12, "stone": 16}, 0, "stone_spear", 1, false],
+	["Bow", {"wood": 18, "stone": 12}, 0, "bow", 1, false],
+	["Long spear", {"wood": 20, "stone": 22, "titanium": 6}, 1, "long_spear", 1, false],
+	["Titanium blade", {"wood": 18, "stone": 16, "titanium": 38}, 2, "titanium_blade", 1, false],
+	["Stun maul", {"wood": 22, "stone": 18, "titanium": 24}, 2, "stun_maul", 1, false],
+	["Explosive arrows", {"wood": 6, "stone": 9, "titanium": 6}, 2, "explosive_arrow", 3, false],
+	["Light armour", {"wood": 12}, 0, "light_armour", 1, false],
+	["Bandage", {"herb": 3}, 0, "bandage", 1, false],
+	["Revival kit", {"herb": 6, "titanium": 6}, 0, "revive", 1, false],
+	["Repair kit", {"wood": 6, "stone": 5, "titanium": 2}, 0, "repair_kit", 1, true],
+	["Stone armour", {"wood": 12, "stone": 20}, 0, "stone_armour", 1, false],
+	["Titanium armour", {"titanium": 24}, 2, "titanium_armour", 1, false],
+	["Healing flask", {"herb": 9, "titanium": 3}, 0, "healing_flask", 1, false],
+	["Chest key", {"wood": 4, "stone": 4}, 0, "chest_key", 1, false],
+	["Hammer", {"wood": 10, "stone": 6}, 0, "hammer", 1, false],
+	["Cargo frame", {"wood": 18, "stone": 10, "titanium": 4}, 0, "cargo_frame", 1, false],
+]
 
 static func recipe_idx(id: String) -> int:
 	for i in range(RECIPES.size()):
 		if Cs.s(RECIPES[i][3]) == id:
 			return i
 	return -1
-var world = WorldGeometry.new()
+var world: WorldGeometry
 var phase = "lobby"
 var t = 0.0
 var elapsed = 0.0
@@ -996,3 +1014,6 @@ func move_actor(from, to, radius) -> Variant:
 
 func navigate(from, to, radius, outside = null) -> Variant:
 	return SimWorld.navigate(self, from, to, radius, outside)
+
+func _init(shared_world: WorldGeometry = null) -> void:
+	world = shared_world if shared_world != null else WorldGeometry.new()

@@ -318,6 +318,18 @@ func draw_blast(at: Vector2, age: float, tint_: Color) -> void:
 		var p: Vector2 = at + d * r * (0.2 + 0.9 * k) - Vector2(0, 16 * sin(k * PI))
 		main.draw_rect(Rect2(p.round(), Vector2(3, 3)), Color(1.8, 1.2, 0.5, 1 - k))
 
+func draw_spit(at: Vector2, angle: float) -> void:
+	# A directional viscous drop, with separated trailing flecks; no circular halo.
+	var dir := Vector2.from_angle(angle)
+	var side := dir.orthogonal()
+	var outline := PackedVector2Array([at + dir * 8, at + dir * 2 - side * 4, at - dir * 6 - side * 3, at - dir * 9, at - dir * 6 + side * 3, at + dir * 2 + side * 4])
+	main.draw_colored_polygon(outline, Color("496529"))
+	main.draw_colored_polygon(PackedVector2Array([at + dir * 7, at + dir - side * 2, at - dir * 6, at + dir + side * 2]), Color("BDDE64"))
+	main.draw_line(at + dir * 2 - side, at - dir * 3 - side, Color("EDF4AC"), 2)
+	for i in range(3):
+		var p := at - dir * (13 + 5 * i) + side * sin(main.clock * 16 + i * 2.1) * 2
+		main.draw_rect(Rect2(p.round(), Vector2.ONE * (3 if i == 0 else 2)), Color("94B94C", 0.8 - i * 0.2))
+
 # haste: streaks behind a runner and sparks at the feet
 func draw_haste(id, p, foot: Vector2) -> void:
 	if p.size() <= 30 or not p[30]:
@@ -326,6 +338,10 @@ func draw_haste(id, p, foot: Vector2) -> void:
 	var now: float = float(main.clock)
 	var moving: bool = m != null and now - float(m[1]) < 0.15
 	var gold = Color("F0C76B")
+	# Small shield marks the damage immunity for the same duration as the speed boost.
+	var shield := foot + Vector2(15, -25)
+	main.draw_colored_polygon(PackedVector2Array([shield + Vector2(-5, -5), shield + Vector2(5, -5), shield + Vector2(4, 1), shield + Vector2(0, 5), shield + Vector2(-4, 1)]), Color("513C20"))
+	main.draw_polyline(PackedVector2Array([shield + Vector2(-4, -4), shield + Vector2(4, -4), shield + Vector2(3, 1), shield + Vector2(0, 4), shield + Vector2(-3, 1), shield + Vector2(-4, -4)]), gold, 1)
 	if moving:
 		var back: Vector2 = -Vector2.from_angle(float(m[2]))
 		for i in range(3):

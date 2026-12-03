@@ -40,9 +40,10 @@ func check_layout() -> void:
 				for i in range(50):
 					p = w.move_body_fast(p, p + Vector2(0, -side * 4), 9.6, [])
 				if side * (p.y - c.y) < IslandMap.BRIDGE_RAIL_OFFSET + 16:
-					Cs.fail("Bridge %s can be entered through a side rail" % [b])
+					Cs.fail("Bridge %s can be entered through a side rail at x=%s side=%s offset=%s" % [b, x, side, p - c])
+					get_tree().quit(1)
 					return
-	print("BRIDGE RAILS ALL OK: all five bridges, both sides, dry abutments and boss crossings")
+	print("BRIDGE RAILS ALL OK: all four bridges, both sides, dry abutments and boss crossings")
 	var nodes = Array(s.nodes).duplicate()
 	var minimum = [36, 32, 36]
 	for type in range(3):

@@ -143,7 +143,7 @@ func run() -> void:
 				p.role = role
 				check(not sim.can_craft(p, i, false), GameSim.ROLES[role] + " cannot craft healing flasks")
 				sim.action(1, "craft", i)
-				check(p.craft_idx < 0 and sim.count(p, "herb") == 6 and sim.count(p, "titanium") == 2, "direct non-Healer craft request cannot spend flask materials")
+				check(p.craft_idx < 0 and sim.count(p, "herb") == 9 and sim.count(p, "titanium") == 3, "direct non-Healer craft request cannot spend flask materials")
 			p.role = 1
 		if id == "hammer":
 			for role in range(3):
@@ -171,12 +171,12 @@ func run() -> void:
 	p.role = 1
 	p.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
 	sim.unlock = 1
-	give("herb", 6)
-	give("titanium", 2)
+	give("herb", 9)
+	give("titanium", 3)
 	sim.craft(p, 13)
 	p.role = 2
 	sim.tick_craft(p, 3)
-	check(sim.count(p, "healing_flask") == 0 and sim.count(p, "herb") == 6 and sim.count(p, "titanium") == 2, "losing the Healer role before completion prevents flask output without charging materials")
+	check(sim.count(p, "healing_flask") == 0 and sim.count(p, "herb") == 9 and sim.count(p, "titanium") == 3, "losing the Healer role before completion prevents flask output without charging materials")
 	reset()
 	give("haste_tonic", 2)
 	var normal_speed: float = sim.player_speed(p)
@@ -215,12 +215,12 @@ func run() -> void:
 	grunt = enemy(field + Vector2(68, 0))
 	check(sim.use_tactical_item(p, "poison_flask", field), "throw poison")
 	advance(0.5)
-	check(float(grunt.hp) == 188.0 and float(grunt.get("slow_until", 0.0)) > float(sim.clock), "wide poison pulse deals 12 damage (24/s) and slows enemies")
+	check(float(grunt.hp) == 182.0 and float(grunt.get("slow_until", 0.0)) > float(sim.clock), "wide poison pulse deals 18 damage (36/s) and slows enemies")
 	advance(0.2)
 	check(sim.use_tactical_item(p, "poison_flask", field), "throw overlapping staggered poison")
 	advance(0.3)
 	advance(0.2)
-	check(float(grunt.hp) == 176.0, "staggered poison zones do not stack")
+	check(float(grunt.hp) == 164.0, "staggered poison zones do not stack")
 	var before: float = float(grunt.hp)
 	advance(20.0)
 	check(float(grunt.hp) == before and sim.tactical_areas.size() == 0, "expired areas do not catch up damage")
@@ -230,7 +230,7 @@ func run() -> void:
 	grunt.hp = 12.0
 	sim.use_tactical_item(p, "poison_flask", field)
 	advance(0.5)
-	check(sim.enemies.size() == 0 and p.kills == 1 and p.dmg == 12.0, "poison kills use normal damage / kill accounting")
+	check(sim.enemies.size() == 0 and p.kills == 1 and p.dmg == 18.0, "poison kills use normal damage / kill accounting")
 	sim.hit(grunt, 12.0, p)
 	check(p.kills == 1, "dead targets cannot award duplicate kills")
 	reset()

@@ -302,7 +302,7 @@ static func think(sim, p, slot, dt, rescue_target = null) -> void:
 		return
 	# 6) Healer moves toward injured teammates at night/dusk to heal them with flasks.
 	if p.role == 1 and sim.phase != "day":
-		var far = nearest(sim, p, func(q): return q.state == 0 and q.hp < FLASK_AT * q.maxhp, 10.0 * T)
+		var far = nearest(sim, p, func(q): return q.hp < FLASK_AT * q.maxhp and SimTacticalItems.bot_ally_needs_heal(sim, q), 10.0 * T)
 		if far != null and sim.count(p, "healing_flask") > 0:
 			move(sim, p, far.pos, dt)
 			return
@@ -617,20 +617,14 @@ static func post(sim, p, slot) -> Variant:
 	var side = float(slot / act.size() % 3 - 1) * 1.5 * T
 	return GameSim.DOOR_POS[d] + dir * out + dir.orthogonal() * side
 
-static func foe(sim, p, post_) -> Variant:
+static func foe(sim, p, _post_) -> Variant:
 	var best = null
 	var best_d = INF
-	var day: bool = sim.phase == "day"
 	for e in sim.enemies:
 		var d: float = float(p.pos.distance_to(e.pos))
-		var ok: bool = false
-		if day:
-			ok = d <= SIGHT_DAY or e.get("target", 0) == p.id
-		else:
-			ok = d <= 2.5 * T or e.pos.distance_to(post_) <= LEASH or SimWorld.inside_base(e.pos)
-		if p.get("replacement", false):
-			ok = e.pos.distance_to(post_) <= 6.0 * T and not SimWorld.inside_base(e.pos, BODY) and SimWorld.wall_dist(e.pos) <= GameSim.SAFE_D
-		if ok and d < best_d and sim.line_clear(p.pos, e.pos):
+		# Share sightings, but keep a local engagement range so distant scouts cannot
+		# drag every defender across the island. Actual attacks still require clear sight.
+		if d <= LEASH and team_sees_enemy(sim, e) and d < best_d:
 			best_d = d
 			best = e
 	return best
@@ -662,7 +656,7 @@ static func engage(sim, p, enemy, dt: float) -> void:
 	fight_foe(sim, p, enemy, p.pos.distance_to(enemy.pos), dt)
 
 static func heal_nearby(sim, p, foe_distance: float, allow_area := true) -> bool:
-	var target = nearest(sim, p, func(q): return q.state == 0 and q.hp < q.maxhp * FLASK_AT, 4.0 * T)
+	var target = nearest(sim, p, func(q): return q.hp < q.maxhp * FLASK_AT and SimTacticalItems.bot_ally_needs_heal(sim, q), 4.0 * T)
 	if target == null and p.hp < p.maxhp * FLASK_AT:
 		target = p
 	if allow_area and target != null:
@@ -853,7 +847,7 @@ static func ready_craft_idx(sim, p) -> int:
 
 static func desired_resource_type(sim, p) -> int:
 	# 1) Every bot ensures it has herb for at least 2 starter bandages first.
-	if sim.count(p, "bandage") < 2 and sim.count(p, "herb") < 2:
+	if sim.count(p, "bandage") < 2 and sim.count(p, "herb") < GameSim.RECIPES[GameSim.recipe_idx("bandage")][1].herb:
 		return 2
 	# 2) Engineer actively gathers 10 wood + 5 titanium to build its defence towers!
 	if engineer_wants_tower(sim, p):
@@ -1237,7 +1231,8 @@ static func fetch_rescue_by_day(sim, p, dt) -> bool:
 				return true
 		p.open_chest = -1
 	if s.count(p, "chest_key") == 0:
-		if s.count(p, "wood") >= 2 and s.count(p, "stone") >= 2:
+		var cost: Dictionary = GameSim.RECIPES[GameSim.recipe_idx("chest_key")][1]
+		if cost.keys().all(func(item): return s.count(p, item) >= cost[item]):
 			if not s.at_bench(p):
 				move(s, p, GameSim.WORKBENCH_POS + Vector2(0, 24), dt)
 			else:
@@ -1255,8 +1250,8 @@ static func use_tactical_items(sim, p, foe_, foe_distance: float) -> bool:
 	if p.get("tactical_think_at", 0.0) > float(sim.clock):
 		return false
 	p.tactical_think_at = float(sim.clock) + 0.5
-	var hurt = nearest(sim, p, func(q): return q.state == 0 and q.hp < q.maxhp * FLASK_AT, 4.0 * T)
-	if hurt == null and p.hp < p.maxhp * FLASK_AT:
+	var hurt = nearest(sim, p, func(q): return q.hp < q.maxhp * FLASK_AT and SimTacticalItems.bot_ally_needs_heal(sim, q), 4.0 * T)
+	if hurt == null and p.hp < p.maxhp * FLASK_AT and SimTacticalItems.bot_ally_needs_heal(sim, p):
 		hurt = p
 	if hurt != null and sim.use_tactical_item(p, "healing_flask", Vector2(hurt.pos)):
 		return false
@@ -1275,3 +1270,12 @@ static func use_tactical_items(sim, p, foe_, foe_distance: float) -> bool:
 			if tw != null and float(tw.hp) < GameSim.TOWER_HP - 80 and Vector2(p.pos).distance_to(Vector2(tw.pos)) <= 3.0 * T and sim.use_tactical_item(p, "repair_kit", Vector2(tw.pos)):
 				return true
 	return false
+
+static func team_sees_enemy(sim, e) -> bool:
+	if float(e.hp) <= 0 or not SimBosses.hittable(sim, e): return false
+	if sim.phase != "night" or int(e.type) == GameSim.BOSS: return true
+	for ally in sim.players.values():
+		if int(ally.state) == 2: continue
+		var radius: float = GameSim.SCOUT_NIGHT_SIGHT if int(ally.role) == 0 else 5.0 * T
+		if Vector2(ally.pos).distance_squared_to(e.pos) <= radius * radius: return true
+	return SimTowers.tower_in_light(sim, e.pos) != null

@@ -526,16 +526,17 @@ func _check_solo_lobby() -> void:
 		await process_frame
 		check(client.lobby_panel.visible and client.snap.leader == client.my_id and not ui.start_btn.disabled,
 			"the solo player leads the visible crew lobby and can start")
-		check(ui.mode_opt.selected == 1 and client.sim.players.size() == 3,
-			"the solo lobby defaults to Medium with two bots")
-		check(not ui.mode_opt.disabled and ui.bot_row.is_visible_in_tree()
-			and not ui.bot_buttons[0].disabled and not ui.bot_buttons[1].disabled,
+		check(ui.mode_opt.selected == 1 and client.sim.players.size() == 1,
+			"the solo lobby defaults to Medium with no automatic bots")
+		check(not ui.mode_opt.disabled and ui.roster[1].solo_role.visible and not ui.bot_row.visible,
 			"the solo leader can choose a mode and add or remove bots")
 		ui.mode_opt.item_selected.emit(2)
-		ui.bot_buttons[1].pressed.emit()
-		check(client.sim.players.size() == 2, "Remove bot removes an AI teammate before the match")
-		ui.bot_buttons[0].pressed.emit()
-		ui.bot_buttons[0].pressed.emit()
+		client.set_solo_bot(1, 0)
+		client.set_solo_bot(1, -1)
+		check(client.sim.players.size() == 1, "Empty removes the selected AI teammate before the match")
+		client.set_solo_bot(1, 0)
+		client.set_solo_bot(2, 1)
+		client.set_solo_bot(3, 0)
 		ui.start_btn.pressed.emit()
 		check(client.sim.phase == "day" and client.sim.mode == 2
 			and client.sim.players.values().filter(func(p): return p.bot).size() == 3,
@@ -935,11 +936,11 @@ func _check_replacement_behavior(w: Worker) -> bool:
 	sim.players[3].pos = GameSim.DOOR_POS[0]
 	sim.players[4].pos = GameSim.DOOR_POS[0]
 	bot.pos = guard_spot
-	sim.enemies = [{"pos": guard_spot + Vector2.UP * GameSim.T, "r": 8.0, "type": GameSim.GRUNT}]
+	sim.enemies = [{"id": 100, "hp": 100.0, "pos": guard_spot + Vector2.UP * GameSim.T, "r": 8.0, "type": GameSim.GRUNT}]
 	Bots.think_replacement(sim, bot, 0.1)
 	check(bot.atk and is_equal_approx(bot.aim, -PI / 2), "replacement guards the least defended attacked door")
-	sim.enemies[0].pos = GameSim.DOOR_POS[1] + Vector2.UP * 6.25 * GameSim.T
-	check(Bots.foe(sim, bot, GameSim.DOOR_POS[1]) == null, "replacement ignores targets outside six tiles")
+	sim.enemies[0].pos = bot.pos + Vector2.UP * 9.0 * GameSim.T
+	check(Bots.foe(sim, bot, GameSim.DOOR_POS[1]) == null, "replacement ignores targets outside shared sight and engagement range")
 	sim.enemies.clear()
 	sim.set_count(bot, "wood", 1)
 	sim.set_count(bot, "repair_kit", 1)
@@ -1032,6 +1033,10 @@ func _check_five_night_transitions() -> void:
 		w.sim.t = 0
 		w.sim.enemies.clear()
 		w.update_game(0.02, night * 100 + 3)
+	# Gameplay now always requires an uninterrupted landing countdown, including clear pads at arrival.
+	check(w.state() == "playing" and w.sim.ext == 60.0, "clear final-night pad starts its landing countdown")
+	for tick in range(101):
+		w.update_game(0.1, 600 + tick)
 	check(w.state() == "result" and w.snapshot(0).result == "won", "night five reaches extraction")
 
 
