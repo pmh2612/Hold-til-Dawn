@@ -563,7 +563,6 @@ func start_solo() -> void:
 	self.start_local()
 	sim.action(1, "add_bot", 0)
 	sim.action(1, "add_bot", 0)
-	sim.action(1, "start", 0)
 	_directory_ui()
 
 func _act(kind, arg = null) -> void:

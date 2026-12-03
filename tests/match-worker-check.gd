@@ -523,6 +523,7 @@ func _check_solo_lobby() -> void:
 		for frame in 4:
 			await physics_frame
 		await process_frame
+		await process_frame
 		check(client.lobby_panel.visible and client.snap.leader == client.my_id and not ui.start_btn.disabled,
 			"the solo player leads the visible crew lobby and can start")
 		check(ui.mode_opt.selected == 1 and client.sim.players.size() == 3,

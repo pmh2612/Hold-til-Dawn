@@ -130,6 +130,8 @@ func _run() -> void:
 	for role in [2, 1, 0]:
 		offline.role_opt.selected = role
 		offline.front_end.solo_btn.pressed.emit()
+		await _wait_for("solo lobby reaches the client", func(): return offline.snap.get("ph") == "lobby")
+		offline.front_end.start_btn.pressed.emit()
 		assert(offline.solo and offline.sim != null and offline.sim.phase == "day" and offline.sim.players.size() == 3)
 		assert(offline.sim.players[1].role == role, "solo keeps the selected role")
 		assert(offline.sim.players.values().filter(func(p): return p.role == 2).size() == 1, "solo crew always has an Engineer")

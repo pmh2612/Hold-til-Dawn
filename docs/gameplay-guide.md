@@ -1,6 +1,6 @@
 # Hold ’til Dawn gameplay guide
 
-Survive five nights on the island. Use daylight to prepare the outpost and find the locator radio parts. At night, defend the generator and keep the crew on its feet. In **Play Solo**, two bots fill the other roles. In an online crew, make sure someone selects Engineer before everyone marks Ready.
+Survive five nights on the island. Use daylight to prepare the outpost and find the locator radio parts. At night, defend the generator and keep the crew on its feet. **Play Solo** opens a local crew lobby with Medium difficulty and two bots by default. You can change the difficulty or add and remove bots before starting. In an online crew, make sure someone selects Engineer before everyone marks Ready.
 
 <!-- system-one-rules:start -->
 ## Rules every teammate needs
