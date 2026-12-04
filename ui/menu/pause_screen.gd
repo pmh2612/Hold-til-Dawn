@@ -5,6 +5,7 @@ extends Control
 ## Owner: Mai Thien Ngon.
 
 var main: Main
+var _was_paused := false
 
 
 func setup(host: Main) -> void:
@@ -56,6 +57,8 @@ func setup_audio() -> void:
 			main.sound.set_volume(i, value)
 			percent.text = "%d%%" % roundi(value * 100)
 		)
+		# Keyboard adjustments never emit drag_ended, so the file is also saved when the overlay closes.
+		slider.drag_ended.connect(func(_changed: bool): main.sound.save_volumes())
 
 
 func setup_display() -> void:
@@ -85,5 +88,10 @@ func setup_display() -> void:
 	choice.item_selected.connect(func(index: int): settings.set_fps_limit(choice.get_item_id(index)))
 
 func _process(_delta: float) -> void:
-	if main != null:
-		visible = main.pause_menu.paused and main.snap.get("ph", "") in ["day", "dusk", "night", "result"]
+	if main == null:
+		return
+	var open: bool = main.pause_menu.paused
+	if _was_paused and not open:
+		main.sound.save_volumes()
+	_was_paused = open
+	visible = open and main.snap.get("ph", "") in ["day", "dusk", "night", "result"]

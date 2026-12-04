@@ -47,6 +47,8 @@ func event(before: Dictionary, after: Dictionary, expected: String) -> void:
 	check(host.sound.sound_last.has(expected), "snapshot triggers " + expected)
 
 func _ready() -> void:
+	# Several checks persist config snapshots under res://.tmp, which a fresh checkout does not have.
+	DirAccess.make_dir_recursive_absolute("res://.tmp")
 	host = AudioHost.new()
 	add_child(host)
 	host.my_id = 1
@@ -148,6 +150,22 @@ func _ready() -> void:
 	for i in 20:
 		audio.tick(0.1)
 	check(audio.current_music == "boss" and audio.music_voices[audio.music_target].volume_db > -20 and audio.ambient.amb_night.volume_db > -20, "boss score replaces night music while island ambience continues")
+	host.snap = snapshot()
+	host.snap.ph = "night"
+	host.snap.k = 5
+	host.snap.rescue = [[1, 1, 1], true, 0., [1, 1, 1]]
+	host.snap.t = 240.
+	host.snap.ext = -1.0
+	audio.update_environment()
+	check(not audio.environment.has("helicopter"), "night 5 ambience stays silent without a running rescue extension")
+	host.snap.t = 30.
+	audio.update_environment()
+	check(audio.environment.get("helicopter", 0.) > 0., "the final approach of night 5 brings the helicopter in")
+	host.snap.t = 240.
+	host.snap.ext = 60.
+	audio.update_environment()
+	check(audio.environment.get("helicopter", 0.) > 0., "a running rescue extension keeps the helicopter audible")
+	host.snap = snapshot()
 	var voice_count := audio.get_child_count()
 	check(voice_count == 56, "effect, channel, ambience and crossfade playback has a fixed player budget")
 	check_new_audio(audio)
@@ -181,6 +199,8 @@ func _ready() -> void:
 		check(slider != null and is_equal_approx(slider.value, audio.volume[i]), "pause slider binds " + Sound.BUS[i])
 	# Persist only in the workspace so this check cannot change the player's saved preferences.
 	audio.config_path = "res://.tmp/audio-test.cfg"
+	if FileAccess.file_exists(audio.config_path):
+		DirAccess.remove_absolute(audio.config_path)
 	for i in 3:
 		var slider := rows[i].get_node(Sound.BUS[i]) as HSlider
 		slider.value = 0
@@ -188,7 +208,16 @@ func _ready() -> void:
 		slider.value = 0.5
 		check(is_equal_approx(audio.volume[i], 0.5) and not AudioServer.is_bus_mute(AudioServer.get_bus_index(Sound.BUS[i])), "slider restores its own bus: " + Sound.BUS[i])
 	var cfg := ConfigFile.new()
-	check(cfg.load(audio.config_path) == OK and is_equal_approx(float(cfg.get_value("volume", "Music", -1)), 0.5), "volume settings persist")
+	check(cfg.load(audio.config_path) != OK, "volume steps apply live without writing the settings file")
+	rows[2].get_node(Sound.BUS[2]).drag_ended.emit(true)
+	check(cfg.load(audio.config_path) == OK and is_equal_approx(float(cfg.get_value("volume", "Music", -1)), 0.5), "volume settings persist after the slider is released")
+	rows[1].get_node(Sound.BUS[1]).value = 0.25
+	# Give the overlay a frame to register the open state before it is closed.
+	await get_tree().process_frame
+	host.pause_menu.paused = false
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(cfg.load(audio.config_path) == OK and is_equal_approx(float(cfg.get_value("volume", "Sfx", -1)), 0.25), "closing the pause screen saves keyboard volume changes")
 	var fps_choice: OptionButton = pause.get_node("Box/DisplaySettings/FpsLimit")
 	var physics_rate: int = Engine.physics_ticks_per_second
 	check(fps_choice.item_count == 3 and DisplaySettings.FPS_LIMITS == [30, 45, 60], "Esc settings expose only 30 / 45 / 60 FPS")

@@ -300,7 +300,7 @@ func update_environment() -> void:
 	environment["amb_base"] = .24 * clampf(1. - pos.length() / (12 * GameSim.T), 0., 1.) if not indoors else 0.
 	if ph == "night" and int(m.snap.get("k", 1)) == 5 and m.snap.get("rescue", [[], false])[1]:
 		var seconds: float = m.snap.get("t", 500.)
-		if seconds <= 45 or m.snap.get("ext", false):
+		if seconds <= 45 or float(m.snap.get("ext", -1.0)) >= 0:
 			environment["helicopter"] = lerpf(.12, .55, clampf(1. - seconds / 45., 0., 1.))
 
 func surface_at(pos: Vector2) -> String:
@@ -365,6 +365,8 @@ func apply_volume(i: int) -> void:
 func set_volume(i: int, value: float) -> void:
 	volume[i] = clampf(value, 0., 1.)
 	apply_volume(i)
+
+func save_volumes() -> void:
 	var cfg := ConfigFile.new()
 	for j in BUS.size():
 		cfg.set_value("volume", BUS[j], volume[j])
