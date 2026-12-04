@@ -898,7 +898,8 @@ func check_bots() -> void:
 	s.next_wave = INF
 	self.run(s, 8)
 	var dn: int = int(s.active[0])
-	var at_post = s.players.values().filter(func(p): return p.bot and not SimWorld.inside_base(p.pos) and p.pos.distance_to(GameSim.DOOR_POS[dn]) < 6 * 32)
+	# The Healer stands a step behind the Scout, about six tiles out, so allow seven here.
+	var at_post = s.players.values().filter(func(p): return p.bot and not SimWorld.inside_base(p.pos) and p.pos.distance_to(GameSim.DOOR_POS[dn]) < 7 * 32)
 	self.check(at_post.any(func(p): return p.role == 1), "at night the Healer bot holds the attacked door")
 	# Both bots defend at night; objectives are collected only during the day.
 	self.run(s, 40)
