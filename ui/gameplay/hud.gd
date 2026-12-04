@@ -138,7 +138,7 @@ func draw_phase_clock(c, vs, ph) -> void:
 	var phase_line = {"day": "DAY %d/5" % [main.snap.k], "dusk": "DUSK", "night": "NIGHT %d/5" % [main.snap.k], "result": "RESULT"}[ph]
 	main.text(c, Vector2(0, 24), "%s   %s" % [phase_line, tl], 16, Color.WHITE, 2, vs.x - 12, true)
 	if ph == "day":
-		var vote_hint = "skip %d/%d (V)" % [main.snap.votes, main.snap.need]
+		var vote_hint = "skip %d/%d (%s)" % [main.snap.votes, main.snap.need, KeyBindings.get_current().label(&"vote")]
 		main.text(c, Vector2(0, 40), vote_hint, 11, Color(1, 1, 1, 0.6), 2, vs.x - 12)
 	if main.snap.ext >= 0:
 		main.text(c, Vector2(0, 40), "EXTENSION %ds" % [main.snap.ext], 12, NEON_RED, 2, vs.x - 12)
