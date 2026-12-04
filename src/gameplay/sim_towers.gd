@@ -86,8 +86,12 @@ static func build_tower(sim: GameSim, p, at = null) -> void:
 		return
 	# T places it at the Engineer's feet (they stand there already); from the build menu the spot must be free of people too
 	var why = tower_spot_problem(spot, sim.world)
-	if why == "" and at == null and SimWorld.obstacle_hit(sim, spot, spot + Vector2.DOWN * (TOWER_R * T + 0.3 * T), 0.3 * T) != INF:
-		why = "Spot blocked"
+	if why == "" and at == null:
+		for wall in SimWorld.movement_walls(sim):
+			var rect: Rect2 = Rect2(wall)
+			if spot.distance_to(spot.clamp(rect.position, rect.end)) <= (TOWER_R + 0.3) * T + 4.0:
+				why = "Spot blocked"
+				break
 	if why == "" and at != null and sim.players.values().any(func(q): return q.pos.distance_to(spot) < 1.1 * T):
 		why = "Spot occupied"
 	if why == "" and sim.towers.any(func(tw): return tw != null and Vector2(tw.pos).distance_to(spot) < 2.0 * TOWER_R * T):

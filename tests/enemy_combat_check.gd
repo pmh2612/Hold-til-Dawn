@@ -127,6 +127,7 @@ func check_tower_wall() -> void:
 	var p = sim.players[1]
 	sim.phase = "day"
 	p.role = 2
+	sim.players[2].pos = field + Vector2(500, 500)
 	p.pos = Vector2(100, -GameSim.HALF.y - GameSim.TOWER_R * GameSim.T - 0.1)
 	p.inv = SimInventory.empty_slots(12)
 	sim.set_count(p, "hammer", 1)
@@ -136,17 +137,60 @@ func check_tower_wall() -> void:
 	SimConstruction.tick_tower_construction(sim, p, SimConstruction.TOWER_BUILD_TIME)
 	p.pos = SimWorld.move_actor(sim, p.pos, p.pos, 0.3 * GameSim.T)
 	check(not SimWorld.inside_base(p.pos) and sim.towers[0] == null, "Building at the north wall cannot push the builder inside")
+	for wall in ["west", "east", "south"]:
+		sim.towers = [null, null, null]
+		sim.construction.clear()
+		sim.world.rebuild([], sim.towers, [])
+		for item in GameSim.TOWER_COST:
+			sim.set_count(p, item, GameSim.TOWER_COST[item])
+		var offset: float = GameSim.TOWER_R * GameSim.T + 0.1
+		var spots = {"west": Vector2(-GameSim.HALF.x - offset, -100), "east": Vector2(GameSim.HALF.x + offset, -100), "south": Vector2(-100, GameSim.HALF.y + offset)}
+		var drift = {"west": Vector2.RIGHT, "east": Vector2.LEFT, "south": Vector2.UP}
+		p.pos = spots[wall]
+		SimTowers.build_tower(sim, p)
+		p.pos += drift[wall] * 2.0
+		SimConstruction.tick_tower_construction(sim, p, SimConstruction.TOWER_BUILD_TIME)
+		p.pos = SimWorld.move_actor(sim, p.pos, p.pos, 0.3 * GameSim.T)
+		check(not SimWorld.inside_base(p.pos), "Building with drift cannot push the builder through the " + wall + " wall")
+	sim.towers = [null, null, null]
+	sim.construction.clear()
+	sim.world.rebuild([], sim.towers, [])
+	for item in GameSim.TOWER_COST:
+		sim.set_count(p, item, GameSim.TOWER_COST[item])
 	p.pos = field
 	var original_solids = sim.world.static_solids
 	sim.world.static_solids = [[field + Vector2(30, 0), 10.0, true]]
 	sim.world.rebuild([], sim.towers, [])
 	SimTowers.build_tower(sim, p)
-	check(sim.construction.is_empty(), "A tower at the builder's feet rejects overlapping scenery")
+	check(sim.construction.is_empty() and p.note == "Spot blocked", "A tower at the builder's feet rejects overlapping scenery")
+	sim.world.static_solids = [[field + Vector2(0, 40), 10.0, true]]
+	sim.world.rebuild([], sim.towers, [])
+	SimTowers.build_tower(sim, p)
+	check(sim.construction.size() == 1, "T-key tower accepts nearby scenery south of a clear spot")
+	sim.construction.clear()
+	p.tower_build_t = 0.0
+	p.pos = field + Vector2(-50, 0)
+	SimTowers.build_tower(sim, p, field)
+	check(sim.construction.size() == 1, "Menu tower accepts the same clear spot by scenery")
+	sim.construction.clear()
+	p.tower_build_t = 0.0
+	p.pos = field
 	sim.world.static_solids = []
 	sim.world.rebuild([], sim.towers, [])
 	SimTowers.build_tower(sim, p)
 	SimConstruction.tick_tower_construction(sim, p, SimConstruction.TOWER_BUILD_TIME)
 	check(sim.towers[0] != null, "A tower at the builder's feet can still be built on open ground")
+	sim.towers = [null, null, null]
+	sim.world.rebuild([], sim.towers, [])
+	var wet: Vector2 = Vector2.INF
+	for pond in sim.world.ponds:
+		if SimTowers.tower_spot_problem(pond.centre, sim.world) == "Need dry land":
+			wet = pond.centre
+			break
+	if wet.is_finite():
+		p.pos = wet
+		SimTowers.build_tower(sim, p)
+	check(wet.is_finite() and sim.construction.is_empty() and p.note == "Need dry land", "T-key tower refuses water on otherwise valid land")
 	sim.world.static_solids = original_solids
 	sim.world.rebuild([], sim.towers, [])
 	sim.phase = "night"

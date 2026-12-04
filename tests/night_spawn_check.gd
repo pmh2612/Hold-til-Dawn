@@ -1,9 +1,11 @@
 class_name NightSpawnCheck
 extends Node
 var checks: int = 0
+var failed: bool = false
 
 func check(pass_: bool, what) -> void:
 	if not pass_:
+		failed = true
 		Cs.fail(what)
 		return
 	checks += 1
@@ -12,7 +14,7 @@ func check(pass_: bool, what) -> void:
 func _ready() -> void:
 	# try (GDScript has no exceptions; the body runs unguarded)
 	run()
-	get_tree().quit()
+	get_tree().quit(1 if failed else 0)
 	# catch (Exception Error) dropped
 
 func prepare(sim, night: int) -> void:
@@ -36,7 +38,7 @@ func arrivals(sim, night: int, kill: bool) -> Variant:
 		sim.tick_waves()
 		var born: int = int(sim.next_id) - before
 		if born > 1:
-			Cs.fail("A tick created multiple regular enemies")
+			check(false, "A tick created multiple regular enemies")
 			return null
 		if born != 0:
 			var e = sim.enemies[sim.enemies.size() - 1]
@@ -47,7 +49,7 @@ func arrivals(sim, night: int, kill: bool) -> Variant:
 	check(alive_peak <= sim.night_enemy_limit, "night %s: alive limit %s respected" % [night, sim.night_enemy_limit])
 	for i in range(1, events.size()):
 		if events[i][0] - events[i - 1][0] < sim.night_spawn_spacing - 0.001:
-			Cs.fail("Spawn spacing was bypassed")
+			check(false, "Spawn spacing was bypassed")
 			return null
 	check(events.size() > 0 and events[0][0] >= sim.night_first_wave_delay, "night %s: warm-up and per-enemy spacing respected" % [night])
 	return events
@@ -227,4 +229,4 @@ func run() -> void:
 	world.static_solids = []
 	world.rebuild(sim.nodes, sim.towers)
 	check(world.waypoint_fast(Vector2(400, 0), Vector2(650, 0), 16.0, walls) == Vector2(650, 0), "removing a blocker invalidates the old navigation route")
-	print("NIGHT SPAWN ALL OK: %s checks" % [checks])
+	print(("NIGHT SPAWN FAILED" if failed else "NIGHT SPAWN ALL OK") + ": %s checks" % [checks])
