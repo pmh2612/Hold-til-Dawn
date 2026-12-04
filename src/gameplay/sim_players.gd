@@ -51,12 +51,7 @@ static func tick_poison(sim: GameSim, p) -> void:
 		p.hp -= tick_dmg
 		p.taken += tick_dmg
 		if p.hp <= 0:
-			p.hit_kind = ""
-			clear_poison(p)
-			p.hp = 0.0
-			p.state = 1
-			p.bleed = 30.0
-			say(sim, "%s is down" % [p.name])
+			down(sim, p)
 			break
 
 static func is_reacting(p) -> bool:
@@ -751,6 +746,12 @@ static func hurt(sim: GameSim, p, dmg) -> void:
 	p.hp -= taken
 	p.taken += taken
 	p.invuln = 1.0
+	if p.hp <= 0:
+		down(sim, p)
+	else:
+		cancel_actions(sim, p)
+
+static func cancel_actions(sim: GameSim, p) -> void:
 	p.channel = 0.0
 	p.repair_kit_t = 0.0
 	p.tower_build_t = 0.0
@@ -763,13 +764,15 @@ static func hurt(sim: GameSim, p, dmg) -> void:
 	if sim.radio_builder == int(p.id):
 		SimSupplies.cancel_radio_build(sim)
 	SimSupplies.cancel_chest_unlock(sim, p)
-	if p.hp <= 0:
-		p.hit_kind = ""
-		clear_poison(p)
-		p.hp = 0.0
-		p.state = 1
-		p.bleed = 30.0
-		say(sim, "%s is down" % [p.name])
+
+static func down(sim: GameSim, p) -> void:
+	cancel_actions(sim, p)
+	p.hit_kind = ""
+	clear_poison(p)
+	p.hp = 0.0
+	p.state = 1
+	p.bleed = 30.0
+	say(sim, "%s is down" % [p.name])
 
 static func say(sim: GameSim, s) -> void:
 	sim.msg = s

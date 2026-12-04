@@ -25,7 +25,9 @@ static func dawn(sim: GameSim) -> void:
 	sim.phase = "day"
 	sim.t = DAY_MAX
 	sim.votes.clear()
-	sim.broken = [false, false, false]
+	for i in sim.broken.size():
+		if sim.doors[i] > 0:
+			sim.broken[i] = false
 	for tw in sim.towers:
 		if tw != null:
 			tw.wrecked = false

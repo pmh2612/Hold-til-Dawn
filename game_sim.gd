@@ -472,8 +472,8 @@ func action(id, kind, arg) -> void:
 	elif kind == "radio_open":
 		pass  # Opening the radio station panel no longer auto-installs parts; players deposit carried parts explicitly.
 	elif kind == "radio_insert":
-		var part_idx: int = -1 if arg == null else int(arg)
-		SimSupplies.insert_radio_part(self, p, part_idx)
+		if arg == null or arg is int:
+			SimSupplies.insert_radio_part(self, p, -1 if arg == null else arg)
 	elif kind == "radio_repair":
 		SimSupplies.try_build_radio(self, p, 0)
 	elif kind == "tower":
@@ -500,13 +500,13 @@ func action(id, kind, arg) -> void:
 	elif kind == "pickup":
 		SimInventory.pick_up(self, p)
 	elif kind == "drop_slot":
-		if arg is Array and arg.size() >= 2:
-			SimInventory.drop_slot(self, p, int(arg[0]), int(arg[1]))
-		else:
-			SimInventory.drop_slot(self, p, int(arg))
+		if arg is Array and arg.size() >= 2 and arg[0] is int and arg[1] is int:
+			SimInventory.drop_slot(self, p, arg[0], arg[1])
+		elif arg is int:
+			SimInventory.drop_slot(self, p, arg)
 	elif kind == "toggle_bow_ammo":
-		var bow_idx: int = -1 if arg == null else int(arg)
-		SimInventory.toggle_bow_ammo(self, p, bow_idx)
+		if arg == null or arg is int:
+			SimInventory.toggle_bow_ammo(self, p, -1 if arg == null else arg)
 	elif kind == "interact_tap":
 		SimPlayers.interact_tap(self, p)
 	elif kind == "cancel_craft":
@@ -554,6 +554,8 @@ func start_match(replay_seed: Variant = null) -> String:
 	SimConstruction.cancel_all_construction(self)
 	shown_unlock = 0
 	bosses_killed = 0
+	boss_dead = false
+	breach_end_t = -1.0
 	enemies.clear()
 	proj.clear()
 	chest_roam_scan_left = 0.0
@@ -621,8 +623,9 @@ func tick(dt) -> void:
 	SimBosses.tick_acid_pools(self)
 	SimBossSkills.tick_boss_fx(self, float(dt))
 	SimDrops.tick_drops(self, dt)
-	if phase == "night":
-		SimPhases.tick_breach_end(self, dt)
+	if phase == "night" or base_hp <= 0:
+		if phase == "night":
+			SimPhases.tick_breach_end(self, dt)
 		SimPhases.check_end(self, dt)
 		return
 	if SimPhases.team_wiped(self):
