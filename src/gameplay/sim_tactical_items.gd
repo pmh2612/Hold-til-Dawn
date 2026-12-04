@@ -335,9 +335,12 @@ static func tick_field_repair(sim: GameSim, p, dt: float) -> bool:
 	elif kind == "door":
 		var i: int = int(p.repair_kit_door)
 		before = float(sim.doors[i])
-		after = minf(field_door_cap(sim, i), before + 100.0)
+		var cap: float = field_door_cap(sim, i)
+		after = minf(cap, before + 100.0)
 		if after > before:
 			sim.doors[i] = after
+			if sim.broken[i] and after >= cap:
+				sim.broken[i] = false
 	elif target != null and (kind == "wall" and target in sim.built_walls or kind == "tower" and target in sim.towers):
 		before = float(target.hp)
 		after = minf(float(target.maxhp) if kind == "wall" else field_tower_cap(sim, target), before + 100.0)

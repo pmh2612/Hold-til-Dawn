@@ -18,6 +18,19 @@ func _initialize() -> void:
 	sim.broken = [true, true, false]
 	SimPhases.dawn(sim)
 	check(sim.broken == [true, false, false] and sim.field_door_cap(0) == GameSim.DOOR_HP * 0.3, "dawn preserves broken zero-HP door cap")
+	p.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 50
+	sim.set_count(p, "repair_kit", 2)
+	check(sim.use_tactical_item(p, "repair_kit", GameSim.DOOR_POS[0]), "begin repairing broken door")
+	sim.tick_field_repair(p, 3.1)
+	check(sim.doors[0] == 100.0 and sim.broken[0] and sim.field_door_cap(0) == GameSim.DOOR_HP * 0.3, "partial repair keeps broken flag and reduced cap")
+	check(sim.use_tactical_item(p, "repair_kit", GameSim.DOOR_POS[0]), "continue repairing broken door")
+	sim.tick_field_repair(p, 3.1)
+	check(sim.doors[0] == GameSim.DOOR_HP * 0.3 and not sim.broken[0], "reaching reduced cap clears broken flag")
+	check(sim.field_door_cap(0) == GameSim.DOOR_HP, "reaching reduced cap restores full repair cap")
+	var e = sim.spawn(GameSim.GRUNT, 0, 1.0)
+	sim.msg = ""
+	SimEnemies.damage_door(sim, e, GameSim.DOOR_HP)
+	check(sim.broken[0] and sim.msg == "Door %s broken!" % GameSim.DOOR_NAMES[0], "repaired door announces a subsequent break")
 	sim.boss_dead = true
 	sim.breach_end_t = 1.0
 	sim.start_match(37)
