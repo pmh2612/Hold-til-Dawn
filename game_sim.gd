@@ -78,7 +78,9 @@ var shown_unlock = 0
 var bosses_killed = 0
 var boss_dead = false
 var wave = 0
-var next_wave = 0.0
+# First delay, then spawning window start; INF silences regular births.
+var next_wave = INF
+# Time of the last regular birth.
 var carry = 0.0
 var boss_spawned = false
 var towers = [null, null, null]
@@ -160,11 +162,9 @@ var enemy_body_steps: int = 0
 
 var enemy_navigation_updates_this_tick: int = 0
 
-# A wave is a bounded budget, not a queue of allocated enemies. Only one body is made when due.
+# Above zero while the stream is running.
 var pending_wave_budget: float = 0.0
-# A wave is a bounded budget, not a queue of allocated enemies. Only one body is made when due.
 var next_enemy_spawn_at: float = 0.0
-# A wave is a bounded budget, not a queue of allocated enemies. Only one body is made when due.
 var wave_spawn_ends_at: float = 0.0
 var wave_spawn_ordinal: int = 0
 var night_index: int:
@@ -175,26 +175,11 @@ var night_first_wave_delay: float:
 	get:
 		return maxf(0, AiSettings.get_current().early_night_first_wave if night_index == 0 else (AiSettings.get_current().early_night_first_wave + FIRST_WAVE_DELAY) * 0.5 if night_index == 1 else FIRST_WAVE_DELAY)
 
-var night_wave_interval: float:
-	get:
-		return maxf(10, AiSettings.get_current().early_night_wave_interval if night_index == 0 else (AiSettings.get_current().early_night_wave_interval + SimNightSpawns.WAVE_INTERVAL) * 0.5 if night_index == 1 else SimNightSpawns.WAVE_INTERVAL if night_index == 2 else SimNightSpawns.WAVE_INTERVAL * (5.0 / 6.0) if night_index == 3 else SimNightSpawns.FINAL_WAVE_INTERVAL)
-
-var night_spawn_spacing: float:
-	get:
-		return maxf(0.25, SimNightSpawns.SPAWN_GAP[night_index] * AiSettings.get_current().spawn_spacing / 6.0)
-
 var night_enemy_limit: int:
 	get:
 		return clampi(mini(SimNightSpawns.NIGHT_ALIVE_CAP[night_index], AiSettings.get_current().max_night_enemies), 1, int(MAX_ENEMIES))
-# Each night has a fixed number of enemies (its quota), worked out at nightfall from the budgets of the waves the
-# night has time for, plus the boss on nights 2 and 4. The HUD bar fills as they die; once all of them are dead
-# the night is over and dawn comes early (CheckEnd). While the field is empty the next wave does not keep the
-# players waiting, so a strong team clears the night sooner. The night's clock stays the upper limit.
+# The HUD tracks the fixed nightly quota until every quota enemy is defeated.
 var night_quota: int = 0
-# Each night has a fixed number of enemies (its quota), worked out at nightfall from the budgets of the waves the
-# night has time for, plus the boss on nights 2 and 4. The HUD bar fills as they die; once all of them are dead
-# the night is over and dawn comes early (CheckEnd). While the field is empty the next wave does not keep the
-# players waiting, so a strong team clears the night sooner. The night's clock stays the upper limit.
 var night_spawned: int = 0
 var regular_quota: int = 0
 var boss_quota_spawned: int = 0

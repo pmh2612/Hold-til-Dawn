@@ -927,15 +927,13 @@ func _check_match() -> void:
 	var hp: float = w.sim.enemies.back().maxhp
 	check(is_equal_approx(hp, SimBalance.boss_hp(SimBosses.BOSS_KINDS[0][2], w.sim.k, 3, w.sim.mode)), "boss scaling includes replacements")
 	w.sim.enemies.clear()
-	w.sim.wave = 1
-	var with_bots := _drain_wave(w.sim, true)
+	var with_bots := _drain_wave(w.sim)
 	w.sim.enemies.clear()
 	w.sim.carry = 0
 	w.sim.remove_character(2)
 	w.sim.remove_character(4)
-	w.sim.wave = 1
-	var without_bots := _drain_wave(w.sim, false)
-	check(with_bots > without_bots and without_bots > 0, "wave scaling includes replacements (%d > %d)" % [with_bots, without_bots])
+	var without_bots := _drain_wave(w.sim)
+	check(with_bots.x > without_bots.x and with_bots.y > without_bots.y and without_bots.y > 0, "night quota and births include replacements (%s > %s)" % [with_bots, without_bots])
 	w.disconnected(3, 4200)
 	check(w.state() == "result" and w.sim.result == "no_winner" and not w.sim.frozen, "last human leaves, match ends immediately")
 	w.update_game(10, 14200)
@@ -1466,18 +1464,20 @@ func _check_replacement_behavior(w: Worker) -> bool:
 
 
 # Each night wave is paced one enemy per director tick; run it out and count what arrived.
-func _drain_wave(sim: GameSim, night_phase: bool) -> int:
-	if night_phase:
-		sim.phase = "night"
-		sim.reset_night_spawns()
-		sim.plan_night_quota()
+func _drain_wave(sim: GameSim) -> Vector2i:
+	sim.phase = "night"
+	sim.elapsed = 0
+	sim.reset_night_spawns()
+	sim.plan_night_quota()
+	var quota: int = sim.regular_quota
+	var old_floor: int = SimNightSpawns.EN_ROUTE_FLOOR
+	SimNightSpawns.EN_ROUTE_FLOOR = 1
 	sim.plan_night_wave()
-	for step in 4000:
+	for step in 1200:
 		sim.elapsed += 0.05
 		sim.tick_pending_night_spawn()
-		if sim.pending_wave_budget <= 0 and sim.enemies.size() > 0:
-			break
-	return sim.enemies.size()
+	SimNightSpawns.EN_ROUTE_FLOOR = old_floor
+	return Vector2i(quota, SimNightSpawns.regular_spawned(sim))
 
 
 func _check_five_night_transitions() -> void:

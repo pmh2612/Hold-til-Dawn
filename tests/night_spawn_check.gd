@@ -48,48 +48,233 @@ func arrivals(sim, night: int, kill: bool) -> Variant:
 			sim.enemies.clear()
 	check(alive_peak <= sim.night_enemy_limit, "night %s: alive limit %s respected" % [night, sim.night_enemy_limit])
 	for i in range(1, events.size()):
-		if events[i][0] - events[i - 1][0] < sim.night_spawn_spacing - 0.001:
+		if events[i][0] - events[i - 1][0] < SimNightSpawns.MIN_SPACING - 0.001:
 			check(false, "Spawn spacing was bypassed")
 			return null
 	check(events.size() > 0 and events[0][0] >= sim.night_first_wave_delay, "night %s: warm-up and per-enemy spacing respected" % [night])
 	return events
+
+func contact_gap(sim: GameSim, night: int) -> float:
+	prepare(sim, night)
+	var contacted = {}
+	var last_contact: float = -1.0
+	var longest: float = 0.0
+	var duration: float = float(GameSim.NIGHT_LEN[night - 1])
+	for step in range(ceili(duration / 0.05)):
+		sim.elapsed = step * 0.05
+		sim.tick_waves()
+		sim.tick_enemies(0.05)
+		var contact: bool = false
+		for enemy in sim.enemies:
+			if not enemy.get("quota", false) or int(enemy.type) == GameSim.BOSS: continue
+			var near: bool = false
+			for door in sim.active:
+				if Vector2(enemy.pos).distance_to(GameSim.DOOR_POS[door]) <= SimNightSpawns.CONTACT_RADIUS: near = true
+			for player in sim.players.values():
+				if player.state == 0 and Vector2(enemy.pos).distance_to(player.pos) <= SimNightSpawns.CONTACT_RADIUS: near = true
+			if near and not contacted.has(enemy.id): contacted[enemy.id] = sim.elapsed
+			if contacted.has(enemy.id) and sim.elapsed - float(contacted[enemy.id]) >= 6.0: enemy.hp = 0
+			elif near: contact = true
+		sim.enemies = sim.enemies.filter(func(e): return e.hp > 0)
+		if contact:
+			if last_contact >= 0: longest = maxf(longest, sim.elapsed - last_contact)
+			last_contact = sim.elapsed
+		if SimNightSpawns.regular_spawned(sim) >= sim.regular_quota and sim.enemies.is_empty(): break
+	return longest if last_contact >= 0 else INF
 
 func run() -> void:
 	var sim = GameSim.new()
 	for i in range(1, 4):
 		sim.add_player(i, "Test", i - 1)
 	sim.start_match()
-	var previous: int = 0
-	var first_night = null
+	for crew in range(1, 6):
+		var test = GameSim.new()
+		for id in range(crew): test.add_player(id + 1, "Test", id % 3)
+		test.start_match()
+		for night in range(1, 6):
+			for mode in range(3):
+				test.mode = mode
+				prepare(test, night)
+				var expected: int = maxi(1, roundi(float(SimNightSpawns.REGULAR_QUOTA[night - 1]) * float(SimNightSpawns.CREW_FACTOR[crew - 1]) / float(SimNightSpawns.CREW_FACTOR[2]) * SimBalance.wave_multiplier(mode) * SimNightSpawns.SPAWN_MUL))
+				check(test.regular_quota == expected, "quota follows settings for crew %d night %d mode %d" % [crew, night, mode])
+	var shape_quota: int = 10000
+	var shape_start: float = 10.0
+	var shape_length: float = 300.0
+	var shape_ramp: float = 3.0
+	var first_gap: float = SimNightSpawns.birth_time(1, shape_quota, shape_start, shape_length, shape_ramp) - shape_start
+	var last_gap: float = SimNightSpawns.birth_time(shape_quota - 1, shape_quota, shape_start, shape_length, shape_ramp) - SimNightSpawns.birth_time(shape_quota - 2, shape_quota, shape_start, shape_length, shape_ramp)
+	check(is_equal_approx(SimNightSpawns.birth_time(0, shape_quota, shape_start, shape_length, shape_ramp), shape_start) and is_equal_approx(SimNightSpawns.birth_time(shape_quota - 1, shape_quota, shape_start, shape_length, shape_ramp), shape_start + shape_length) and absf(first_gap / last_gap - shape_ramp) < 0.01, "schedule spans the window and its rate reaches the requested ramp")
+	for i in range(1, 19):
+		var prior: float = SimNightSpawns.birth_time(i, 20, 10, 300, 3.0) - SimNightSpawns.birth_time(i - 1, 20, 10, 300, 3.0)
+		var next: float = SimNightSpawns.birth_time(i + 1, 20, 10, 300, 3.0) - SimNightSpawns.birth_time(i, 20, 10, 300, 3.0)
+		check(next < prior, "scheduled gaps shrink")
+	var original_weights = SimNightSpawns.TYPE_WEIGHTS
+	SimNightSpawns.TYPE_WEIGHTS = [PackedFloat64Array([1, 0, 0, 1, 1]), PackedFloat64Array([0, 1, 0, 1, 1]), PackedFloat64Array([0, 0, 1, 1, 1])]
+	var original_floor: int = SimNightSpawns.EN_ROUTE_FLOOR
+	SimNightSpawns.EN_ROUTE_FLOOR = 1
 	for night in range(1, 6):
 		var events = arrivals(sim, night, true)
-		var quota: int = sim.night_quota
-		var spawned: int = sim.night_spawned
-		print("PACING night=%s regular_births/600s=%s first=%ss wave_every=%ss spacing=%ss cap=%s" % [night, events.size(), Cs.s(sim.night_first_wave_delay), Cs.s(sim.night_wave_interval), Cs.s(sim.night_spawn_spacing), sim.night_enemy_limit])
-		check(events.size() > previous, "night %s: more enemies than the previous night" % [night])
-		previous = events.size()
-		if night == 1:
-			first_night = events
-			check(events.size() <= 30 and events.all(func(e): return e[1] == GameSim.GRUNT), "first night stays light and only uses Grunts")
-			# while the first enemies are still alive the next wave keeps its schedule
-			var held = arrivals(sim, 1, false)
-			check(held[0][0] == 20 and held[1][0] == 22 and held[2][0] == 24 and held[3][0] >= 78, "first night: three quick enemies, then most of a minute of rest while they live (three-player normal mode)")
-			# an empty field brings the next wave forward instead
-			check(events[3][0] < 24 + 5 + sim.night_spawn_spacing + 0.3, "first night: a cleared field brings the next wave in 5 s")
-		check(events.all(func(e): return int(GameSim.ENEMY[e[1]][4]) <= night), "later enemy types remain locked to their night")
-		if night == 2:
-			check(events.any(func(e): return e[1] == GameSim.SPITTER) and not events.any(func(e): return e[1] == GameSim.WRECKER), "night 2 introduces Spitters while Wreckers remain locked")
-		elif night == 3:
-			check(events.any(func(e): return e[1] == GameSim.WRECKER), "night 3 introduces Wreckers")
-		var boss: int = 1 if night == 2 or night == 4 else 0
-		check(quota > boss and events.size() == quota - boss and spawned == events.size(), "night %s: exactly the night's quota of %s regular enemies comes%s" % [night, quota - boss, " (plus the boss)" if boss > 0 else ""])
-		arrivals(sim, night, false)
+		check(events != null and events.all(func(e): return int(GameSim.ENEMY[e[1]][4]) <= night), "enemy types respect unlock night")
+		check(events.size() == sim.regular_quota, "all regular quota enemies arrive")
+		if night == 2: check(events.any(func(e): return e[1] == GameSim.SPITTER), "night 2 introduces Spitters")
+		if night == 3: check(events.any(func(e): return e[1] == GameSim.WRECKER), "night 3 introduces Wreckers")
+	SimNightSpawns.TYPE_WEIGHTS = original_weights
+	var first_night = arrivals(sim, 1, true)
 	var replay = arrivals(sim, 1, true)
-	check(first_night.size() == replay.size() and first_night.all(func(e): return replay.has(e)), "same seed produces the same paced arrivals")
+	check(first_night == replay, "same seed produces the same paced arrivals")
+	SimNightSpawns.EN_ROUTE_FLOOR = original_floor
+	prepare(sim, 1)
+	sim.next_wave = INF
+	for step in range(500):
+		sim.elapsed = float(step)
+		sim.tick_waves()
+	check(sim.enemies.is_empty(), "infinite next wave silences the director")
+	sim.spawn_wave()
+	sim.tick_pending_night_spawn()
+	check(sim.enemies.size() == 1, "explicit spawn starts a silenced stream")
+	sim.next_wave = INF
+	sim.spawn_wave()
+	sim.tick_pending_night_spawn()
+	check(sim.wave == 1 and not is_inf(sim.next_wave) and sim.enemies.size() == 2, "explicit spawn restarts a running then silenced stream")
+	sim.dawn()
+	check(sim.wave == 0 and is_inf(sim.next_wave), "phase exit resets the director")
+	var old_ring_min: float = SimNightSpawns.TOPUP_MIN
+	var old_ring_max: float = SimNightSpawns.TOPUP_MAX
+	SimNightSpawns.TOPUP_MIN = 10.0 * GameSim.T
+	SimNightSpawns.TOPUP_MAX = 12.0 * GameSim.T
+	prepare(sim, 1)
+	sim.elapsed = sim.night_first_wave_delay
+	sim.tick_waves()
+	var first_distance: float = Vector2(sim.enemies[0].pos).distance_to(GameSim.DOOR_POS[sim.enemies[0].door]) / GameSim.T
+	check(first_distance >= 24.99 and first_distance <= 35.01, "first birth uses the outer ring even when a top-up is due")
+	SimNightSpawns.TOPUP_MIN = old_ring_min
+	SimNightSpawns.TOPUP_MAX = old_ring_max
+	var old_floor: int = SimNightSpawns.EN_ROUTE_FLOOR
+	var old_ramp: float = SimNightSpawns.STREAM_RAMP
+	SimNightSpawns.EN_ROUTE_FLOOR = 0
+	SimNightSpawns.STREAM_RAMP = 3.0
+	prepare(sim, 5)
+	sim.regular_quota = 100
+	for step in range(1200):
+		sim.elapsed = step * 0.05
+		sim.tick_waves()
+	check(sim.night_spawned >= 2, "stream produces births before the clock jump")
+	sim.elapsed += 30.0
+	var birth_count: int = sim.night_spawned
+	sim.tick_waves()
+	check(sim.night_spawned - birth_count <= 1, "clock jump produces at most one birth on the first tick")
+	var last_birth: float = sim.carry
+	var valid_gaps: bool = true
+	var later_births: int = 0
+	for step in range(200):
+		sim.elapsed += 0.05
+		birth_count = sim.night_spawned
+		var previous_birth: float = last_birth
+		sim.tick_waves()
+		if sim.night_spawned > birth_count:
+			later_births += 1
+			var start: float = sim.next_wave
+			var length: float = sim.wave_spawn_ends_at - start
+			var progress: float = clampf((previous_birth - start) / length, 0.0, 1.0)
+			var fraction: float = (progress + progress * progress) / 2.0
+			var gap_index: int = clampi(maxi(birth_count - 1, floori(fraction * (sim.regular_quota - 1))), 0, sim.regular_quota - 2)
+			var expected_gap: float = SimNightSpawns.birth_time(gap_index + 1, sim.regular_quota, start, length, 3.0) - SimNightSpawns.birth_time(gap_index, sim.regular_quota, start, length, 3.0)
+			valid_gaps = valid_gaps and sim.elapsed - previous_birth >= expected_gap - 0.051
+			last_birth = sim.elapsed
+	check(valid_gaps and later_births > 0, "births after a clock jump respect the current schedule gap")
+	prepare(sim, 5)
+	sim.regular_quota = 100
+	sim.elapsed = sim.night_first_wave_delay
+	sim.tick_waves()
+	for step in range(1, 1200):
+		sim.elapsed += 0.25
+		sim.tick_waves()
+	check(sim.enemies.size() <= sim.night_enemy_limit, "alive cap limits the stream")
+	var held_count: int = sim.enemies.size()
+	sim.elapsed += 15.0
+	sim.tick_waves()
+	var en_route_enemy = sim.enemies[0]
+	sim.enemies = [en_route_enemy]
+	var before: int = sim.night_spawned
+	for step in range(40):
+		sim.elapsed += 0.25
+		sim.tick_waves()
+	var fastest: float = SimNightSpawns.birth_time(sim.regular_quota - 1, sim.regular_quota, 0, sim.wave_spawn_ends_at - sim.next_wave, SimNightSpawns.STREAM_RAMP) - SimNightSpawns.birth_time(sim.regular_quota - 2, sim.regular_quota, 0, sim.wave_spawn_ends_at - sim.next_wave, SimNightSpawns.STREAM_RAMP)
+	check(held_count > 0 and sim.night_spawned - before <= ceili(10.0 / maxf(fastest, SimNightSpawns.MIN_SPACING)) + 1, "cap stall does not release a burst")
+	SimNightSpawns.EN_ROUTE_FLOOR = old_floor
+	SimNightSpawns.STREAM_RAMP = old_ramp
+	prepare(sim, 2)
+	sim.boss_spawned = false
+	sim.spawn_boss()
+	sim.spawn_wave()
+	sim.tick_pending_night_spawn()
+	var born_before: int = sim.night_spawned
+	for step in range(1, 21):
+		sim.elapsed = step * SimNightSpawns.MIN_SPACING
+		sim.enemies = sim.enemies.filter(func(e): return e.type == GameSim.BOSS)
+		sim.tick_pending_night_spawn()
+	check(sim.night_spawned - born_before <= 1, "a living boss thins regular births")
+	for crew in range(1, 4):
+		var doors = GameSim.new()
+		for id in range(crew): doors.add_player(id + 1, "Test", id % 3)
+		doors.start_match()
+		doors.k = 3
+		doors.dawn()
+		check(doors.active.size() == mini(3, int(SimNightSpawns.MAX_ACTIVE_DOORS[crew - 1])), "door count follows crew setting")
+	var cameras = GameSim.new()
+	for id in range(4): cameras.add_player(id + 1, "Camera", id % 3)
+	cameras.start_match()
+	prepare(cameras, 1)
+	cameras.active = [0]
+	for id in range(4):
+		cameras.players[id + 1].pos = Vector2(GameSim.DOOR_POS[0]) + Vector2((-12 if id % 2 == 0 else 12), (-10 if id < 2 else 10)) * GameSim.T
+	var saved_topup_min: float = SimNightSpawns.TOPUP_MIN
+	var saved_topup_max: float = SimNightSpawns.TOPUP_MAX
+	SimNightSpawns.TOPUP_MIN = 18.0 * GameSim.T
+	SimNightSpawns.TOPUP_MAX = 18.0 * GameSim.T
+	cameras.elapsed = cameras.night_first_wave_delay
+	cameras.tick_waves()
+	if not cameras.enemies.is_empty(): cameras.enemies[0].pos = GameSim.DOOR_POS[0]
+	cameras.elapsed += SimNightSpawns.MIN_SPACING + 0.1
+	cameras.tick_waves()
+	check(cameras.enemies.size() == 2 and Vector2(cameras.enemies.back().pos).distance_to(GameSim.DOOR_POS[0]) >= 24.99 * GameSim.T, "camera-blocked top-up falls back to the outer ring")
+	SimNightSpawns.TOPUP_MIN = saved_topup_min
+	SimNightSpawns.TOPUP_MAX = saved_topup_max
+	prepare(sim, 3)
+	var old_weights = SimNightSpawns.TYPE_WEIGHTS
+	SimNightSpawns.TYPE_WEIGHTS = [PackedFloat64Array([1, 1, 0, 1, 1]), PackedFloat64Array([0, 0, 0, 0, 0]), PackedFloat64Array([0, 0, 1, 0, 0])]
+	sim.elapsed = sim.night_first_wave_delay
+	sim.tick_waves()
+	check(not sim.enemies.is_empty() and sim.enemies[0].type == GameSim.WRECKER, "type weights control unlocked births")
+	check(SimNightSpawns.weighted_type(2, 3, 1.0) == GameSim.WRECKER, "weight selection keeps a positive unlocked type at the upper endpoint")
+	SimNightSpawns.TYPE_WEIGHTS = [PackedFloat64Array([0, 0, 0, 0, 0]), PackedFloat64Array([0, 0, 0, 0, 0]), PackedFloat64Array([1, 1, 1, 1, 1])]
+	prepare(sim, 1)
+	sim.elapsed = sim.night_first_wave_delay
+	sim.tick_waves()
+	check(sim.enemies.is_empty(), "locked Wreckers cannot spawn even with positive weight")
+	SimNightSpawns.TYPE_WEIGHTS = old_weights
+	var old_door_limits = SimNightSpawns.MAX_ACTIVE_DOORS
+	SimNightSpawns.MAX_ACTIVE_DOORS = PackedInt32Array([0, 0, 0, 0, 0])
+	sim.dawn()
+	check(sim.active.size() == 1, "door setting cannot leave a night without an attacked door")
+	SimNightSpawns.MAX_ACTIVE_DOORS = old_door_limits
+	prepare(sim, 1)
+	sim.active = [0, 1]
+	var saved_solids = sim.world.static_solids
+	sim.world.static_solids = [[Vector2(GameSim.DOOR_POS[0]), 36.0 * GameSim.T, true]]
+	sim.world.rebuild([], [])
+	sim.elapsed = sim.night_first_wave_delay
+	sim.tick_waves()
+	var blocked_ordinal: int = sim.wave_spawn_ordinal
+	check(sim.enemies.is_empty() and blocked_ordinal == 1, "a blocked ring defers the birth and rotates doors")
+	sim.world.static_solids = saved_solids
+	sim.world.rebuild(sim.nodes, sim.towers)
+	sim.tick_waves()
+	check(not sim.enemies.is_empty() and sim.enemies.back().door == 1, "the deferred birth retries at the next door")
 	prepare(sim, 1)
 	sim.elapsed = 500.0
 	sim.tick_waves()
-	check(int(sim.wave) == 1 and sim.enemies.size() == 1 and float(sim.next_wave) > 500, "a large clock jump never catches up missed waves in a burst")
+	check(int(sim.wave) == 1 and sim.enemies.size() == 1 and sim.next_enemy_spawn_at > sim.elapsed, "a large clock jump never catches up births in a burst")
 	sim.tick_waves()
 	check(sim.enemies.size() == 1, "repeated calls at the same time do not spawn twice")
 	sim.dawn()
@@ -102,6 +287,7 @@ func run() -> void:
 	sim.elapsed = 60.0
 	sim.tick_waves()
 	sim.end(false, "Test")
+	check(sim.wave == 0 and is_inf(sim.next_wave), "end resets director state")
 	sim.phase = "night"
 	sim.t = 100
 	sim.next_wave = INF
@@ -112,6 +298,7 @@ func run() -> void:
 	sim.elapsed = 60.0
 	sim.tick_waves()
 	sim.to_lobby()
+	check(sim.wave == 0 and is_inf(sim.next_wave), "lobby resets director state")
 	sim.phase = "night"
 	sim.t = 100
 	sim.next_wave = INF
@@ -125,6 +312,12 @@ func run() -> void:
 	sim.elapsed = 66.0
 	sim.tick_waves()
 	check(sim.enemies.size() == 1, "no final burst at the night deadline")
+	for night in [1, 5]:
+		var gap: float = contact_gap(sim, night)
+		check(gap <= 10.0, "night %d contact gap stays within 10 seconds (%.2f)" % [night, gap])
+	sim = GameSim.new()
+	for id in range(1, 4): sim.add_player(id, "Test", id - 1)
+	sim.start_match()
 	# The night's quota: the HUD count, and dawn once every enemy of it is dead.
 	prepare(sim, 1)
 	sim.phase = "night"

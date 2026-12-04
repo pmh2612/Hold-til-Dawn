@@ -25,10 +25,7 @@ static func tick_waves(sim: GameSim) -> void:
 	if sim.phase != "night" or float(sim.t) <= 0:
 		SimNightSpawns.reset_night_spawns(sim)
 		return
-	if float(sim.elapsed) >= float(sim.next_wave):
-		sim.wave = int(sim.wave) + 1
-		# Schedule from now; a long frame must never replay missed waves in a burst.
-		sim.next_wave = float(sim.elapsed) + sim.night_wave_interval
+	if sim.wave == 0 and float(sim.elapsed) >= float(sim.next_wave):
 		spawn_wave(sim)
 	if sim.boss_night and not sim.boss_spawned and float(sim.elapsed) >= sim.boss_at:
 		spawn_boss(sim)
@@ -480,18 +477,19 @@ const NIGHT_SPAWN_MIN: float = 25.0 * T
 const NIGHT_SPAWN_MAX: float = 35.0 * T
 const NIGHT_SPAWN_TRIES: int = 48
 
-static func night_spawn_position(sim: GameSim, door: int, type: int) -> Vector2:
+static func night_spawn_position(sim: GameSim, door: int, type: int, min_distance: float = NIGHT_SPAWN_MIN, max_distance: float = NIGHT_SPAWN_MAX, off_camera: bool = false) -> Vector2:
 	var centre: Vector2 = GameSim.DOOR_POS[door]
 	var radius: float = (1.1 if type == BOSS else 0.625 if type == WRECKER else 0.5) * T
 	var angle: float = sim.rng.randf_range(0.0, TAU)
 	for i in NIGHT_SPAWN_TRIES:
 		# Uniform area within the annulus, with a bounded search across all directions.
-		var distance: float = NIGHT_SPAWN_MAX if type == BOSS else sqrt(sim.rng.randf_range(NIGHT_SPAWN_MIN * NIGHT_SPAWN_MIN, NIGHT_SPAWN_MAX * NIGHT_SPAWN_MAX))
+		var distance: float = max_distance if type == BOSS else sqrt(sim.rng.randf_range(min_distance * min_distance, max_distance * max_distance))
 		var at: Vector2 = centre + Vector2.from_angle(angle + i * 2.399963) * distance
 		if not IslandMap.on_land(at, radius + 4.0) or SimWorld.inside_base(at, radius): continue
 		if WorldCave.is_cave_interior(sim.world, at) or WorldWeatherStation.is_weather_interior(sim.world, at): continue
 		if Vector2(sim.world.resolve_fast(at, radius)).distance_squared_to(at) > 0.01: continue
 		if sim.players.values().any(func(p): return p.state == 0 and Vector2(p.pos).distance_squared_to(at) < pow(1.5 * T, 2)): continue
+		if off_camera and sim.players.values().any(func(p): return p.state == 0 and absf(p.pos.x - at.x) < SimRoamers.VIEW_HALF.x + 2 * T and absf(p.pos.y - at.y) < SimRoamers.VIEW_HALF.y + 2 * T): continue
 		if sim.enemies.any(func(e): return e.hp > 0 and Vector2(e.pos).distance_squared_to(at) < pow(float(e.r) + radius + 4.0, 2)): continue
 		return at
 	return Vector2.INF

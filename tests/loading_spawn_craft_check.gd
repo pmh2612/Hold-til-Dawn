@@ -97,7 +97,7 @@ func _ready() -> void:
 		var before: int = sim.enemies.size()
 		SimNightSpawns.tick_pending_night_spawn(sim)
 		bounded = bounded and sim.enemies.size() - before <= 1
-	check(bounded and not sim.enemies.is_empty() and sim.enemies.all(func(e): return Vector2(e.pos).distance_to(GameSim.DOOR_POS[e.door]) >= 25.0 * GameSim.T and Vector2(e.pos).distance_to(GameSim.DOOR_POS[e.door]) <= 35.0 * GameSim.T), "real night waves use the ring and never catch up with a multi-spawn burst")
+	check(bounded and not sim.enemies.is_empty() and sim.enemies.all(func(e): var d: float = Vector2(e.pos).distance_to(GameSim.DOOR_POS[e.door]); return (d >= 25.0 * GameSim.T and d <= 35.0 * GameSim.T) or (d >= SimNightSpawns.TOPUP_MIN and d <= SimNightSpawns.TOPUP_MAX)), "real night waves use the ring and never catch up with a multi-spawn burst")
 	game.back_to_menu("")
 	var directory := DirectoryStub.new()
 	game.directory = directory

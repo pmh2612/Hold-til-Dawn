@@ -511,14 +511,18 @@ func check_mechanics() -> void:
 	s.night()
 	s.next_wave = INF
 	s.spawn_wave()
+	var bounded = true
 	for spawn_step in range(100):
 		s.elapsed = spawn_step * 0.5
+		var before_spawn: int = s.enemies.size()
 		s.tick_waves()
+		bounded = bounded and s.enemies.size() - before_spawn <= 1
+	self.check(bounded, "at most one night birth per tick")
 	var in_ring = func(e):
 		var distance: float = Vector2(e.pos).distance_to(GameSim.DOOR_POS[e.door]) / GameSim.T
-		return distance >= 24.99 and distance <= 35.01
+		return (distance >= 24.99 and distance <= 35.01) or (distance >= SimNightSpawns.TOPUP_MIN / GameSim.T - 0.01 and distance <= SimNightSpawns.TOPUP_MAX / GameSim.T + 0.01)
 	self.check(not s.enemies.is_empty(), "night wave spawns enemies")
-	self.check(s.enemies.all(in_ring), "night spawns stay in the 25-35 tile ring around their assigned door")
+	self.check(s.enemies.all(in_ring), "night spawns stay in an outer or top-up ring around their assigned door")
 	self.check(s.enemies.all(func(e): return IslandMap.on_land(e.pos) and not SimWorld.inside_base(e.pos)), "night ring spawns remain on land and outside the base")
 	s.nodes = kept_nodes
 	# island map (src/world/IslandMap.cs): most wood, stone and herbs round the three clusters in the safe zone,
@@ -560,30 +564,15 @@ func check_mechanics() -> void:
 	self.check(absf(slow.pos.distance_to(origin) - 64.0) < 0.01, "night-1 Grunt travels 2 tiles per second")
 	s.enemies.clear()
 	s.night()
-	s.elapsed = 19.99
+	s.elapsed = s.night_first_wave_delay - 0.01
 	s.tick_waves()
-	self.check(s.wave == 0 and s.enemies.is_empty(), "no first-night wave before 20 seconds")
-	s.elapsed = 20.0
+	self.check(s.wave == 0 and s.enemies.is_empty(), "no birth before first delay")
+	s.elapsed = s.night_first_wave_delay
 	s.tick_waves()
-	self.check(s.wave == 1 and not s.enemies.is_empty(), "first-night wave begins with one enemy at 20 seconds")
-	s.elapsed = 79.99
-	s.tick_waves()
-	self.check(s.wave == 1, "first-night waves wait 60 seconds")
-	s.elapsed = 80.0
-	s.tick_waves()
-	self.check(s.wave == 2, "second first-night wave arrives at 80 seconds")
-	s.k = 5
-	s.radio_built = true  # isolate final-night spawn timing from expedition preparation
-	s.enemies.clear()
-	s.night()
-	s.elapsed = 30.0
-	s.tick_waves()
-	s.elapsed = 59.99
-	s.tick_waves()
-	self.check(s.wave == 1, "final-night waves wait 30 seconds")
-	s.elapsed = 60.0
-	s.tick_waves()
-	self.check(s.wave == 2, "final-night second wave arrives at 60 seconds")
+	self.check(s.wave == 1 and s.enemies.size() == 1, "stream starts at first delay")
+	var early_gap: float = SimNightSpawns.birth_time(1, 100, 0, 300, 3.0) - SimNightSpawns.birth_time(0, 100, 0, 300, 3.0)
+	var late_gap: float = SimNightSpawns.birth_time(99, 100, 0, 300, 3.0) - SimNightSpawns.birth_time(98, 100, 0, 300, 3.0)
+	self.check(late_gap < early_gap, "stream birth gaps shrink through the night")
 	# Towers (AGT-12, MEC-11, MEC-28, BAL-28)
 	s = self.new_match()
 	# Isolate tower rules from randomly placed line-of-sight blockers.

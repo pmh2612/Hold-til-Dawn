@@ -41,7 +41,7 @@ static func dawn(sim: GameSim) -> void:
 		var door = idx[j]
 		idx[j] = idx[i]
 		idx[i] = door
-	sim.active = idx.slice(0, mini(3, sim.k))
+	sim.active = idx.slice(0, maxi(1, mini(mini(3, sim.k), int(SimNightSpawns.MAX_ACTIVE_DOORS[clampi(sim.players.size(), 1, 5) - 1]))))
 	sim.active.sort()
 	sim.shown_unlock = sim.unlock
 	# Phase, doors and recipe unlocks already have persistent HUD indicators.
