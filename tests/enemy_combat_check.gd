@@ -31,6 +31,7 @@ func _ready() -> void:
 	check_spitter()
 	check_safety()
 	check_structure_damage()
+	check_sealed_breach_recovery()
 	check_real_tick_cadence()
 	check_hunting()
 	check_nearest_structures()
@@ -179,6 +180,32 @@ func check_structure_damage() -> void:
 	sim.doors[0] = GameSim.DOOR_HP
 	step(2.0)
 	check(is_equal_approx(GameSim.DOOR_HP - float(sim.doors[0]), 32.0), "Wrecker deals double structure damage (16 per hit every 1.25s) using the same door/player AI path as Grunt")
+
+func check_sealed_breach_recovery() -> void:
+	var e = reset(GameSim.GRUNT)
+	sim.players[1].state = 2
+	var active_before: Array = sim.active.duplicate()
+	sim.active = [0, 1, 2]
+	e.door = 1
+	e.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 2 * GameSim.T
+	e.spd = 2 * GameSim.T
+	sim.doors[1] = 0.0
+	sim.broken[1] = true
+	step(0.05)
+	check(e.state == 3 and not SimWorld.inside_base(e.pos), "A grunt outside targets the generator when its door breaks")
+	sim.doors[1] = SimTacticalItems.field_door_cap(sim, 1)
+	step(0.05)
+	check(e.state == 0 and e.door == 0, "A grunt outside a sealed base returns to the nearest active door")
+	var door_hp: float = sim.doors[0]
+	step(3.0)
+	check(sim.doors[0] < door_hp, "A grunt attacks its door after the last breach is repaired")
+	e = reset(GameSim.GRUNT)
+	sim.players[1].state = 2
+	e.state = 3
+	e.pos = Vector2.ZERO
+	step(0.05)
+	check(e.state == 3 and sim.base_hp < GameSim.BASE_HP, "A grunt inside a sealed base keeps attacking the generator")
+	sim.active = active_before
 
 func check_real_tick_cadence() -> void:
 	# The player's immunity runs at 60 Hz while enemies run at 20 Hz. A cooldown must not waste

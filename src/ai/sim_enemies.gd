@@ -196,6 +196,9 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 				continue
 		if (e.state == 0 or e.state == 2) and sim.doors[e.door] <= 0:
 			e.state = 3
+		elif e.state == 3 and not SimPhases.any_breach(sim) and not SimWorld.inside_base(e.pos):
+			e.state = 0
+			e.door = nearest_active_door(sim, e.pos)
 		var door_pos: Vector2 = Vector2(GameSim.DOOR_POS[e.door])
 		# anywhere along the door gap
 		var near_door: bool = e.pos.distance_to(door_pos) <= e.r + T

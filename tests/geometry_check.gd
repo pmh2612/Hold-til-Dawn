@@ -127,7 +127,10 @@ func run_checks() -> void:
 	self.check(p.activity == "gather" and s.snapshot().ps[1][22] == "gather", "gather animation state is authoritative and included in snapshots")
 	p.inter = false
 	s.tick(0.1)
-	self.check(p.activity == "idle", "releasing interaction stops the activity animation")
+	self.check(p.activity == "gather", "gather animation continues after interaction is released")
+	p.pos += Vector2(4, 0)
+	s.tick(0.1)
+	self.check(p.activity == "idle", "moving stops the activity animation")
 	s = self.fixture()
 	s.world.static_solids = [[Vector2(500, 0), 24.0, true]]
 	s.world.rebuild([], [])

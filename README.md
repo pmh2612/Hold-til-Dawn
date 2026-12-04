@@ -255,7 +255,7 @@ River mouths use cached vertex-colour strips: banks taper away at the shore, the
 
 ## Local gameplay update on demo1
 
-The managed online implementation and server pin follow GitHub demo1 (`4ba8865`, server `88a0761`). `python3 tools/prepare_multiplayer.py` applies the bundled content-version marker (`island-7`) to that server; it does not replace its networking implementation. Build client and server from the same gameplay revision.
+The managed online implementation and server pin follow GitHub demo1 (`4ba8865`, server `88a0761`). `python3 tools/prepare_multiplayer.py` applies the bundled content-version marker (`island-8`) to that server; it does not replace its networking implementation. Build client and server from the same gameplay revision.
 
 - Solo starts in the crew lobby with no automatic bots; four teammate slots let you choose Empty, Scout, Healer or Engineer.
 - Animated loading covers island preparation and creating/joining rooms. Party health and Locator Radio use compact HUD panels; tower costs use material icons.

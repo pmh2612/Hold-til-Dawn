@@ -39,7 +39,7 @@ func capture(file: String) -> void:
 	picture.save_png("res://.tmp/" + file + ".png")
 
 func _ready() -> void:
-	# Exercise the real action/snapshot channel, native LineEdit, GUI buttons and Main input gate.
+	# Exercise local delivery, native LineEdit, GUI buttons and Main input gating.
 	game = Main.new()
 	add_child(game)
 	game.set_process(false)
@@ -242,6 +242,7 @@ func _ready() -> void:
 	for i in range(85):
 		allow_send()
 		s.action(1, "chat", "history %d" % i)
+	check(s.chat.pending.size() == SimChat.HISTORY_LIMIT and s.chat.pending[0].text == "history 5", "undrained chat keeps only the latest eighty messages")
 	refresh()
 	check(s.chat.messages.size() == 80 and chat.history.size() == 80 and chat.history[0].text == "history 5", "server and client retain only the last eighty messages in order")
 	chat.open_chat()
@@ -250,7 +251,7 @@ func _ready() -> void:
 	check(not chat.log_view.get_parsed_text().contains("history 79") and chat.log_view.get_parsed_text().contains("history 84"), "closed chat shows only the last four messages")
 	check(game.gameplay_hud.keyboard_help.action_for("Enter")[0] == "Chat" and game.gameplay_hud.keyboard_help.action_for("Z")[0] == "Quick chat", "H keyboard guide includes both new chat shortcuts")
 	var previous_id: int = s.chat.sequence
-	s.chat.clear()
+	s.start_match()
 	refresh()
 	check(chat.history.is_empty() and not chat.visible, "cleared match history disappears from the HUD")
 	s.action(1, "chat", "new match")

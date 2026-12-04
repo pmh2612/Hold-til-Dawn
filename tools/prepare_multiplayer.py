@@ -16,7 +16,7 @@ def main():
     elif git(SERVER, "apply", "--reverse", "--check", str(PATCH), capture_output=True).returncode != 0:
         raise RuntimeError("Preserve server changes before applying the gameplay compatibility marker.")
     (SERVER / ".gdignore").write_text("# Node service files are not Godot resources.\n", encoding="utf-8")
-    print("Upstream server ready for gameplay content island-7; online behavior unchanged.")
+    print("Upstream server ready for gameplay content island-8; online behavior unchanged.")
 
 if __name__ == "__main__":
     main()

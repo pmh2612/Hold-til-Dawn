@@ -112,15 +112,16 @@ func _process(delta: float) -> void:
 		shown_rows = null
 		row_nodes.clear()
 		return
-	var win: bool = bool(r[0])
-	var neutral: bool = main.result_without_winner()
+	var outcome: String = Sound.result_outcome(main.snap.get("result"))
+	var win: bool = outcome == "win"
+	var neutral: bool = outcome == ""
 	cause_text = Cs.s(r[1]) if neutral else short_cause(win, Cs.s(r[1]))
 	night_num = int(r[2])
 	if not active:
 		active = true
 		elapsed = 0.0
 		win_state = win
-		stats_shown_at = INTRO_DURATION
+		stats_shown_at = 0.0 if neutral else INTRO_DURATION
 		_init_particles(win)
 		_style_box(win)
 		%Title.text = "MATCH ENDED" if neutral else ("VICTORY" if win else "DEFEAT")

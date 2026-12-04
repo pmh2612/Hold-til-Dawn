@@ -356,6 +356,8 @@ static func tick_players(sim: GameSim, dt) -> void:
 			continue
 		tick_entry(sim, p, dt)
 		tick_craft(sim, p, dt)
+		if p.inside and not SimWorld.inside_base(p.pos):
+			p.inside = false
 		if p.inside:
 			p.revive_p = 0.0
 			p.gathering = false
@@ -632,7 +634,7 @@ static func tick_gather(sim: GameSim, p, dt: float) -> void:
 	p.gather_acc += 0.35 * dt
 	if p.gather_acc >= 1.0:
 		p.gather_acc = 0.0
-		nd.amount -= 1
+		sim.set_node_amount(nd, int(nd.amount) - 1)
 		SimInventory.add_to_player(p.inv, GameSim.RES[nd.type], 1)
 		if nd.amount <= 0 or SimInventory.room(sim, p, GameSim.RES[nd.type]) <= 0:
 			if nd.amount > 0:
