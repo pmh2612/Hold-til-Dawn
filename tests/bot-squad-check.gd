@@ -115,6 +115,7 @@ func _check_prepare_and_chest_failures() -> void:
 	squad.run(sim, engineer, 0.05)
 	_check(not squad.jobs.has(engineer.id) and squad.metrics.get("stalled", 0) == 2, "A stuck repair kit gathering trip fails after eight seconds")
 	var scout: Dictionary = sim.players[1]
+	scout.bot = true
 	scout.inv = SimInventory.empty_slots(GameSim.INV_SLOTS)
 	for i in scout.inv.size():
 		scout.inv[i] = ["wood", SimInventory.stack_of("wood")]
@@ -133,6 +134,25 @@ func _check_prepare_and_chest_failures() -> void:
 	squad._visited.erase(chest.landmark)
 	squad._trip(sim, scout, trip, 0.05)
 	_check(not squad._visited.has(chest.landmark), "A chest stays unvisited when no inventory slot can take its radio part")
+
+	engineer.inv = SimInventory.empty_slots(GameSim.INV_SLOTS)
+	engineer.pos = chest.pos
+	engineer.open_chest = -1
+	for landmark in IslandMap.landmarks:
+		if landmark.id != chest.landmark:
+			squad._visited[landmark.id] = true
+	squad._seen[chest.id] = true
+	var revisit: Dictionary = squad._expedition(sim, engineer)
+	_check(not revisit.is_empty() and revisit.chest == chest.id, "A bot selects an opened chest containing a radio part")
+	if not revisit.is_empty() and revisit.chest == chest.id:
+		_check(squad._valid(sim, engineer, revisit), "A radio part retrieval remains a valid expedition")
+		squad._trip(sim, engineer, revisit, 0.05)
+		if engineer.inter:
+			sim.try_loot_chest(engineer)
+		squad._trip(sim, engineer, revisit, 0.05)
+		_check(sim.count(engineer, GameSim.COMPONENT_IDS[0]) == 1 and squad._visited.has(chest.landmark), "A bot with room retrieves the radio part left by a full bag")
+		_check(sim.count(engineer, "chest_key") == 0, "Retrieving from an opened chest does not require a key")
+		_check(not squad._can_unlock(sim, engineer, chest), "An opened chest without a radio part is not a retrieval target")
 
 
 func _initialize() -> void:

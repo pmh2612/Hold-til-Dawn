@@ -606,7 +606,7 @@ func _human_at_radio(sim) -> bool:
 
 func _can_unlock(sim, bot, chest) -> bool:
 	if chest.opened:
-		return false
+		return chest.slots.any(func(slot): return slot != null and slot[0] in GameSim.COMPONENT_IDS)
 	if chest.unlocker != null:
 		return chest.unlocker == bot.id
 	return not sim.players.values().any(func(p): return not p.bot and p.inter and sim.in_chest_reach(p, chest) and sim.count(p, "chest_key") > 0)
@@ -634,7 +634,7 @@ func _expedition(sim, p) -> Dictionary:
 		if already_opened or _blocked.has([p.id, _job_key({"kind": "expedition", "target": landmark.id})]):
 			continue
 		var prep := 0.0
-		if sim.count(p, "chest_key") == 0:
+		if (chest_id < 0 or not sim.chest_by_id(chest_id).opened) and sim.count(p, "chest_key") == 0:
 			prep = _travel(sim, p, BENCH) + GameSim.CRAFT_TIME + 7.0 * (
 				maxi(0, 2 - sim.count(p, "wood")) + maxi(0, 2 - sim.count(p, "stone")))
 		var return_seconds: float = pos.length() * 1.5 / sim.player_speed(p)
@@ -856,7 +856,8 @@ func _trip(sim, p, job: Dictionary, dt: float) -> bool:
 			job.returning = true
 			return true
 		job.erase("unlock_committed")
-	if sim.count(p, "chest_key") == 0:
+	var target_chest = sim.chest_by_id(job.get("chest", -1))
+	if (target_chest == null or not target_chest.opened) and sim.count(p, "chest_key") == 0:
 		for resource in ["wood", "stone"]:
 			if sim.craft_have(p, resource) < GameSim.RECIPES[CHEST_KEY][1][resource]:
 				return _material(sim, p, job, resource, dt)
@@ -874,6 +875,8 @@ func _trip(sim, p, job: Dictionary, dt: float) -> bool:
 				return _finish_job(p, job, "expedition_reassigned")
 			job.chest = c.id
 			if sim.in_chest_reach(p, c):
+				if c.opened:
+					job.unlock_committed = true
 				p.inter = true
 				return true
 			return _go(sim, p, job, c.pos, dt)
