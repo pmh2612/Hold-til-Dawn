@@ -1,5 +1,7 @@
 class_name ExplorationChestCheck
 extends Node
+const PLAYER_RADIUS: float = 0.3 * GameSim.T
+const CHEST_SWEEP_SEEDS: int = 1024
 var checks: int = 0
 
 func check(pass_: bool, label) -> void:
@@ -16,12 +18,53 @@ func _ready() -> void:
 	get_tree().quit(1 if Cs.failures else 0)
 	# catch (Exception E) dropped
 
+func check_seed_sweep(sim: GameSim) -> void:
+	var started := Time.get_ticks_msec()
+	var w: WorldGeometry = sim.world
+	var walls: Array = SimWorld.outside_navigation_walls
+	var grid: AStarGrid2D = w.get_navigation_grid(PLAYER_RADIUS, walls).grid
+	var start := WorldGeometry.open_cell_fast(grid, Vector2(400, 0))
+	var reachable := {start: true}
+	var cells: Array[Vector2i] = [start]
+	var cursor := 0
+	while cursor < cells.size():
+		var cell := cells[cursor]
+		cursor += 1
+		for direction in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+			var next: Vector2i = cell + direction
+			if reachable.has(next) or not grid.is_in_boundsv(next) or grid.is_point_solid(next):
+				continue
+			if w.navigation_segment_clear(Vector2(cell) * GameSim.T, Vector2(next) * GameSim.T, PLAYER_RADIUS, walls, Vector2.INF):
+				reachable[next] = true
+				cells.append(next)
+	var failures_before := Cs.failures
+	for seed_ in range(CHEST_SWEEP_SEEDS):
+		sim.rng.seed = seed_
+		sim.place_supplies()
+		if sim.exploration_chests.size() != 20:
+			Cs.fail("Seed %d: expected twenty chests" % seed_)
+			return
+		for c in sim.exploration_chests:
+			if c.pos == Vector2.ZERO:
+				Cs.fail("Seed %d: chest %d is at (0, 0)" % [seed_, c.id])
+				break
+			var cell := WorldGeometry.open_cell_fast(grid, c.pos)
+			if not reachable.has(cell) or not IslandMap.on_land(c.pos, 32) \
+					or not w.navigation_segment_clear(Vector2(cell) * GameSim.T, c.pos, PLAYER_RADIUS, walls, Vector2.INF):
+				Cs.fail("Seed %d: chest %d at %s is unreachable" % [seed_, c.id, c.pos])
+				break
+		if Cs.failures != failures_before:
+			print("CHEST SEED SWEEP: stopped at seed %d after %d ms" % [seed_, Time.get_ticks_msec() - started])
+			return
+	check(Cs.failures == failures_before, "%d seeds: every chest is reachable and away from (0, 0) in %d ms" % [CHEST_SWEEP_SEEDS, Time.get_ticks_msec() - started])
+
 func run() -> void:
 	var s = GameSim.new()
 	s.add_player(1, "Scout", 0)
 	s.add_player(2, "Engineer", 2)
 	s.add_player(-1, "Bot helper", 1)
 	s.start_match(37)
+	check_seed_sweep(s)
 	var w = s.world
 	var seen = {}
 	var amounts = {}

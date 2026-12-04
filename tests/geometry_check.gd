@@ -49,10 +49,36 @@ func check_prediction(full: WorldGeometry) -> void:
 		and predicted.resolve_fast(tower_pos, radius).distance_to(clear) > 0.01,
 		"prediction instances have independent dynamic colliders")
 
+func check_walkable_navigation_gap() -> void:
+	var sim := GameSim.new()
+	sim.add_player(1, "Engineer", 2)
+	sim.start_match(37)
+	var w: WorldGeometry = sim.world
+	var walls: Array = SimWorld.outside_navigation_walls
+	var radius: float = 0.3 * GameSim.T
+	var start := Vector2i(-80, 52)
+	var gap := Vector2(-80, 51) * GameSim.T
+	var end := Vector2i(-79, 51)
+	var from := Vector2(start) * GameSim.T
+	var to := Vector2(end) * GameSim.T
+	check(w.move_body_fast(from, gap, radius, walls).is_equal_approx(gap)
+		and w.move_body_fast(gap, to, radius, walls).is_equal_approx(to)
+		and w.navigation_segment_clear(from, gap, radius, walls, Vector2.INF)
+		and w.navigation_segment_clear(gap, to, radius, walls, Vector2.INF),
+		"player body can walk both legs of the narrow gap")
+	var day_walls: Array = SimWorld.wall_rects(SimWorld.door_mask(sim))
+	w.prebuild_navigation([[radius, walls], [radius, day_walls]])
+	var builds := w.navigation_grid_builds
+	var grid: AStarGrid2D = w.get_navigation_grid(radius, walls).grid
+	w.get_navigation_grid(radius, day_walls)
+	check(builds >= 2 and w.navigation_grid_builds == builds, "prebuilt navigation grids serve their first queries from cache")
+	check(not grid.get_id_path(start, end).is_empty(), "navigation routes through the walkable gap")
+
 func run_checks() -> void:
 	var first = WorldGeometry.new()
 	var second = WorldGeometry.new()
 	self.check_prediction(first)
+	check_walkable_navigation_gap()
 	self.check(first.deco == second.deco and first.solids == second.solids, "server and renderer build identical scenery/colliders")
 	self.check(first.harvest_sites.any(func(s): return s.pos == Vector2(960, 320)), "Godot map scene supplies a harvestable hand-placed rock")
 	self.check(first.harvest_sites.any(func(s): return s.pos == Vector2(960, 320) and s.radius == 18), "Inspector collider radius is preserved for the harvestable rock")

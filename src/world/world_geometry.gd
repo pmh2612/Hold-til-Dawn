@@ -693,6 +693,11 @@ func invalidate_fast_navigation() -> void:
 		pass
 	fast_grids.clear()
 
+# Warm the selected [radius, walls] keys before the simulation starts ticking.
+func prebuild_navigation(requests: Array) -> void:
+	for request in requests:
+		get_navigation_grid(request[0], request[1])
+
 func get_navigation_grid(radius: float, walls) -> Variant:
 	var cached = fast_grids.get([radius, walls], null)
 	if fast_grids.has([radius, walls]):
@@ -716,16 +721,21 @@ func get_navigation_grid(radius: float, walls) -> Variant:
 	# Fill contiguous sea spans; no interop call for every ocean cell.
 	for span in sea:
 		grid.fill_solid_region(span)
+	var padding_cells := {}
 	for _it1 in solid_t:
 		var centre = _it1[0]
 		var solid_radius = _it1[1]
-		var reach: float = solid_radius + radius + 1
-		var lo = Vector2i(((centre - Vector2.ONE * reach) / 32).floor())
-		var hi = Vector2i(((centre + Vector2.ONE * reach) / 32).ceil())
+		var reach: float = solid_radius + radius
+		var padded: float = reach + 1.0
+		var lo = Vector2i(((centre - Vector2.ONE * padded) / 32).floor())
+		var hi = Vector2i(((centre + Vector2.ONE * padded) / 32).ceil())
 		for y in range(maxi(-NAV_REACH, lo.y), mini(NAV_REACH, hi.y) + 1):
 			for x in range(maxi(-NAV_REACH, lo.x), mini(NAV_REACH, hi.x) + 1):
-				if (Vector2(x, y) * 32).distance_squared_to(centre) < reach * reach:
+				var distance := (Vector2(x, y) * 32).distance_squared_to(centre)
+				if distance < reach * reach:
 					grid.set_point_solid(Vector2i(x, y))
+				elif distance < padded * padded:
+					padding_cells[Vector2i(x, y)] = true
 	for wall in walls:
 		var box: Rect2 = wall.grow(radius + 1)
 		var lo = Vector2i((box.position / 32).floor())
@@ -734,6 +744,16 @@ func get_navigation_grid(radius: float, walls) -> Variant:
 			for x in range(maxi(-NAV_REACH, lo.x), mini(NAV_REACH, hi.x) + 1):
 				if box.has_point(Vector2(x, y) * 32):
 					grid.set_point_solid(Vector2i(x, y))
+	# Reopen padding-only cells when they connect walkable edges. A clear centre alone
+	# can still leave an edge cutting through a collider, especially beside a large rock.
+	var candidates: Array[Vector2i] = []
+	for cell in padding_cells:
+		if not grid.is_point_solid(cell):
+			grid.set_point_solid(cell)
+			candidates.append(cell)
+	for cell in candidates:
+		if navigation_cell_edges_clear(grid, cell, radius, walls):
+			grid.set_point_solid(cell, false)
 	# Keep open doorway centrelines passable on the 32 px grid whenever the actual gap fits this body radius.
 	if walls.size() > 1 and radius < GameSim.DOOR_GAP - 1.0:
 		for i in range(3):
@@ -754,6 +774,29 @@ func get_navigation_grid(radius: float, walls) -> Variant:
 	fast_grids[[radius, walls]] = result
 	navigation_grid_builds += 1
 	return result
+
+func navigation_cell_edges_clear(grid: AStarGrid2D, cell: Vector2i, radius: float, walls: Array) -> bool:
+	var origin := Vector2(cell) * 32
+	var neighbours: Array[Vector2i] = []
+	for offset in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+		var next: Vector2i = cell + offset
+		if grid.is_in_boundsv(next) and not grid.is_point_solid(next):
+			if not navigation_segment_clear(origin, Vector2(next) * 32, radius, walls, Vector2.INF):
+				return false
+			neighbours.append(offset)
+	for horizontal in [Vector2i.LEFT, Vector2i.RIGHT]:
+		for vertical in [Vector2i.UP, Vector2i.DOWN]:
+			if not neighbours.has(horizontal) or not neighbours.has(vertical):
+				continue
+			var diagonal: Vector2i = cell + horizontal + vertical
+			if grid.is_point_solid(diagonal):
+				continue
+			if not navigation_segment_clear(origin, Vector2(diagonal) * 32, radius, walls, Vector2.INF):
+				return false
+			# Opening this corner also enables the diagonal between its other two neighbours.
+			if not navigation_segment_clear(Vector2(cell + horizontal) * 32, Vector2(cell + vertical) * 32, radius, walls, Vector2.INF):
+				return false
+	return neighbours.size() >= 2
 
 func waypoint_fast(from: Vector2, to: Vector2, radius: float, walls) -> Vector2:
 	# The destination may be a resource/tower centre, as in the original Waypoint.

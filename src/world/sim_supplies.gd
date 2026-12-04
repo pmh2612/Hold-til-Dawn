@@ -78,6 +78,15 @@ static func clear_supplies(sim: GameSim) -> void:
 static func place_supplies(sim: GameSim) -> void:
 	clear_supplies(sim)
 	cache_chest_scenery(sim)
+	# Earlier chests can exhaust a region's legal spots. Retry the whole layout with the same RNG stream.
+	for attempt in range(16):
+		if try_place_chests(sim):
+			assign_radio_parts(sim, sim.rng)
+			return
+		sim.exploration_chests.clear()
+	Cs.fail("No accessible exploration chest layout after 16 attempts")
+
+static func try_place_chests(sim: GameSim) -> bool:
 	var random = sim.rng
 	var places = Array(IslandMap.landmarks).duplicate()
 	Cs.remove_all(places, func(l): return l.id <= 4)
@@ -119,6 +128,8 @@ static func place_supplies(sim: GameSim) -> void:
 		else:
 			var region: int = regions[i - 10] if i < 19 else least_populated_region(sim, regions)
 			c.pos = scattered_chest_spot(sim, random, region)
+		if not c.pos.is_finite():
+			return false
 		SimInventory.add_to(c.slots, "wood", random.randi_range(4, 10))
 		SimInventory.add_to(c.slots, "stone", random.randi_range(3, 8))
 		SimInventory.add_to(c.slots, "herb", random.randi_range(2, 5))
@@ -127,7 +138,7 @@ static func place_supplies(sim: GameSim) -> void:
 		if i < 10 or random.randf() < 0.35:
 			SimInventory.add_to(c.slots, support[i % support.size()], 1)
 		sim.exploration_chests.append(c)
-	assign_radio_parts(sim, random)
+	return true
 
 # Weighted random selection of 3 distinct chests for the radio parts:
 # strongly favours wide separation across 3 distinct island regions, keeps nearby pairs rare,
@@ -277,10 +288,7 @@ static func scattered_chest_spot(sim: GameSim, random, region: int) -> Vector2:
 					return at
 				if not coastal_fallback.is_finite():
 					coastal_fallback = at
-	if coastal_fallback.is_finite():
-		return coastal_fallback
-	Cs.fail("No accessible scattered chest spot in region %d" % region)
-	return Vector2.ZERO
+	return coastal_fallback
 
 static func chest_spot(sim: GameSim, l, angle: float) -> Vector2:
 	var w = sim.world
@@ -298,8 +306,7 @@ static func chest_spot(sim: GameSim, l, angle: float) -> Vector2:
 				if chest_region(at) == chest_region(centre) and chest_spot_free(sim, at, scenery):
 					return at
 			ring += 0.75
-	Cs.fail("No accessible chest spot at landmark %s" % [l.id])
-	return Vector2.ZERO
+	return Vector2.INF
 
 static func chest_spot_free(sim: GameSim, at: Vector2, scenery) -> bool:
 	# Reject cheap distance / water checks before scanning the full artwork and resource caches.
