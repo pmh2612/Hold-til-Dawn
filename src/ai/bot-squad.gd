@@ -606,7 +606,7 @@ func _human_at_radio(sim) -> bool:
 
 func _can_unlock(sim, bot, chest) -> bool:
 	if chest.opened:
-		return chest.slots.any(func(slot): return slot != null and slot[0] in GameSim.COMPONENT_IDS)
+		return chest.slots.any(func(slot): return slot != null and slot[0] in GameSim.COMPONENT_IDS and Bots._find_inv_slot_for(bot, slot[0], true) >= 0)
 	if chest.unlocker != null:
 		return chest.unlocker == bot.id
 	return not sim.players.values().any(func(p): return not p.bot and p.inter and sim.in_chest_reach(p, chest) and sim.count(p, "chest_key") > 0)
@@ -835,6 +835,7 @@ func _trip(sim, p, job: Dictionary, dt: float) -> bool:
 		job.returning = true
 		return true
 	if p.unlock_chest >= 0:
+		job.unlock_started = true
 		job.unlock_committed = true
 		p.inter = true
 		return true
@@ -852,10 +853,12 @@ func _trip(sim, p, job: Dictionary, dt: float) -> bool:
 							_count("radio_parts_looted")
 			if not open.slots.any(func(slot): return slot != null and slot[0] in GameSim.COMPONENT_IDS):
 				_visited[job.target] = true
-			_count("chests_opened")
+			if job.get("unlock_started", false):
+				_count("chests_opened")
 			job.returning = true
 			return true
 		job.erase("unlock_committed")
+		job.erase("unlock_started")
 	var target_chest = sim.chest_by_id(job.get("chest", -1))
 	if (target_chest == null or not target_chest.opened) and sim.count(p, "chest_key") == 0:
 		for resource in ["wood", "stone"]:

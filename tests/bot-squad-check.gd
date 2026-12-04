@@ -142,6 +142,12 @@ func _check_prepare_and_chest_failures() -> void:
 		if landmark.id != chest.landmark:
 			squad._visited[landmark.id] = true
 	squad._seen[chest.id] = true
+	_check(Bots._find_inv_slot_for(scout, GameSim.COMPONENT_IDS[0], true) == -1, "The full bag has no destination for the radio part")
+	_check(not squad._can_unlock(sim, scout, chest), "A full bag cannot retrieve an opened chest radio part")
+	var full_bag_trip: Dictionary = squad._expedition(sim, scout)
+	_check(full_bag_trip.is_empty() or full_bag_trip.chest != chest.id, "A full bag does not target an opened chest radio part")
+	_check(squad._can_unlock(sim, engineer, chest), "A bot with room can retrieve an opened chest radio part")
+	var opened_before: int = squad.metrics.get("chests_opened", 0)
 	var revisit: Dictionary = squad._expedition(sim, engineer)
 	_check(not revisit.is_empty() and revisit.chest == chest.id, "A bot selects an opened chest containing a radio part")
 	if not revisit.is_empty() and revisit.chest == chest.id:
@@ -152,6 +158,7 @@ func _check_prepare_and_chest_failures() -> void:
 		squad._trip(sim, engineer, revisit, 0.05)
 		_check(sim.count(engineer, GameSim.COMPONENT_IDS[0]) == 1 and squad._visited.has(chest.landmark), "A bot with room retrieves the radio part left by a full bag")
 		_check(sim.count(engineer, "chest_key") == 0, "Retrieving from an opened chest does not require a key")
+		_check(squad.metrics.get("chests_opened", 0) == opened_before, "Revisiting an opened chest does not count as another opening")
 		_check(not squad._can_unlock(sim, engineer, chest), "An opened chest without a radio part is not a retrieval target")
 
 
