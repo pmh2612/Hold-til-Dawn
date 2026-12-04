@@ -586,6 +586,7 @@ func start_match(replay_seed: Variant = null) -> String:
 	SimPhases.dawn(self)
 	world.rebuild(nodes, towers, built_walls)
 	SimSupplies.place_supplies(self)
+	world.prebuild_navigation([[0.3 * T, SimWorld.wall_rects(SimWorld.door_mask(self))], [0.5 * T, SimWorld.outside_navigation_walls], [0.625 * T, SimWorld.outside_navigation_walls], [1.1 * T, SimWorld.outside_navigation_walls]])
 	return ""
 
 func tick(dt) -> void:

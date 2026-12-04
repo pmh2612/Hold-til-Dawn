@@ -229,6 +229,14 @@ static func titanium_spot_valid(sim: GameSim, p: Vector2, site: int = -1, centre
 		return false
 	if geometry.in_expedition_aisle(p) or geometry.in_compound_passage(p) or geometry.in_lookout_passage(p) or IslandMap.in_bridge_approach(p, T):
 		return false
+	var reach: float = Harvestables.radius({"type": 3}) + 0.3 * T
+	for id in geometry.compound_gates:
+		var gate: Vector2 = geometry.compound_gates[id]
+		var floor_: Rect2 = geometry.compounds[id]
+		var column: float = roundf(floor_.get_center().x / T) * T
+		if p.distance_to(Geometry2D.get_closest_point_to_segment(p, gate, gate + Vector2(0, 1.5 * T))) <= reach \
+				or (Cs.has_point(floor_.grow(48), p) and absf(p.x - column) < reach + 1.0):
+			return false
 	if site in [5, 7]:
 		var soil = Cs.first_or_default(WorldGeometry.landmark_soils, func(s): return s.id == site)
 		if WorldLandmarkDetails.soil_coverage(soil, p - centre) < 0.95:

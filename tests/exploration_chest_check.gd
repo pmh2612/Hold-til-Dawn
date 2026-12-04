@@ -62,13 +62,21 @@ func check_seed_sweep(sim: GameSim) -> void:
 func check_match_seeds(world: WorldGeometry) -> void:
 	var sim := GameSim.new(world)
 	sim.add_player(1, "Engineer", 2)
-	for seed_ in [67, 346, 422, 515, 1040, 0]:
-		if seed_ == 0:
-			sim.add_player(2, "Scout", 0)
+	for seed_ in [67, 346, 422, 515, 1040]:
 		var failures_before := Cs.failures
 		var error := sim.start_match(seed_)
 		if check_chest_positions(sim, reachable_cells(sim.world), "Match seed %d" % seed_):
 			check(error.is_empty() and failures_before == Cs.failures, "match seed %d generates reachable chests without errors" % seed_)
+	# Seed 0 was the historic two-player failure: both roles must join before the match starts.
+	var duo := GameSim.new(world)
+	duo.add_player(1, "Engineer", 2)
+	duo.add_player(2, "Scout", 0)
+	check(duo.players.size() == 2 and duo.players.has(1) and duo.players.has(2), "the Engineer and the Scout both join the two-player seed 0 match")
+	var failures_before := Cs.failures
+	var error := duo.start_match(0)
+	check(duo.players.size() == 2, "the two-player seed 0 match keeps both players")
+	if check_chest_positions(duo, reachable_cells(duo.world), "Match seed 0"):
+		check(error.is_empty() and failures_before == Cs.failures, "two-player match seed 0 generates reachable chests without errors")
 
 func run() -> void:
 	var s = GameSim.new()

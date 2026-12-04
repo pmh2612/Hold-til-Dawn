@@ -15,6 +15,13 @@ func check_layout() -> void:
 	if s.seed_at_start != 42:
 		Cs.fail("Match did not use the requested layout seed")
 	var w = s.world
+	# The first bot and enemy route plans must find their navigation grids already built by start_match.
+	var builds: int = w.navigation_grid_builds
+	var searches: int = w.navigation_path_searches
+	for query in [[Vector2(-400, 80), Vector2(400, 80), 0.3 * GameSim.T, false], [Vector2(-400, 0), Vector2(400, 0), 0.5 * GameSim.T, true], [Vector2(-400, 0), Vector2(400, 0), 0.625 * GameSim.T, true], [Vector2(-400, 0), Vector2(400, 0), 1.1 * GameSim.T, true]]:
+		s.navigate(query[0], query[1], query[2], query[3])
+	if w.navigation_grid_builds != builds or w.navigation_path_searches <= searches:
+		Cs.fail("The first bot and enemy path queries after start_match built %s new navigation grids" % [w.navigation_grid_builds - builds])
 	for b in range(IslandMap.bridges.size()):
 		var c: Vector2 = IslandMap.bridges[b][1]
 		for radius in [9.6, 16.0, 35.0]:
@@ -127,23 +134,7 @@ func check_layout() -> void:
 			Cs.fail("Resources block expedition passage %s at %s" % [id, Cs.s(p / 32)])
 			return
 	for id in [6, 13]:
-		var gate: Vector2 = w.compound_gates[id]
-		var goal: Vector2 = w.lm_at[id] + Vector2(0, -35)
-		var p: Vector2 = gate + Vector2(0, 48)
-		var i: int = 0
-		while i < 200 and p.distance_to(goal) > 2:
-			p = Vector2(s.move_actor(p, p.move_toward(goal, 3), 9.6))
-			i += 1
-		if p.distance_to(goal) > 3:
-			Cs.fail("Resources obstruct compound %s entrance at %s" % [id, Cs.s(p / 32)])
-			return
-		goal = gate + Vector2(0, 48)
-		i = 0
-		while i < 200 and p.distance_to(goal) > 2:
-			p = Vector2(s.move_actor(p, p.move_toward(goal, 3), 9.6))
-			i += 1
-		if p.distance_to(goal) > 3:
-			Cs.fail("Resources obstruct compound %s exit" % [id])
+		if not walk_compound_gate(s, id):
 			return
 	print("COMPOUND RESOURCE ACCESS ALL OK: both enclosed compounds can be entered and exited with all resources present")
 	for id in [12, 17]:
@@ -165,6 +156,69 @@ func check_layout() -> void:
 			Cs.fail("Resources block lookout %s exit" % [id])
 			return
 	print("LOOKOUT RESOURCE ACCESS ALL OK: both observation decks remain accessible with all resources present")
+	# The gate sweep shares this world and rebuilds its colliders, so it stays after every walk above.
+	for seed_ in [3, 4, 5, 42]:
+		var solo = GameSim.new(w)
+		solo.add_player(1, "Engineer", 2)
+		solo.start_match(seed_)
+		check_titanium_count(solo, seed_, 1)
+		for id in [6, 13]:
+			if not walk_compound_gate(solo, id):
+				return
+	print("SOLO COMPOUND GATES OK: seeds 3, 4, 5 and 42 keep both compound gates clear for a single Engineer")
+	for seed_ in [20, 22, 41, 73]:
+		for team in range(1, 6):
+			var sim = GameSim.new(w)
+			sim.add_player(1, "Engineer", 2)
+			for j in range(2, team + 1):
+				sim.add_player(j, "Scout", 0)
+			sim.start_match(seed_)
+			check_titanium_count(sim, seed_, team)
+			for id in [6, 13]:
+				if not compound_interior_routed(sim, id):
+					Cs.fail("Compound %s interior is sealed off the navigation grid on seed %s with %s players" % [id, seed_, team])
+					return
+	print("COMPOUND INTERIORS OK: seeds 20, 22, 41 and 73 keep every enclosed compound routable at every team size")
 	print("EXPEDITION RESOURCE ACCESS ALL OK: titanium follows rebuilt scenes and every passage remains clear with all resources present")
 	print("RESOURCE LAYOUT ALL OK")
 	# catch (Exception E) dropped
+
+func walk_compound_gate(sim, id) -> bool:
+	var gate: Vector2 = sim.world.compound_gates[id]
+	var goal: Vector2 = sim.world.lm_at[id] + Vector2(0, -35)
+	var p: Vector2 = gate + Vector2(0, 48)
+	var i: int = 0
+	while i < 200 and p.distance_to(goal) > 2:
+		p = Vector2(sim.move_actor(p, p.move_toward(goal, 3), 9.6))
+		i += 1
+	if p.distance_to(goal) > 3:
+		Cs.fail("Resources obstruct compound %s entrance at %s" % [id, Cs.s(p / 32)])
+		return false
+	goal = gate + Vector2(0, 48)
+	i = 0
+	while i < 200 and p.distance_to(goal) > 2:
+		p = Vector2(sim.move_actor(p, p.move_toward(goal, 3), 9.6))
+		i += 1
+	if p.distance_to(goal) > 3:
+		Cs.fail("Resources obstruct compound %s exit" % [id])
+		return false
+	return true
+
+func compound_interior_routed(sim, id) -> bool:
+	# The grid the bots plan on: the bot body radius against the day door-mask walls.
+	var w: WorldGeometry = sim.world
+	var radius: float = 0.3 * GameSim.T
+	var walls: Array = SimWorld.wall_rects(SimWorld.door_mask(sim))
+	var grid: AStarGrid2D = w.get_navigation_grid(radius, walls).grid
+	var inside: Vector2i = WorldGeometry.open_cell_fast(grid, w.lm_at[id])
+	if not Cs.has_point(w.compounds[id].grow(-24), Vector2(inside) * 32):
+		Cs.fail("Compound %s interior centre is buried under navigation obstacles" % id)
+		return false
+	var outside: Vector2i = WorldGeometry.open_cell_fast(grid, w.compound_gates[id] + Vector2(0, 96))
+	return grid.get_id_path(outside, inside).size() > 0
+
+func check_titanium_count(sim, seed_: int, team: int) -> void:
+	var count: int = sim.nodes.filter(func(n): return int(n.type) == 3).size()
+	var expected: int = 19 + (8 + 8 * team) * GameSim.NODE_MUL
+	if count != expected:
+		Cs.fail("Titanium count %s instead of %s on seed %s with %s players" % [count, expected, seed_, team])
