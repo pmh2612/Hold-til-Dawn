@@ -80,7 +80,8 @@ func _ready() -> void:
 
 
 # Plays one match and returns {"lines": [BALANCE_NIGHT..., BALANCE_MATCH], "boss_seen": bool,
-# "nights": [the night dictionaries], "match": the match dictionary}.
+# "nights": [the night dictionaries], "match": the match dictionary, "boss_switch": null, or
+# whether the boss switch held on every step of a boss night played without a boss}.
 static func run_match(opts: Dictionary) -> Dictionary:
 	var seed: int = int(opts.seed)
 	var crew: int = int(opts.crew)
@@ -108,6 +109,9 @@ static func run_match(opts: Dictionary) -> Dictionary:
 	var meter: NightMeter = null
 	var night_reached: int = 0
 	var boss_seen := false
+	# null when no boss night was played without a boss; otherwise whether the boss switch held on
+	# every step of the night from the one it fired on
+	var boss_switch: Variant = null
 	var steps: int = 0
 	while sim.phase != "result" and steps < MAX_STEPS:
 		# the meter only covers whole night steps, so the step that turns dusk into night is not observed
@@ -117,7 +121,6 @@ static func run_match(opts: Dictionary) -> Dictionary:
 		steps += 1
 		if sim.phase == "night":
 			night_reached = maxi(night_reached, int(sim.k))
-		if sim.phase == "night":
 			for e in sim.enemies:
 				if e.type == GameSim.BOSS:
 					boss_seen = true
@@ -131,6 +134,9 @@ static func run_match(opts: Dictionary) -> Dictionary:
 				sim.boss_down_tonight = true
 		if was_night and meter != null:
 			meter.observe(sim, prev, radius)
+		if meter != null and no_boss and (meter.night == 2 or meter.night == 4):
+			var holds: bool = boss_switch_holds(sim)
+			boss_switch = holds if boss_switch == null else bool(boss_switch) and holds
 		if meter != null and sim.phase != "night" or meter != null and meter.night == 5 and sim.t <= 0:
 			var survived: bool = sim.base_hp > 0 and not SimPhases.team_wiped(sim)
 			if no_boss and (meter.night == 2 or meter.night == 4) and survived:
@@ -145,7 +151,12 @@ static func run_match(opts: Dictionary) -> Dictionary:
 	for n in nights:
 		lines.append("BALANCE_NIGHT " + JSON.stringify(n))
 	lines.append("BALANCE_MATCH " + JSON.stringify(match))
-	return {"lines": lines, "nights": nights, "match": match, "boss_seen": boss_seen}
+	return {"lines": lines, "nights": nights, "match": match, "boss_seen": boss_seen, "boss_switch": boss_switch}
+
+
+# Whether the simulation still runs the night as one that has no boss left to wait for.
+static func boss_switch_holds(sim: GameSim) -> bool:
+	return sim.night_quota == sim.regular_quota and sim.boss_spawned and sim.boss_down_tonight
 
 
 static func _before(sim: GameSim) -> Dictionary:

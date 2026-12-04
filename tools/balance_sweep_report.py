@@ -23,7 +23,7 @@ FULL_RUNS = 30
 REFERENCE_NIGHTS = [(1, 3, night, True, True) for night in range(1, 6)]
 CREW_NIGHTS = [1, 3, 5]
 OTHER_CREWS = [1, 2, 4]
-FULL_CELL = (1, 3, False, True)
+FULL_CELL = (1, 3, True, False)
 
 
 def median(values):

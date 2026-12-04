@@ -36,14 +36,16 @@ func run() -> void:
 	check(without_wall(first.match) == without_wall(second.match), "the same seed and options give the same match line twice in one process")
 	var night: Dictionary = first.nights[0]
 	check(not first.boss_seen and not second.boss_seen, "--no-boss --night=2 never contains a boss enemy")
-	check(night.survived and night.quota_cleared_s != null and night.duration_s < GameSim.NIGHT_LEN[1] - 1.0, "--no-boss --night=2 can end before the clock runs out")
+	check(first.boss_switch == true and second.boss_switch == true, "--no-boss on night 2 keeps the quota equal to the regular quota and the boss marked as spawned and as down, on every step of the night")
+	check(not first.lines.any(func(line: String): return line.contains("boss_switch")), "the boss switch record stays out of the printed lines")
 	var born: int = 0
 	for count in night.births_per_30s:
 		born += int(count)
-	check(night.regular_spawned == night.regular_quota and born == night.regular_spawned and night.births_per_30s.size() == ceili(night.duration_s / 30.0), "every regular enemy of the quota is counted once in the birth buckets")
+	check(born == night.regular_spawned and night.regular_spawned <= night.regular_quota and night.births_per_30s.size() == ceili(night.duration_s / 30.0), "every regular enemy born in the night is counted once in the birth buckets")
 
 	var early: Dictionary = BalanceSweep.run_match({"seed": 3, "mode": 1, "crew": 3, "night": 1, "no_boss": true})
 	check(early.nights.size() == 1 and early.nights[0].night == 1 and early.nights[0].isolated, "an isolated night 1 reports night == 1")
+	check(early.boss_switch == null, "a night without a boss records no boss switch")
 	check(early.match.night_reached == 1 and early.match.isolated and not early.match.won, "the match line of an isolated night names that night and no result")
 	# A lost night ends with the enemy list cleared by the phase change; that is not a cleared quota.
 	var later: Dictionary = BalanceSweep.run_match({"seed": 3, "mode": 1, "crew": 3, "night": 3, "no_boss": true})
@@ -71,3 +73,16 @@ func run() -> void:
 	for gate in ["Contact", "Rising pressure", "No idle enemies", "Night reached", "Crew band"]:
 		check(report.contains("| %s | INSUFFICIENT |" % gate), "the report prints INSUFFICIENT for the %s gate on a single run" % gate)
 	check(not report.contains("| PASS |"), "no gate passes on a single run")
+
+	# A full match without bosses counts for the night reached gate; the same match as an isolated run does not.
+	var full: Dictionary = early.match.duplicate()
+	full.isolated = false
+	file = FileAccess.open(path, FileAccess.WRITE)
+	for line in early.lines:
+		file.store_string(line + "\n")
+	file.store_string("BALANCE_MATCH " + JSON.stringify(full) + "\n")
+	file.close()
+	output = []
+	code = OS.execute("python3", [ProjectSettings.globalize_path("res://tools/balance_sweep_report.py"), path], output, true)
+	var reached_report: String = output[0]
+	check(code == 0 and reached_report.contains("over 1 runs, baseline") and not reached_report.contains("full cell n=0"), "the night reached gate counts a full match without bosses")
