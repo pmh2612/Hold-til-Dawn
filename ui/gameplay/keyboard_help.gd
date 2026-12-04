@@ -15,7 +15,7 @@ const MENU = Color("9DAFE4")
 # Rebindable actions by action id: [name, colour, title, detail]. "{action_id}" takes the current key and
 # "{move}" the four move keys; fill() is applied when a key is looked up. Keys that cannot be rebound stay in FIXED.
 const ACTIONS = {
-	&"chat": ["Chat", MENU, "TEAM CHAT", "{chat}: open / send & close\n{move}: move | Esc: cancel"],
+	&"chat": ["Chat", MENU, "TEAM CHAT", "{chat}: open | Enter: send & close\n{move}: move | Esc: cancel"],
 	&"quick_chat": ["Quick chat", MENU, "QUICK CHAT", "{quick_chat}: open / close\n1-8 / click: send"],
 	&"bag": ["Bag", MENU, "BAG / STORAGE", "Bag / nearby chest.\nDrag outside: drop item."],
 	&"bandage": ["Bandage", SUPPORT, "BANDAGE", "+30 HP"],
@@ -48,7 +48,7 @@ func _init(host: Main) -> void:
 	# [cap, width in units, physical key]
 	var functions: Array = [["Esc", 1, KEY_ESCAPE], ["", 0.5]]
 	for i in range(1, 13):
-		functions.append(["F%d" % i, 1, KEY_F1 + i])
+		functions.append(["F%d" % i, 1, KEY_F1 + i - 1])
 	add_row(functions, 100)
 	add_row([["`", 1, KEY_QUOTELEFT], ["1", 1, KEY_1], ["2", 1, KEY_2], ["3", 1, KEY_3], ["4", 1, KEY_4], ["5", 1, KEY_5], ["6", 1, KEY_6], ["7", 1, KEY_7], ["8", 1, KEY_8], ["9", 1, KEY_9], ["0", 1, KEY_0], ["-", 1, KEY_MINUS], ["=", 1, KEY_EQUAL], ["Back", 2, KEY_BACKSPACE]], 155)
 	add_row([["Tab", 1.5, KEY_TAB], ["Q", 1, KEY_Q], ["W", 1, KEY_W], ["E", 1, KEY_E], ["R", 1, KEY_R], ["T", 1, KEY_T], ["Y", 1, KEY_Y], ["U", 1, KEY_U], ["I", 1, KEY_I], ["O", 1, KEY_O], ["P", 1, KEY_P], ["[", 1, KEY_BRACKETLEFT], ["]", 1, KEY_BRACKETRIGHT], ["\\", 1.5, KEY_BACKSLASH]], 210)
@@ -115,7 +115,7 @@ func draw_guide(c: Control, viewport: Vector2) -> void:
 	c.draw_rect(Rect2(Vector2.ZERO, SIZE), Main.GOLD, false, 2)
 	main.text(c, Vector2(24, 33), "KEYBOARD & MOUSE", 23, PAPER, 0, -1, true)
 	main.text(c, Vector2(24, 58), "Hover a key for details", 11, MUTED)
-	main.text(c, Vector2(652, 33), "%s / ESC  CLOSE" % KeyBindings.get_current().label(&"help"), 12, Main.GOLD, 2, 184)
+	main.text(c, Vector2(652, 33), "%s / ESC  CLOSE" % KeyBindings.get_current().label(&"help").to_upper(), 12, Main.GOLD, 2, 184)
 	main.text(c, Vector2(652, 58), "Change keys: Esc > Controls", 11, MUTED, 2, 184)
 	var close_r: Rect2 = help_close_button_local()
 	InventoryUi.draw_close_button(c, close_r, close_r.has_point(mouse))

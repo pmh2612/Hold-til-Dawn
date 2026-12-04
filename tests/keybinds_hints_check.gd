@@ -66,6 +66,12 @@ func _ready() -> void:
 	var at_storage: Array = player_row({})
 	check(game.inventory.at_storage_local(at_storage) and hint(at_storage, "day") == "Up: storage", "the storage hint shows the rebound key")
 
+	keys.rebind(&"help", KEY_F5)
+	check(help.action_for("F5")[0] == "Help" and help.action_for("F5")[3] == "F5 / Esc: close", "rebinding help to F5 moves its entry to the F5 cap")
+	check(help.action_for("F4").is_empty() and help.action_for("F6").is_empty() and help.action_for("H").is_empty(), "the neighbouring function keys and the old key stay empty")
+	keys.rebind(&"chat", KEY_J)
+	check(help.action_for("J")[3] == "J: open | Enter: send & close\nInsert A S D: move | Esc: cancel", "chat detail names the bound key and the fixed Enter key")
+
 	# Reset
 	keys.reset_defaults()
 	var restored := true

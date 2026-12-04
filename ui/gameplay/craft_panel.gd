@@ -365,8 +365,8 @@ func draw_radio_panel(c, vs: Vector2, me) -> void:
 		var state_col: Color = Color("7FD38A") if placed else GOLD if have else Color(1, 1, 1, 0.45)
 		main.text(c, card.position + Vector2(0, 124), state_txt, 10, state_col, 1, card.size.x, true)
 	main.text(c, p.position + Vector2(20, 240), "%d / 3 INSTALLED" % [rescue[3].count(1)], 14, GOLD, 0, -1, true)
-	var hint_line: String = "Click part, drag from bag, or press E to insert" if not carried_parts.is_empty() else "Find parts in island chests & bring them here"
-	main.text(c, p.position + Vector2(20, 266), hint_line, 11, GOLD if not carried_parts.is_empty() else Color(1, 1, 1, 0.78))
+	var hint_line: String = "Click part, drag from bag, or press {interact} to insert" if not carried_parts.is_empty() else "Find parts in island chests & bring them here"
+	main.text(c, p.position + Vector2(20, 266), KeyBindings.get_current().fill(hint_line), 11, GOLD if not carried_parts.is_empty() else Color(1, 1, 1, 0.78))
 	main.text(c, p.position + Vector2(20, 290), "Deadline: night 5", 11, Color(1, 1, 1, 0.65))
 	draw_craft_bag(c, vs, me, mouse)
 	var d = craft_detail(p)
