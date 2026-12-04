@@ -84,6 +84,8 @@ func send(sim, id: int, payload: Variant, quick: bool = false) -> bool:
 	pending.append(messages[-1])
 	if messages.size() > HISTORY_LIMIT:
 		messages.pop_front()
+	if pending.size() > HISTORY_LIMIT:
+		pending.pop_front()
 	return true
 
 func take_messages() -> Array:

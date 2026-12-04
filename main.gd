@@ -480,7 +480,10 @@ func c_action(kind: String, arg: Variant) -> void:
 		sim.action(multiplayer.get_remote_sender_id(), kind, arg)
 
 func _send_room_state(peer: int) -> void:
-	s_room_state.rpc_id(peer, sim.room_revision, sim.snapshot_nodes(), sim.chat.messages)
+	s_room_state.rpc_id(peer, _room_state_wire(sim.snapshot_nodes(), sim.chat.messages))
+
+func _room_state_wire(nodes: Array, history: Variant) -> Dictionary:
+	return _pack_snapshot({"revision": sim.room_revision, "nodes": nodes, "history": history})
 
 func _room_peers() -> Array:
 	if not networked():
@@ -495,10 +498,12 @@ func _publish_room_state(peers: Array, local: bool) -> void:
 		var nodes: Array = sim.snapshot_nodes()
 		var history: Variant = sim.chat.messages if sent_room_revision < 0 or sim.phase != "lobby" else null
 		sent_room_revision = sim.room_revision
-		for peer in peers:
-			s_room_state.rpc_id(peer, sent_room_revision, nodes, history)
+		if not peers.is_empty():
+			var wire := _room_state_wire(nodes, history)
+			for peer in peers:
+				s_room_state.rpc_id(peer, wire)
 		if local:
-			s_room_state(sent_room_revision, nodes, history)
+			_apply_room_state(sent_room_revision, nodes, history)
 		changes = PackedInt32Array()
 		if history != null:
 			messages = []
@@ -514,7 +519,12 @@ func _publish_room_state(peers: Array, local: bool) -> void:
 			s_chat_messages(messages)
 
 @rpc("authority", "call_remote", "reliable")
-func s_room_state(revision: int, nodes: Array, history: Variant) -> void:
+func s_room_state(wire: Dictionary) -> void:
+	var data := _unpack_snapshot(wire)
+	if data.get("revision") is int and data.get("nodes") is Array and (data.get("history") == null or data.history is Array):
+		_apply_room_state(data.revision, data.nodes, data.get("history"))
+
+func _apply_room_state(revision: int, nodes: Array, history: Variant) -> void:
 	room_revision = revision
 	room_nodes = nodes
 	harvest_view.node_colliders([])
@@ -540,24 +550,29 @@ func s_chat_messages(messages: Array) -> void:
 
 func _snapshot_wire(d: Dictionary, recipient: int) -> Dictionary:
 	var scoped := GameSim.snapshot_for(d, recipient)
-	if not worker:
-		return scoped
-	var bytes := var_to_bytes(scoped)
+	return _pack_snapshot(scoped) if worker else scoped
+
+func _pack_snapshot(data: Dictionary) -> Dictionary:
+	var bytes := var_to_bytes(data)
 	return {"snapshot": bytes.compress(FileAccess.COMPRESSION_FASTLZ), "size": bytes.size()}
+
+func _unpack_snapshot(wire: Dictionary) -> Dictionary:
+	var payload = wire.get("snapshot")
+	var size = wire.get("size")
+	if not payload is PackedByteArray or not size is int or size <= 0 or size > MAX_SNAPSHOT_BYTES:
+		return {}
+	var bytes: PackedByteArray = payload.decompress(size, FileAccess.COMPRESSION_FASTLZ)
+	if bytes.size() != size:
+		return {}
+	var data = bytes_to_var(bytes)
+	return data if data is Dictionary else {}
 
 @rpc("authority", "call_remote", "unreliable_ordered")
 func s_snap(d: Dictionary) -> void:
 	if my_id == 0 or connection in [Connection.RESERVING, Connection.CONNECTING]:
 		return
 	if d.has("snapshot"):
-		var payload = d.snapshot
-		var size = d.get("size")
-		if not payload is PackedByteArray or not size is int or size <= 0 or size > MAX_SNAPSHOT_BYTES:
-			return
-		var decoded = bytes_to_var(payload.decompress(size, FileAccess.COMPRESSION_FASTLZ))
-		if not decoded is Dictionary:
-			return
-		d = decoded
+		d = _unpack_snapshot(d)
 	# Reliable room state and unreliable snapshots can arrive in either order.
 	if d.get("room_revision", -2) != room_revision:
 		return
@@ -1383,7 +1398,7 @@ func _draw() -> void:
 		if view.has_point(d[0]):
 			items.append([d[0].y, 0, d[1], d[0], d[2], d[3]])
 	node_break.prepare_harvest_feedback()
-	for nd in visible_resources.resource_scene_index.visible(snap.nodes, 1, Rect2(view), true):
+	for nd in visible_resources.resource_scene_index.visible(snap.get("nodes", []), 1, Rect2(view), true):
 		if view.has_point(nd[1]):
 			var hsh = int(absf(nd[1].x * 7.0 + nd[1].y * 13.0))
 			var n = node_break.node_sprite(nd, int(hsh))

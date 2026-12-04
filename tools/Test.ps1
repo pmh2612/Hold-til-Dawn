@@ -34,6 +34,7 @@ try {
     Invoke-Suite 'tests/HarvestCheck.tscn' 'HARVEST ALL OK' 'harvest.log'
     Invoke-Suite 'tests/HarvestAnimCheck.tscn' 'HARVEST ANIM ALL OK' 'harvest-anim.log'
     Invoke-Suite 'tests/SimCheck.tscn' 'ALL OK' 'simulation.log'
+    & { $ErrorActionPreference = 'Continue'; $snapshotLog = Join-Path $logDirectory 'snapshot-size.log'; & $Godot --headless --path $projectPath --log-file $snapshotLog --script 'res://tests/snapshot-size-check.gd' --quit-after 1800 2>&1 | Out-Host; if ($LASTEXITCODE -ne 0 -or (Select-String -LiteralPath $snapshotLog -Pattern 'SCRIPT ERROR|FAIL \(exception\)' -Quiet) -or -not (Select-String -LiteralPath $snapshotLog -SimpleMatch 'Reliable node deltas:' -Quiet)) { throw "Snapshot size check failed. See $snapshotLog" } }
     Invoke-Suite 'tests/NightSpawnCheck.tscn' 'NIGHT SPAWN ALL OK' 'night-spawn.log'
     Invoke-Suite 'tests/TacticalCraftCheck.tscn' 'TACTICAL CRAFT ALL OK' 'tactical-craft.log'
     Invoke-Suite 'tests/SurvivalWorldCheck.tscn' 'SURVIVAL WORLD ALL OK' 'survival-world.log'

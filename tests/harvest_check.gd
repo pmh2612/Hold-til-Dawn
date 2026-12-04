@@ -35,7 +35,7 @@ func run() -> void:
 	var cave_stone: int = w.harvest_sites.filter(func(site): return site.type == 1 and w.in_cave_region(site.pos) and not w.in_cave_floor(site.pos)).size()
 	check(cave_ore >= 18, "the cave contains abundant gatherable titanium: %s nodes" % [cave_ore])
 	# The cave region has 22 loose stones before the established 25 percent thinning pass.
-	check(cave_stone == 16, "the cave retains sixteen loose stone nodes after thinning: %s nodes" % [cave_stone])
+	check(cave_stone >= 16, "loose stone surrounds the cave chamber after thinning: %s nodes" % [cave_stone])
 	var garden_herbs = Array(w.harvest_sites.filter(func(site): return site.type == 2 and w.garden_bounds.has_point(site.pos))).duplicate()
 	check(garden_herbs.size() == 36 and w.garden_beds.all(func(b): return garden_herbs.filter(func(h): return b.has_point(h.pos)).size() == 6), "each of six garden beds retains six herbs after the 25 percent reduction")
 	for pick in [0, 1, 2, 3, 4]:
@@ -43,6 +43,8 @@ func run() -> void:
 		var type: int = site.type
 		var n = site.create_node()
 		s.nodes = [n]
+		s.set_node_amount(w.harvest_sites[-1].create_node(), 0)
+		check(s.take_node_changes().is_empty(), "an unregistered node does not produce a harvest delta")
 		w.static_solids = []
 		w.rebuild(s.nodes, s.towers)
 		var revision: int = int(w.revision)

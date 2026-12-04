@@ -25,6 +25,33 @@ class EscapeClient extends Main:
 	func _ready() -> void:
 		pass
 
+class RoomClient extends Main:
+	var history_in_full := []
+	var node_batches := 0
+	var chat_batches := 0
+	var full_bytes := 0
+	var compressed_bytes := 0
+
+	@rpc("authority", "call_remote", "reliable")
+	func s_room_state(wire: Dictionary) -> void:
+		full_bytes = wire.size if wire.get("size") is int else 0
+		compressed_bytes = wire.snapshot.size() if wire.get("snapshot") is PackedByteArray else 0
+		super.s_room_state(wire)
+
+	func _apply_room_state(revision: int, nodes: Array, history: Variant) -> void:
+		history_in_full.append(history != null)
+		super._apply_room_state(revision, nodes, history)
+
+	@rpc("authority", "call_remote", "reliable")
+	func s_node_changes(changes: PackedInt32Array) -> void:
+		node_batches += 1
+		super.s_node_changes(changes)
+
+	@rpc("authority", "call_remote", "reliable")
+	func s_chat_messages(messages: Array) -> void:
+		chat_batches += 1
+		super.s_chat_messages(messages)
+
 var failures := 0
 
 
@@ -46,6 +73,13 @@ func _run_checks() -> void:
 	_check_match()
 	_check_match_identity()
 	_check_reliable_room_state()
+	var room_fixture := Node.new()
+	root.add_child(room_fixture)
+	await _check_managed_room_delivery(room_fixture)
+	for branch in room_fixture.get_children():
+		get_multiplayer(branch.get_path()).multiplayer_peer.close()
+		set_multiplayer(null, branch.get_path())
+	room_fixture.free()
 	_check_chest_snapshots()
 	_check_timeout_paths()
 	_check_stalled_input()
@@ -720,7 +754,7 @@ func _check_reliable_room_state() -> void:
 	client.headless_session = true
 	client.s_snap(sim.snapshot())
 	check(client.snap.is_empty(), "a gameplay snapshot arriving before reliable room state is ignored")
-	client.s_room_state(sim.room_revision, sim.snapshot_nodes(), sim.chat.messages)
+	client._apply_room_state(sim.room_revision, sim.snapshot_nodes(), sim.chat.messages)
 	client.s_snap(sim.snapshot())
 	var old_snapshot: Dictionary = sim.snapshot()
 	sim.set_node_amount(sim.nodes[0], 0)
@@ -737,19 +771,133 @@ func _check_reliable_room_state() -> void:
 	root.add_child(late)
 	late.my_id = 2
 	late.headless_session = true
-	late.s_room_state(sim.room_revision, sim.snapshot_nodes(), sim.chat.messages)
+	late._apply_room_state(sim.room_revision, sim.snapshot_nodes(), sim.chat.messages)
 	late.s_snap(sim.snapshot())
 	check(late.snap.ph == "lobby" and late.snap.nodes[0][2] == 0 and late.chat_ui.history.size() == 1
 		and late.chat_ui.history[0].text == "Scouted the island",
 		"admission state includes already-depleted nodes and prior chat")
 	sim.start_match(42)
-	late.s_room_state(sim.room_revision, sim.snapshot_nodes(), sim.chat.messages)
+	late._apply_room_state(sim.room_revision, sim.snapshot_nodes(), sim.chat.messages)
 	late.s_snap(old_snapshot)
 	check(late.snap.ph == "lobby", "a snapshot from the prior match cannot use the rematch's room state")
 	late.s_snap(sim.snapshot())
 	check(late.snap.ph == "day" and late.snap.nodes[0][2] > 0 and late.chat_ui.history.is_empty(),
 		"a rematch replaces the depleted resource layout and old chat")
 	late.free()
+
+
+func _room_test_endpoint(fixture: Node, endpoint: Main, peer: ENetMultiplayerPeer) -> void:
+	var branch := Node.new()
+	fixture.add_child(branch)
+	var api := SceneMultiplayer.new()
+	api.server_relay = false
+	set_multiplayer(api, branch.get_path())
+	endpoint.name = "Main"
+	branch.add_child(endpoint)
+	endpoint.hide()
+	endpoint.headless_session = true
+	endpoint.set_process(false)
+	endpoint.set_physics_process(false)
+	api.multiplayer_peer = peer
+
+
+func _wait_for_room_state(condition: Callable, label: String) -> bool:
+	var deadline := Time.get_ticks_msec() + 4000
+	while not condition.call() and Time.get_ticks_msec() < deadline:
+		await create_timer(0.05).timeout
+	var ok: bool = condition.call()
+	check(ok, label)
+	return ok
+
+
+func _admit_room_test_client(fixture: Node, w: Worker, port: int) -> RoomClient:
+	var peer := ENetMultiplayerPeer.new()
+	if peer.create_client("127.0.0.1", port) != OK:
+		check(false, "room delivery client opens its loopback socket")
+		return null
+	var client := RoomClient.new()
+	_room_test_endpoint(fixture, client, peer)
+	if not await _wait_for_room_state(func(): return peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED, "room client connects to worker"):
+		return null
+	client.my_id = peer.get_unique_id()
+	client.connection = Main.Connection.CONNECTING
+	client.proof_sent = true
+	var now := Time.get_ticks_msec()
+	var ticket := w.reserve(_request(client.my_id, not w.creator_admitted), now, WALL)
+	var nonce := Protocol.random_hex(32)
+	var challenge := _challenge(w, client.my_id, ticket.ticketId, nonce, now)
+	client.c_admission_prove.rpc_id(1, _proof(w, client.my_id, ticket, nonce, challenge.challenge))
+	if not await _wait_for_room_state(func(): return client.connection == Main.Connection.ADMITTED and client.room_revision == w.sim.room_revision, "admission sends complete room state before any publication"):
+		return null
+	return client
+
+
+func _publish_managed_room(host: Main, w: Worker, clients: Array, label: String) -> bool:
+	var peers := host._room_peers()
+	host._publish_room_state(peers, false)
+	var data := w.snapshot(Time.get_ticks_msec())
+	return await _wait_for_room_state(func():
+		if clients.all(func(client): return client.snap.get("ph") == data.ph and client.snap.get("match_id") == data.match_id):
+			return true
+		for peer in peers:
+			host.s_snap.rpc_id(peer, host._snapshot_wire(data, peer))
+		return false, label)
+
+
+func _check_managed_room_delivery(fixture: Node) -> void:
+	var server := ENetMultiplayerPeer.new()
+	server.set_bind_ip("127.0.0.1")
+	if server.create_server(0, 2) != OK:
+		check(false, "room delivery worker binds an ephemeral loopback port")
+		return
+	var port := server.host.get_local_port()
+	var w := _worker(ReplaySim.new())
+	var host := Main.new()
+	host.sim = w.sim
+	host.worker = w
+	_room_test_endpoint(fixture, host, server)
+	var client := await _admit_room_test_client(fixture, w, port)
+	if client == null:
+		return
+	check(client.room_nodes.is_empty() and client.chat_ui.history.is_empty() and client.history_in_full == [true], "initial lobby admission sends empty nodes and chat history")
+	if not await _publish_managed_room(host, w, [client], "admitted client accepts the lobby snapshot"):
+		return
+	var now := Time.get_ticks_msec()
+	w.action(client.my_id, "ready", true, now)
+	w.action(client.my_id, "start", 0, now)
+	w.sim.set_node_amount(w.sim.nodes[0], 0)
+	w.action(client.my_id, "chat", "First message", now)
+	if not await _publish_managed_room(host, w, [client], "match snapshots follow full room state"):
+		return
+	check(client.room_nodes[0][2] == 0 and client.chat_ui.history.size() == 1 and client.chat_ui.history[0].text == "First message", "match-start full state includes queued changes")
+	check(client.compressed_bytes > 0 and client.compressed_bytes < client.full_bytes / 2, "match-start full state arrives compressed")
+	print("Managed match-start room state: %d raw bytes, %d FastLZ bytes" % [client.full_bytes, client.compressed_bytes])
+	w.sim.set_node_amount(w.sim.nodes[1], 0)
+	w.sim.chat.elapsed += SimChat.SEND_INTERVAL
+	w.action(client.my_id, "chat", "Second message", now)
+	host._publish_room_state(host._room_peers(), false)
+	if not await _wait_for_room_state(func(): return client.room_nodes[1][2] == 0 and client.chat_ui.history.size() == 2, "reliable updates arrive without a dynamic snapshot"):
+		return
+	check(client.node_batches == 1 and client.chat_batches == 1, "full state discards deltas for changes it already contains")
+	w.sim.end_without_winner("Result")
+	if not await _publish_managed_room(host, w, [client], "client receives the managed result"):
+		return
+	check(client.room_nodes[1][2] == 0 and client.chat_ui.history.size() == 2, "result preserves the last node and chat state")
+	w.update_game(10, Time.get_ticks_msec())
+	if not await _publish_managed_room(host, w, [client], "managed result returns to the lobby"):
+		return
+	check(client.room_nodes.is_empty() and client.chat_ui.history.size() == 2 and client.history_in_full[-1] == false, "lobby transition clears nodes without resending chat")
+	var late := await _admit_room_test_client(fixture, w, port)
+	if late == null:
+		return
+	check(late.room_nodes.is_empty() and late.chat_ui.history == client.chat_ui.history and late.history_in_full == [true], "late lobby admission receives the full prior chat history")
+	_ready_all(w)
+	w.action(client.my_id, "start", 0, Time.get_ticks_msec())
+	if not await _publish_managed_room(host, w, [client, late], "both clients receive the managed rematch"):
+		return
+	check(client.snap.get("match_id") == 2 and late.snap.get("match_id") == 2, "managed rematch publishes a new match ID to both clients")
+	for member in [client, late]:
+		check(not member.room_nodes.is_empty() and member.room_nodes[0][2] > 0 and member.chat_ui.history.is_empty(), "rematch restores resources and clears prior chat for each client")
 
 
 func _check_timeout_paths() -> void:

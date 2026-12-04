@@ -708,8 +708,11 @@ func snapshot_nodes() -> Array:
 func set_node_amount(node: Dictionary, amount: int) -> void:
 	if node.amount == amount:
 		return
+	var index: int = nodes.find(node)
+	if index < 0:
+		return
 	node.amount = amount
-	node_changes[nodes.find(node)] = amount
+	node_changes[index] = amount
 
 func take_node_changes() -> PackedInt32Array:
 	var changes := PackedInt32Array()

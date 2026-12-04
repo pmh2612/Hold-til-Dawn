@@ -242,6 +242,7 @@ func _ready() -> void:
 	for i in range(85):
 		allow_send()
 		s.action(1, "chat", "history %d" % i)
+	check(s.chat.pending.size() == SimChat.HISTORY_LIMIT and s.chat.pending[0].text == "history 5", "undrained chat keeps only the latest eighty messages")
 	refresh()
 	check(s.chat.messages.size() == 80 and chat.history.size() == 80 and chat.history[0].text == "history 5", "server and client retain only the last eighty messages in order")
 	chat.open_chat()

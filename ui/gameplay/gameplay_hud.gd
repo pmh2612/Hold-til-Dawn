@@ -80,7 +80,7 @@ func draw_interaction_hint(c, vs, me, ph) -> void:
 			hint = "G: pick up %s x%d" % [label, int(best_drop[2])] if int(best_drop[2]) > 1 else "G: pick up %s" % [label]
 			drop_hint = true
 	if hint == "" and ph in ["day", "dusk"] and me[5] == 0:
-		for nd in main.snap.nodes:
+		for nd in main.snap.get("nodes", []):
 			if nd[2] > 0 and main.local_pos.distance_to(nd[1]) <= 1.5 * T:
 				gathering_hint = true
 				break
