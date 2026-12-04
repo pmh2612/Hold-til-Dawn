@@ -102,7 +102,7 @@ GODOT_BIN="$(command -v godot)" multiplayer-server/deploy/build-docker.sh hold-t
 multiplayer-server/deploy/docker-local.sh
 ```
 
-The build exports the worker PCK from this checkout, downloads the official Godot 4.7.2 Linux release template and verifies its SHA-512, and tags the image. [`docker-local.sh`](https://github.com/nangsontay/hold-til-dawn-server/blob/main/deploy/docker-local.sh) creates `multiplayer-server/worker.key` if it is absent (the file is gitignored), starts the directory and workers as the separate Compose project `hold-til-dawn-local`, and returns once the directory is healthy. To run another tag, set `HTD_IMAGE=hold-til-dawn:<tag>` before the script.
+The build exports the worker PCK from this checkout, downloads the official Godot 4.7.2 Linux release template and verifies its SHA-512, and tags the image. The directory container stores leases in `/state` and worker user data and logs in its private `/tmp` tmpfs. [`docker-local.sh`](https://github.com/nangsontay/hold-til-dawn-server/blob/main/deploy/docker-local.sh) creates `multiplayer-server/worker.key` if it is absent (the file is gitignored), starts the directory and workers as the separate Compose project `hold-til-dawn-local`, and returns once the directory is healthy. To run another tag, set `HTD_IMAGE=hold-til-dawn:<tag>` before the script.
 
 Check it, connect debug clients as in [Run from source](#run-from-source), and confirm the worker is a release build:
 
@@ -168,7 +168,7 @@ This uses the packaged service and worker PCK with the local Godot binary, not t
 
 1. Create service user and group `htd`; the [directory](https://github.com/nangsontay/hold-til-dawn-server/blob/main/deploy/hold-til-dawn-multiplayer.service) and [worker](https://github.com/nangsontay/hold-til-dawn-server/blob/main/deploy/hold-til-dawn-worker@.service) units run as `htd:htd`. Create `/opt/hold-til-dawn-releases`, `/etc/hold-til-dawn` and `/var/lib/hold-til-dawn/workers`; make the state directory `htd:htd` mode 0700. Copy the complete release to `/opt/hold-til-dawn-releases/<release-id>` and keep releases root-owned. Before first activation, `/opt/hold-til-dawn` must be an **absolute symlink** to a complete release: the activation script requires an existing symlink even on first use.
 
-   The units allow writes to `/var/lib/hold-til-dawn/workers` and their private temporary directories. If `WORKER_STATE_DIR` differs, add that path to `ReadWritePaths` in overrides for both units. Test worker startup, state writes and logging on the host before deploying the hardened units.
+   The directory writes leases under `/var/lib/hold-til-dawn/workers`; each worker uses its private `/tmp` for Godot user data and logs. If `WORKER_STATE_DIR` differs, add that path to `ReadWritePaths` in overrides for both units. Test worker startup, state writes and logging on the host before deploying the hardened units.
 
    For example, after creating the account and copying the bundle:
 
