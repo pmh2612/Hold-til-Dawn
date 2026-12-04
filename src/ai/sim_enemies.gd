@@ -32,7 +32,8 @@ static func tick_waves(sim: GameSim) -> void:
 		spawn_wave(sim)
 	if sim.boss_night and not sim.boss_spawned and float(sim.elapsed) >= sim.boss_at:
 		spawn_boss(sim)
-		return  # keep a regular birth off the boss's creation tick
+		if sim.boss_spawned:
+			return  # keep a regular birth off the boss's creation tick
 	SimNightSpawns.tick_pending_night_spawn(sim)
 	SimNightSpawns.pull_night_forward(sim)
 
@@ -405,7 +406,7 @@ static func tick_tele(sim: GameSim, dt) -> void:
 				var in_: bool = d.length() <= tl.r
 				if in_ and tl.kind == "arc":
 					in_ = absf(angle_difference(float(tl.ang), d.angle())) <= tl.spread / 2
-				if in_ and (tl.get("reaction", "") != "stun" or SimWorld.line_clear(sim, tl.pos, p.pos)):
+				if in_ and (tl.get("reaction", "") not in ["stun", "slam"] and tl.get("fx_style", "") != "phantom" or SimWorld.line_clear(sim, tl.pos, p.pos)):
 					var hp_before: float = p.hp
 					SimPlayers.hurt(sim, p, tl.dmg)
 					if p.hp < hp_before and p.state == 0 and tl.get("reaction", "") in ["slam", "launch_short"]:

@@ -149,6 +149,22 @@ func run() -> void:
 	sim.elapsed = 111.0
 	sim.tick_waves()
 	check(sim.boss_spawned and sim.night_spawned == sim.night_quota, "once the regular enemies are cleared the boss comes early")
+	prepare(sim, 2)
+	sim.active = [0]
+	sim.boss_spawned = false
+	sim.boss_at = 0.0
+	sim.elapsed = 30.0
+	sim.next_wave = 0.0
+	var original_solids = sim.world.static_solids
+	var ring: Array = []
+	for i in range(160):
+		ring.append([Vector2(GameSim.DOOR_POS[0]) + Vector2.from_angle(TAU * i / 160.0) * SimEnemies.NIGHT_SPAWN_MAX, 10.0, true])
+	sim.world.static_solids = ring
+	sim.world.rebuild([], [])
+	sim.tick_waves()
+	check(not sim.boss_spawned and sim.enemies.size() == 1, "Regular enemies spawn while a blocked boss retries")
+	sim.world.static_solids = original_solids
+	sim.world.rebuild([], [])
 	# Regression: Night 2 & Night 4 advance to Day 3 & Day 5 after clearing all enemies when boss spawns mid-night.
 	for boss_night_k in [2, 4]:
 		var bn = GameSim.new()

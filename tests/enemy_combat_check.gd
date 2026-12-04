@@ -30,6 +30,8 @@ func _ready() -> void:
 		check_regular(type)
 	check_spitter()
 	check_safety()
+	check_wall_attacks_and_tower()
+	check_tower_wall()
 	check_structure_damage()
 	check_sealed_breach_recovery()
 	check_real_tick_cadence()
@@ -93,6 +95,61 @@ func step(seconds: float) -> Array:
 		if p.hp < hp:
 			impacts.append([sim.clock, hp - float(p.hp), sim.snapshot().en[0][9]])
 	return impacts
+
+func check_wall_attacks_and_tower() -> void:
+	for kind in [GameSim.JUGGERNAUT, GameSim.PHANTOM]:
+		var e = reset(GameSim.BOSS, kind)
+		var p = sim.players[1]
+		e.pos = Vector2(100, -GameSim.HALF.y - 20)
+		p.pos = Vector2(100, -GameSim.HALF.y + 20)
+		p.inside = true
+		check(not SimWorld.line_clear(sim, e.pos, p.pos), "Base wall blocks the special attack fixture")
+		if kind == GameSim.JUGGERNAUT:
+			SimBosses.start_slam(sim, e)
+		else:
+			p.inside = false
+			e.act = "cloak"
+			SimBosses.tick_cloak(sim, e, 0.0)
+		SimEnemies.tick_tele(sim, 2.0)
+		check(p.hp == 1000, SimBosses.boss_title(kind) + " special cannot hit through a base wall")
+	var e = reset(GameSim.BOSS, GameSim.BURROWER)
+	e.act = "burrow"
+	SimTowers.place_tower(sim, 0, field + Vector2(3 * GameSim.T, 0))
+	var hp: float = e.hp
+	SimTowers.tick_towers(sim, 1.0)
+	check(e.hp == hp and sim.towers[0].target == null, "Towers do not target or damage a burrowed boss")
+	e.act = ""
+	SimTowers.tick_towers(sim, 1.0)
+	check(e.hp < hp, "Towers resume firing after the boss surfaces")
+
+func check_tower_wall() -> void:
+	reset(GameSim.GRUNT)
+	var p = sim.players[1]
+	sim.phase = "day"
+	p.role = 2
+	p.pos = Vector2(100, -GameSim.HALF.y - GameSim.TOWER_R * GameSim.T - 0.1)
+	p.inv = SimInventory.empty_slots(12)
+	sim.set_count(p, "hammer", 1)
+	for item in GameSim.TOWER_COST:
+		sim.set_count(p, item, GameSim.TOWER_COST[item])
+	SimTowers.build_tower(sim, p)
+	SimConstruction.tick_tower_construction(sim, p, SimConstruction.TOWER_BUILD_TIME)
+	p.pos = SimWorld.move_actor(sim, p.pos, p.pos, 0.3 * GameSim.T)
+	check(not SimWorld.inside_base(p.pos) and sim.towers[0] == null, "Building at the north wall cannot push the builder inside")
+	p.pos = field
+	var original_solids = sim.world.static_solids
+	sim.world.static_solids = [[field + Vector2(30, 0), 10.0, true]]
+	sim.world.rebuild([], sim.towers, [])
+	SimTowers.build_tower(sim, p)
+	check(sim.construction.is_empty(), "A tower at the builder's feet rejects overlapping scenery")
+	sim.world.static_solids = []
+	sim.world.rebuild([], sim.towers, [])
+	SimTowers.build_tower(sim, p)
+	SimConstruction.tick_tower_construction(sim, p, SimConstruction.TOWER_BUILD_TIME)
+	check(sim.towers[0] != null, "A tower at the builder's feet can still be built on open ground")
+	sim.world.static_solids = original_solids
+	sim.world.rebuild([], sim.towers, [])
+	sim.phase = "night"
 
 func check_boss(kind: int) -> void:
 	var e = reset(GameSim.BOSS, kind)

@@ -85,7 +85,9 @@ static func build_tower(sim: GameSim, p, at = null) -> void:
 		SimPlayers.note(sim, p, "Out of reach")
 		return
 	# T places it at the Engineer's feet (they stand there already); from the build menu the spot must be free of people too
-	var why = tower_spot_problem(spot, sim.world if at != null else null)
+	var why = tower_spot_problem(spot, sim.world)
+	if why == "" and at == null and SimWorld.obstacle_hit(sim, spot, spot + Vector2.DOWN * (TOWER_R * T + 0.3 * T), 0.3 * T) != INF:
+		why = "Spot blocked"
 	if why == "" and at != null and sim.players.values().any(func(q): return q.pos.distance_to(spot) < 1.1 * T):
 		why = "Spot occupied"
 	if why == "" and sim.towers.any(func(tw): return tw != null and Vector2(tw.pos).distance_to(spot) < 2.0 * TOWER_R * T):
@@ -125,7 +127,7 @@ static func tick_towers(sim: GameSim, dt) -> void:
 		var bd = TOWER_RANGE
 		for e in sim.enemies:
 			var d: float = float(e.pos.distance_to(tw.pos))
-			if e.hp > 0 and d <= bd and SimWorld.line_clear(sim, tw.pos, e.pos, tw.pos):
+			if e.hp > 0 and SimBosses.hittable(sim, e) and d <= bd and SimWorld.line_clear(sim, tw.pos, e.pos, tw.pos):
 				bd = d
 				best = e
 		if best != null:
