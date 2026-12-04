@@ -15,6 +15,31 @@ func _initialize() -> void:
 	call_deferred("run")
 
 func run() -> void:
+	root.size = Vector2i(960, 540)
+	var overlay := LoadingOverlay.new()
+	root.add_child(overlay)
+	overlay.begin("CONNECTING", true)
+	await process_frame
+	await process_frame
+	var cancelled := [false]
+	overlay.cancelled.connect(func(): cancelled[0] = true)
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.position = overlay.cancel_button.get_global_rect().get_center()
+	click.pressed = true
+	root.push_input(click)
+	click = click.duplicate()
+	click.pressed = false
+	root.push_input(click)
+	check(cancelled[0], "loading cancel button receives a real click")
+	cancelled[0] = false
+	var escape := InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	escape.pressed = true
+	root.push_input(escape)
+	check(cancelled[0], "Escape cancels loading")
+	overlay.queue_free()
+	await process_frame
 	var original_orphans := Node.get_orphan_node_ids()
 	for cycle in range(3):
 		var game := Main.new()
@@ -30,11 +55,23 @@ func run() -> void:
 		game.sim.start_match()
 		await process_frame
 		check(game.sim.phase == "day", "cycle %d: solo match starts" % cycle)
+		game.gameplay_hud.help_open = true
+		game.minimap.map_big = true
+		game.inventory.drop_prompt_open = true
 		game.back_to_menu("Lifecycle check")
+		check(not game.gameplay_hud.help_open and not game.minimap.map_big and not game.inventory.drop_prompt_open, "return to menu clears all overlays")
 		await process_frame
 		check(game.front_end.lobby_count.get_instance_id() == counter_id, "cycle %d: returning to menu reuses the same crew counter" % cycle)
 		game.start_solo()
 		check(game.sim.phase == "lobby" and counter.is_inside_tree(), "cycle %d: crew setup reopens" % cycle)
+		game.gameplay_hud.help_open = true
+		game.minimap.map_big = true
+		game.inventory.drop_prompt_open = true
+		game.snap.ph = "result"
+		var lobby_snapshot: Dictionary = game.sim.snapshot()
+		lobby_snapshot.ph = "lobby"
+		game.on_snap(lobby_snapshot)
+		check(not game.gameplay_hud.help_open and not game.minimap.map_big and not game.inventory.drop_prompt_open, "return to lobby clears all overlays")
 		game.queue_free()
 		await process_frame
 		await process_frame

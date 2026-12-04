@@ -334,6 +334,18 @@ func check_inventory_upgrades(game: Main, p) -> void:
 	refresh(game, p)
 	game.inventory.request_drop_slot(3)
 	check(not game.inventory.drop_prompt_open and p.inv[3] == null and s.drops.size() == 3, "dropping a loaded bow bypasses quantity prompt and drops whole bow + all arrows")
+	var result_screen: ResultScreen = game.hud.get_node("ResultScreen")
+	result_screen.visible = true
+	result_screen.active = true
+	result_screen.elapsed = ResultScreen.SKIP_UNLOCK_TIME
+	result_screen.get_node("Box").visible = false
+	var result_click := InputEventMouseButton.new()
+	result_click.button_index = MOUSE_BUTTON_LEFT
+	result_click.pressed = true
+	result_click.position = Vector2(10, 10)
+	get_viewport().push_input(result_click)
+	check(result_screen.elapsed >= result_screen.stats_shown_at, "clicking the result backdrop skips the intro")
+	result_screen.visible = false
 	check(is_equal_approx(ResultScreen.INTRO_DURATION, 4.0), "Victory/Defeat intro animation is extended by +1s to 4.0s")
 	check(ResultScreen.short_cause(true, "Helicopter landed at pad A") == "Helicopter landed at pad A" and ResultScreen.short_cause(false, "Team wiped") == "Team wiped" and ResultScreen.short_cause(true, "") == "Rescue complete" and ResultScreen.short_cause(false, "") == "Beacon lost", "ResultScreen formats short English win/loss reasons for stats panel")
 	game.craft_open = false

@@ -114,6 +114,7 @@ var hurt = 0.0
 var gen_flash = 0.0
 var door_flash = [0.0, 0.0, 0.0]
 var craft_open = false
+var panel_click_held = false
 var deco = []
 var geometry: WorldGeometry
 var camera_focus = Vector2.ZERO
@@ -235,8 +236,7 @@ func networked() -> bool:
 	return multiplayer.multiplayer_peer != null and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer)
 
 func result_without_winner() -> bool:
-	var result = snap.get("result")
-	return snap.get("ph", "") == "result" and result is String and result == "no_winner"
+	return snap.get("ph", "") == "result" and Sound.result_outcome(snap.get("result")) == ""
 
 func result_triple() -> Array:
 	var data = snap.get("result_info", snap.get("result"))
@@ -882,6 +882,7 @@ func back_to_menu(why) -> void:
 	inventory.close_drop_prompt()
 	inventory.cancel_hotbar_drag()
 	minimap.map_big = false
+	gameplay_hud.help_open = false
 	pause_menu.paused = false
 	inventory.drag_from = null
 	build_menu.close_build()
@@ -936,6 +937,8 @@ func _physics_process(delta: float) -> void:
 			s_snap.rpc_id(peer_id, _snapshot_wire(data, peer_id) if data.chests.has(peer_id) else public_wire)
 
 func move(dt) -> void:
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		panel_click_held = false
 	var me = snap.ps.get(my_id)
 	if me == null:
 		return
@@ -964,7 +967,7 @@ func move(dt) -> void:
 		var dir = Vector2(self._key(68) - self._key(65), self._key(83) - self._key(87))
 		var slow_mul: float = 0.7 if snap.get("slowed", {}).has(my_id) else 1.0
 		var destination = local_pos + dir.normalized() * GameSim.SPEED * (1.2 if me[1] == 0 else 1.0) * (1.2 if me.size() > 30 and me[30] else 1.0) * slow_mul * dt
-		local_pos = geometry.move_body(local_pos, destination, BODY_R, SimWorld.walls(self.doors_open()))
+		local_pos = geometry.move_body_fast(local_pos, IslandMap.keep(local_pos, destination, BODY_R), BODY_R, SimWorld.walls(self.doors_open()))
 		local_pos = self.bump(local_pos, BODY_R)
 	if playing:
 		local_pos = IslandMap.keep(local_before, Vector2(local_pos), float(BODY_R))
@@ -977,7 +980,7 @@ func move(dt) -> void:
 		# from the body, not the feet
 		var aim = (get_global_mouse_position() - (local_pos - Vector2(0, LIFT))).angle()
 		var primary_attack: bool = inventory.filter_primary_attack(build_menu.filter_primary_attack(Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)))
-		var atk = playing and not reacting and not input_blocked and not inventory.ui_captures_mouse() and primary_attack
+		var atk = playing and not reacting and not input_blocked and not inventory.ui_captures_mouse() and not panel_click_held and primary_attack
 		var hand_item = me[7][int(me[25])]
 		if hand_item != null and SimTacticalItems.is_tactical_use(Cs.s(hand_item[0])):
 			atk = false
@@ -992,6 +995,10 @@ func move(dt) -> void:
 			sim.input(my_id, local_pos, aim, atk, inter, ent, local_tp, input_sequence)
 		elif networked():
 			c_input.rpc_id(1, local_pos, aim, atk, inter, ent, local_tp, input_sequence)
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		panel_click_held = false
 
 func _unhandled_input(input_event) -> void:
 	if initializing or preparing_match: return
@@ -1032,6 +1039,8 @@ func _unhandled_input(input_event) -> void:
 		# the pause and result screens are Controls and take their clicks first (ui/menu/pause_screen.tscn,
 		# ui/menu/result_screen.tscn); then the panels, then the world (right mouse = bow arrow switch / flask)
 		if inventory.drop_prompt_mouse(ev) or gameplay_hud.keyboard_help.help_mouse(ev) or minimap.map_mouse(ev) or inventory.hotbar_mouse(ev) or build_menu.build_mouse(ev) or inventory.inventory_mouse(ev) or craft_panel.craft_mouse(ev):
+			if ev.button_index == MOUSE_BUTTON_LEFT and ev.pressed:
+				panel_click_held = true
 			return
 		if ev.pressed and ev.button_index == 1 and not inventory.ui_captures_mouse():
 			var me = snap.ps.get(my_id)
@@ -1047,6 +1056,10 @@ func _rebuild_snapshot_geometry(data: Dictionary) -> void:
 	geometry.rebuild(harvest_view.node_colliders(room_nodes), data.get("tw", []).map(func(tw): return {"pos": tw[1]}), data.get("walls", []).map(func(w): return {"pos": w[0], "vert": w[1]}))
 
 func on_snap(d) -> void:
+	if d.get("ph") == "lobby" and snap.get("ph") != "lobby":
+		inventory.close_drop_prompt()
+		minimap.map_big = false
+		gameplay_hud.help_open = false
 	if sim != null:
 		_publish_room_state(_room_peers(), true)
 	d.nodes = room_nodes
@@ -1253,13 +1266,13 @@ func _process(delta: float) -> void:
 	var follow: Vector2 = cam.position.lerp(camera_focus, 1.0 - exp(-DisplaySettings.get_current().camera_follow_rate * dt))
 	# zoom so one art pixel covers a whole number of screen pixels: crisp pixel art at any window size
 	var ws = Vector2(DisplayServer.window_get_size())
-	# the canvas_items stretch scale
-	var sc = minf(ws.x / 960.0, ws.y / 540.0)
-	cam.zoom = Vector2.ONE * maxf(1.0, ZOOMS[zoom_i] / sc)
-	# snap the camera to whole screen pixels, not whole art pixels: the world scrolls one screen pixel at a
-	# time instead of jumping 3 at a time, and every art pixel still covers exactly the same screen pixels
-	var screen_px: float = float(cam.zoom.x * sc)
-	cam.position = (follow * screen_px).round() / screen_px
+	if ws.x > 0 and ws.y > 0:
+		# the canvas_items stretch scale
+		var sc = minf(ws.x / 960.0, ws.y / 540.0)
+		cam.zoom = Vector2.ONE * maxf(1.0, ZOOMS[zoom_i] / sc)
+		# Snap to screen pixels so scrolling stays smooth and pixel art stays crisp.
+		var screen_px: float = float(cam.zoom.x * sc)
+		cam.position = (follow * screen_px).round() / screen_px
 	if shot_pos != null and clock > 0.5:
 		local_pos = shot_pos
 		shot_pos = null
