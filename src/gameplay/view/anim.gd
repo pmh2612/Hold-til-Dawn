@@ -44,13 +44,15 @@ func hit_reaction(id, p) -> Variant:
 # Returns when the latest swing started, or -1 if none was seen yet.
 func swing_start(key_, flag: bool) -> float:
 	var now: float = float(main.clock)
-	var s = swings.get(key_, Swing.new())
+	var s = swings.get(key_)
+	if s == null:
+		s = Swing.new()
+		swings[key_] = s
 	if flag:
 		if not s.active or now - s.seen > 0.4:
 			s.start = now
 			s.any = true
 		s.seen = now
-	swings[key_] = s
 	s.active = flag
 	return s.start if s.any else -1.0
 

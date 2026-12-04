@@ -74,15 +74,25 @@ func _init(host: Main) -> void:
 	main = host
 
 # Enemies drawn last frame that are gone from the snapshot died (or the night ended under them): they fall.
+# main.shown_e still holds where each of them actually was last, even once they stopped being drawn.
 func note_fallen(shown) -> void:
 	for key_ in Array(en_seen.keys()).duplicate():
-		var _d1 = en_seen[key_]
-		var id = _d1[0]
-		var look = _d1[1]
-		if not shown.has(id):
+		var look = en_seen[key_]
+		if not shown.has(key_):
 			look.at = float(main.clock)
+			look.foot = Vector2(main.shown_e.get(key_, look.foot))
 			corpses.append(look)
 			en_seen.erase(key_)
+	# swing records leave with their units: enemies gone from the snapshot — including ones that left
+	# while cloaked or burrowed and hold no fall record — and players gone from the roster
+	for unit_ in Array(main.anim.swings.keys()).duplicate():
+		var unit: String = Cs.s(unit_)
+		if unit.begins_with("e") and unit.substr(1).is_valid_int():
+			if not shown.has(int(unit.substr(1))):
+				main.anim.swings.erase(unit_)
+		elif unit.is_valid_int():
+			if not main.snap.get("ps", {}).has(int(unit)):
+				main.anim.swings.erase(unit_)
 
 # out of a match: nothing carries over to the next one
 func forget_fallen() -> void:
@@ -92,6 +102,7 @@ func forget_fallen() -> void:
 	strike_at.clear()
 	chain_tips.clear()
 	sweep_seen.clear()
+	main.anim.swings.clear()
 	main.boss_fx_view.cloak_trails.clear()
 
 # depth items [foot y, 12, index] for the corpses still showing
@@ -368,9 +379,9 @@ func draw_enemy(e, foot) -> void:
 	var look = Cs.s(e[7]) if e.size() > 7 else ""
 	# each boss archetype has its own sheet (art/chars/boss_*.png from tools/PixelBosses.cs)
 	var skin = BOSS_SKIN[int(e[6])] if ty == GameSim.BOSS else ENEMY_SKIN[ty]
-	var key_ = "e%d" % [e[0]]
+	var fallen = en_seen.get(e[0])
 	if look == "cloak":
-		en_seen.erase(key_)
+		en_seen.erase(e[0])
 		# Invisible while cloaked; BossFxView renders its glowing movement trail, plus a close-range shimmer ring.
 		if main.local_pos.distance_to(foot) < 2.5 * T:
 			var cl_boost: float = 1.0 + main.night_level * 0.85
@@ -378,7 +389,7 @@ func draw_enemy(e, foot) -> void:
 		return
 	if look == "burrow" or look == "surface":
 		# Churning subterranean earth mound proportional to Burrower's body footprint & eruption crater.
-		en_seen.erase(key_)
+		en_seen.erase(e[0])
 		var now_b: float = float(main.clock)
 		var r_b: float = float(e[5])
 		var rumble := Vector2(sin(now_b * 34.0) * 2.0, cos(now_b * 29.0) * 1.4)
@@ -436,7 +447,17 @@ func draw_enemy(e, foot) -> void:
 	if main.snap.get("ph", "") == "night":
 		mod_ *= 2.2 if ty == GameSim.BOSS else 1.5
 		mod_.a = 1.0
-	en_seen[key_] = [e[0], Cs.init(Fallen.new(), {"key": key_, "skin": skin, "s": s, "mod": ENEMY_TINT[ty], "foot": Vector2(foot), "type": ty})]
+	if fallen == null:
+		# one fall record per enemy: built the first frame it is drawn, then updated in place
+		fallen = Fallen.new()
+		fallen.key = "e%d" % [e[0]]
+		en_seen[e[0]] = fallen
+	fallen.skin = skin
+	fallen.s = s
+	fallen.mod = ENEMY_TINT[ty]
+	fallen.foot = foot
+	fallen.type = ty
+	var key_ = fallen.key
 	if main.flash.has(e[0]):
 		mod_ = Color(2.0, 2.0, 2.0)
 	# attack frames: on each hit or spit (snapshot field 9); a boss holds the wind-up frame through its
