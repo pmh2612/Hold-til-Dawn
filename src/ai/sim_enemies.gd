@@ -4,6 +4,9 @@ extends RefCounted
 # Part of GameSim (game_sim.gd); in the C# version this was src/ai/GameSim.Enemies.cs.
 # Rules only: the match state lives on GameSim, passed in as `sim`.
 static var ENEMY_SPEED_MUL: float = AiSettings.get_current().enemy_speed
+static var MELEE_WINDUP: float = AiSettings.get_current().melee_windup
+static var SPIT_WINDUP: float = AiSettings.get_current().spit_windup
+static var SPITTER_STRUCTURE_DAMAGE_MUL: float = AiSettings.get_current().spitter_structure_damage_mul
 const ENEMY_NAVIGATION_LIMIT: int = 2
 const ROAM_SIGHT = 4.0 * T
 const GRUNT_ATTACK_INTERVAL: float = 1.0
@@ -123,7 +126,11 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 				e.hp = 0.0
 				index += 1
 				continue
-		if e.hp <= 0 or e.get("stun_until", 0.0) > sim.clock:
+		var night_regular: bool = sim.phase == "night" and e.type != BOSS and not e.has("home")
+		if night_regular and (e.get("stun_until", 0.0) > sim.clock or e.get("root_until", 0.0) > sim.clock) and e.has("wind_kind"):
+			e.erase("wind_kind")
+			e.swing = 0.0
+		if e.hp <= 0 or e.get("stun_until", 0.0) > sim.clock or (night_regular and e.get("root_until", 0.0) > sim.clock):
 			index += 1
 			continue
 		if e.type == BOSS:
@@ -135,9 +142,18 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 			e.hp = 0.0
 			index += 1
 			continue
+		if night_regular and e.type == SPITTER and e.has("wind_kind") and e.wind_kind not in ["melee", "player"] and nearest_player(sim, e.pos, 8.0 * T, false) != null:
+			e.erase("wind_kind")
+			e.swing = 0.0
+		if night_regular and e.has("wind_kind"):
+			tick_night_windup(sim, e, dt)
+			index += 1
+			continue
 		if e.type == SPITTER:
 			tick_spitter(sim, e, dt)
 			e.pos = SimWorld.move_actor(sim, old_pos, e.pos, e.r)
+			if night_regular:
+				tick_night_spitter_blocked(sim, e, old_pos, dt)
 			index += 1
 			continue
 		if e.state == 4:
@@ -169,10 +185,13 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 					index += 1
 					continue
 		# Regular enemies strike players in reach even while marching to a door or guarding a tower.
-		var close_player = nearest_player(sim, e.pos, e.r + 0.55 * T)
+		var close_player = null if night_regular and e.type == WRECKER else nearest_player(sim, e.pos, e.r + 0.55 * T)
 		if close_player != null:
 			if e.cd <= 0:
-				melee_attack(sim, e, close_player)
+				if night_regular and e.type == GRUNT:
+					start_night_windup(sim, e, "melee", close_player.id, MELEE_WINDUP)
+				else:
+					melee_attack(sim, e, close_player)
 			index += 1
 			continue
 		if e.state == 0 and sim.phase == "night":
@@ -232,7 +251,10 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 static func enemy_attack(sim: GameSim, e, p) -> void:
 	var boss_: bool = e.type == BOSS
 	if e.state == 1:
-		melee_attack(sim, e, p)
+		if sim.phase == "night" and e.type == GRUNT and not e.has("home") and p != null and e.cd <= 0:
+			start_night_windup(sim, e, "melee", p.id, MELEE_WINDUP)
+		else:
+			melee_attack(sim, e, p)
 		return
 	if boss_ and (not SimBosses.boss_hits_doors(sim, e) or SimBosses.start_blow(sim, e)):
 		return
@@ -265,8 +287,9 @@ static func swung(sim: GameSim, e) -> void:
 
 # FML-07: a hit on an intact door also hurts the generator, more as the door degrades; through a broken
 # door the damage goes to the generator in full. Wreckers deal double damage to doors and towers.
-static func damage_door(sim: GameSim, e, dmg) -> void:
-	swung(sim, e)
+static func damage_door(sim: GameSim, e, dmg, tell: bool = true) -> void:
+	if tell:
+		swung(sim, e)
 	var d: float = float(dmg * (2.0 if e.type == WRECKER else 1.0))
 	if e.state == 3:
 		sim.base_hp -= d
@@ -301,8 +324,9 @@ static func tower_attack(sim: GameSim, e, tw) -> void:
 	damage_tower(sim, e, tw, e.dmg)
 	e.cd = attack_interval(e)
 
-static func damage_tower(sim: GameSim, e, tw, dmg) -> void:
-	swung(sim, e)
+static func damage_tower(sim: GameSim, e, tw, dmg, tell: bool = true) -> void:
+	if tell:
+		swung(sim, e)
 	tw.hp = maxf(0.0, tw.hp - dmg * (2.0 if e.type == WRECKER else 1.0))
 	# FML-08: a hit blocks repair for 2 s
 	tw.pause = 2.0
@@ -316,7 +340,106 @@ static func enemy_near(sim: GameSim, pos, radius) -> Variant:
 			return true
 	return false
 
+static func start_night_windup(sim: GameSim, e, kind: String, target, duration: float) -> void:
+	e.wind_kind = kind
+	e.wind_target = target
+	e.wind_left = duration
+	swung(sim, e)
+	e.swing = maxf(float(e.swing), duration + 0.15)
+
+static func tick_night_windup(sim: GameSim, e, dt: float) -> void:
+	e.wind_left -= dt
+	if e.wind_left > 0.00001:
+		return
+	var kind: String = e.wind_kind
+	var target = e.wind_target
+	e.erase("wind_kind")
+	if e.swing <= 0:
+		return
+	if kind == "melee":
+		var p = sim.players.get(target)
+		var valid: bool = p != null and p.state == 0 and (not p.inside or SimPhases.any_breach(sim)) and e.pos.distance_to(p.pos) <= e.r + 0.85 * T and SimWorld.line_clear(sim, e.pos, p.pos)
+		if valid:
+			SimPlayers.hurt(sim, p, e.dmg)
+		e.cd = maxf(0.0, GRUNT_ATTACK_INTERVAL - MELEE_WINDUP) if valid else GRUNT_ATTACK_INTERVAL * 0.5
+	elif kind == "player":
+		var p = sim.players.get(target)
+		if p != null and p.state == 0 and (not p.inside or SimPhases.any_breach(sim)) and e.pos.distance_to(p.pos) <= 5.5 * T and SimWorld.line_clear(sim, e.pos, p.pos):
+			sim.proj.append({"pos": e.pos, "vel": (p.pos - e.pos).normalized() * 8 * T, "dmg": e.dmg, "ttl": 1.0})
+		e.cd = maxf(0.0, SPITTER_ATTACK_INTERVAL - SPIT_WINDUP)
+	else:
+		# shortcut: structure spits land immediately; add projectile target metadata to show travel.
+		var dmg: float = e.dmg * SPITTER_STRUCTURE_DAMAGE_MUL
+		if kind == "door" and sim.doors[e.door] > 0 and SimWorld.line_clear(sim, e.pos, GameSim.DOOR_POS[e.door] + GameSim.DOOR_DIR[e.door] * T):
+			damage_door(sim, e, dmg, false)
+		elif kind == "generator" and e.state == 3 and SimWorld.inside_base(e.pos) and e.pos.length() <= 5.5 * T and SimWorld.line_clear(sim, e.pos, Vector2.ZERO, Vector2(0, 0.3 * T - 6)):
+			damage_door(sim, e, dmg, false)
+		elif kind == "tower" and target in sim.towers and target.hp > 0 and SimTowers.tower_in_light(sim, e.pos) == target and SimWorld.line_clear(sim, e.pos, target.pos, target.pos):
+			damage_tower(sim, e, target, dmg, false)
+		elif kind == "wall" and target in sim.built_walls:
+			SimWalls.damage_wall(sim, e, target, dmg)
+		e.cd = maxf(0.0, SPITTER_ATTACK_INTERVAL - SPIT_WINDUP)
+
+static func tick_night_spitter(sim: GameSim, e, dt: float) -> void:
+	var best = nearest_player(sim, e.pos, 8.0 * T, false)
+	var in_base: bool = SimWorld.inside_base(e.pos, e.r + 2.0)
+	if e.state != 3 and sim.doors[e.door] <= 0:
+		e.state = 3
+	elif e.state == 3 and not SimPhases.any_breach(sim) and not SimWorld.inside_base(e.pos):
+		e.state = 0
+		e.door = nearest_active_door(sim, e.pos)
+	var goal: Vector2
+	var kind: String = ""
+	var target = null
+	var arrived: bool = false
+	if best != null:
+		goal = best.pos
+		arrived = e.pos.distance_to(goal) <= 5.5 * T and SimWorld.line_clear(sim, e.pos, goal)
+		kind = "player"
+		target = best.id
+	else:
+		var tower = SimTowers.tower_in_light(sim, e.pos)
+		if tower != null and SimWorld.line_clear(sim, e.pos, tower.pos, tower.pos):
+			goal = tower.pos
+			kind = "tower"
+			target = tower
+			arrived = true
+		elif e.state == 3:
+			goal = Vector2.ZERO
+			kind = "generator"
+			arrived = SimWorld.inside_base(e.pos) and e.pos.distance_to(goal) <= 5.5 * T and SimWorld.line_clear(sim, e.pos, goal, Vector2(0, 0.3 * T - 6))
+		else:
+			goal = Vector2(GameSim.DOOR_POS[e.door] + GameSim.DOOR_DIR[e.door] * T)
+			kind = "door"
+			arrived = e.pos.distance_to(goal) <= 5.5 * T and SimWorld.line_clear(sim, e.pos, goal)
+	e.spitter_moving = not arrived
+	if arrived:
+		e.stuck_t = 0.0
+		if e.cd <= 0:
+			start_night_windup(sim, e, kind, target, SPIT_WINDUP)
+		return
+	var use_base: bool = in_base or ((kind == "generator" or SimWorld.inside_base(goal, e.r + 2.0)) and SimPhases.any_breach(sim))
+	var way: Vector2 = base_waypoint(sim, e.pos, goal, float(e.r), int(e.door), float(e.get("stuck_t", 0.0))) if use_base else Vector2(enemy_waypoint(sim, e, goal))
+	var step_v: Vector2 = way - e.pos
+	if step_v.length_squared() > 0.0001:
+		e.pos += step_v.normalized() * SimEnemies.movement_speed(sim, e) * dt
+	if not use_base:
+		e.pos = SimWorld.push_out(e.pos, e.r)
+
+static func tick_night_spitter_blocked(sim: GameSim, e, old: Vector2, dt: float) -> void:
+	if not e.get("spitter_moving", false):
+		return
+	var stuck: bool = e.pos.distance_to(old) < maxf(SimEnemies.movement_speed(sim, e) * dt * 0.3, 0.2)
+	e.stuck_t = e.get("stuck_t", 0.0) + dt if stuck else 0.0
+	if e.stuck_t >= 1.0 and e.cd <= 0:
+		var wall = SimWalls.wall_touching(sim, e.pos, e.r)
+		if wall != null:
+			start_night_windup(sim, e, "wall", wall, SPIT_WINDUP)
+
 static func tick_spitter(sim: GameSim, e, dt) -> void:
+	if sim.phase == "night" and not e.has("home"):
+		tick_night_spitter(sim, e, dt)
+		return
 	var best = nearest_player(sim, e.pos, ROAM_SIGHT if e.state == 4 else 8.0 * T, false)
 	var bd: float = best.pos.distance_to(e.pos) if best != null else INF
 	var in_base_now: bool = SimWorld.inside_base(e.pos, e.r + 2.0)

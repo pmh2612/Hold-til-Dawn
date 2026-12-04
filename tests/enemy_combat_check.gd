@@ -26,8 +26,12 @@ func _ready() -> void:
 	field = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 12 * GameSim.T
 	for kind in range(7):
 		check_boss(kind)
-	for type in [GameSim.GRUNT, GameSim.WRECKER]:
-		check_regular(type)
+	check_regular(GameSim.GRUNT)
+	check_night_tells()
+	check_spit_tell_and_interruptions()
+	check_night_spitter_structures()
+	check_spitter_structure_details()
+	check_wrecker_ignores_player()
 	check_spitter()
 	check_safety()
 	check_wall_attacks_and_tower()
@@ -218,6 +222,231 @@ func check_regular(type: int) -> void:
 	check(hits.size() >= 2 and hits[1][0] - hits[0][0] < 1.3, "regular type %d has no old two-second idle gap" % type)
 	check(sim.snapshot().en[0][9] or e.cd > 0, "regular type %d remains in a valid strike/cooldown state" % type)
 
+func check_night_tells() -> void:
+	for chase in [false, true]:
+		var e = reset(GameSim.GRUNT)
+		var p = sim.players[1]
+		if chase:
+			e.state = 1
+			e.target = p.id
+			e.anchor = e.pos
+			p.pos = e.pos + Vector2(0, e.r + 0.5 * GameSim.T)
+			SimEnemies.enemy_attack(sim, e, p)
+		step(0.05)
+		check(e.swing > 0 and p.hp == 1000, "Grunt starts a visible tell before its player hit")
+		step(0.25)
+		check(p.hp == 1000, "Grunt deals no damage during the first 0.3 seconds of its tell")
+		for i in range(3):
+			step(0.05)
+			if p.hp < 1000:
+				break
+		check(p.hp == 994 and e.swing > 0, "Grunt hits only after its tell while the swing remains visible")
+		check(absf(float(e.cd) - (SimEnemies.GRUNT_ATTACK_INTERVAL - SimEnemies.MELEE_WINDUP)) <= 0.051, "A melee hit leaves the attack interval minus its wind-up")
+	var e = reset(GameSim.GRUNT)
+	var p = sim.players[1]
+	step(0.1)
+	p.pos += Vector2(0, 2 * GameSim.T)
+	step(0.35)
+	check(p.hp == 1000, "A player leaving reach avoids the wound-up melee hit")
+	check(absf(float(e.cd) - SimEnemies.GRUNT_ATTACK_INTERVAL * 0.5) <= 0.051, "A missed melee hit leaves half an attack interval of cooldown")
+	p.pos = e.pos + Vector2(0, e.r + 0.5 * GameSim.T)
+	step(0.65)
+	check(e.swing > 0, "A missed melee hit is followed by another tell within one interval")
+	e = reset(GameSim.GRUNT)
+	p = sim.players[1]
+	step(0.1)
+	e.stun_until = sim.clock + 0.5
+	step(0.05)
+	check(p.hp == 1000 and e.swing <= 0, "Stun immediately cancels a pending melee tell without damage")
+	step(0.4)
+	step(0.1)
+	check(e.swing > 0 and p.hp == 1000, "A stunned Grunt tells again before hitting")
+	e = reset(GameSim.GRUNT)
+	p = sim.players[1]
+	var impacts = step(30.0)
+	check(impacts.size() >= 29 and impacts.size() <= 30, "Grunt keeps stationary-player damage within five percent over 30 seconds")
+	e = reset(GameSim.GRUNT)
+	e.home = e.pos
+	e.state = 4
+	sim.phase = "day"
+	p = sim.players[1]
+	step(0.05)
+	check(p.hp == 994, "Daytime roamer Grunt hits immediately")
+	e = reset(GameSim.SPITTER)
+	e.home = e.pos
+	e.state = 4
+	p = sim.players[1]
+	p.pos = e.pos + Vector2(0, 4 * GameSim.T)
+	step(0.05)
+	check(sim.proj.size() == 1, "Daytime roamer Spitter fires immediately")
+	sim.phase = "night"
+
+func check_spit_tell_and_interruptions() -> void:
+	var e = reset(GameSim.SPITTER)
+	var p = sim.players[1]
+	p.pos = e.pos + Vector2(0, 4 * GameSim.T)
+	step(0.1)
+	check(e.swing > 0 and sim.proj.is_empty(), "Night Spitter shows its tell before firing")
+	e.root_until = sim.clock + 0.5
+	step(0.05)
+	check(e.swing <= 0 and sim.proj.is_empty(), "Root immediately cancels a pending spit")
+	step(0.4)
+	step(0.15)
+	check(e.swing > 0 and sim.proj.is_empty(), "Rooted Spitter tells again before firing")
+	step(0.4)
+	check(sim.proj.size() == 1, "Night Spitter fires after its replacement tell")
+	e = reset(GameSim.SPITTER)
+	p = sim.players[1]
+	p.pos = e.pos + Vector2(0, 4 * GameSim.T)
+	step(0.1)
+	p.pos = e.pos + Vector2(0, 9 * GameSim.T)
+	step(0.35)
+	check(sim.proj.is_empty(), "Spitter does not fire if its target leaves range during the tell")
+
+func check_night_spitter_structures() -> void:
+	var e = reset(GameSim.SPITTER)
+	sim.players[1].state = 2
+	e.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 4 * GameSim.T
+	step(2.0)
+	check(sim.doors[0] < GameSim.DOOR_HP, "Unopposed night Spitter damages its door")
+	e = reset(GameSim.SPITTER)
+	sim.players[1].state = 2
+	SimTowers.place_tower(sim, 0, field + Vector2(3 * GameSim.T, 0))
+	sim.world.rebuild(sim.nodes, sim.towers, sim.built_walls)
+	var tower = sim.towers[0]
+	var hp: float = tower.hp
+	step(2.0)
+	check(tower.hp < hp, "Night Spitter attacks a tower whose light reaches it")
+	e = reset(GameSim.SPITTER)
+	sim.players[1].state = 2
+	e.pos = Vector2.ZERO
+	e.state = 3
+	step(1.0)
+	check(SimPhases.enemy_inside(sim) and sim.base_hp < GameSim.BASE_HP, "A sealed-in Spitter remains counted inside and attacks the generator")
+	e = reset(GameSim.SPITTER)
+	sim.players[1].state = 2
+	sim.doors[0] = 0
+	sim.broken[0] = true
+	e.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 4 * GameSim.T
+	e.spd = 2 * GameSim.T
+	step(15.0)
+	check(SimPhases.enemy_inside(sim) and sim.base_hp < GameSim.BASE_HP, "Spitter enters a breach and damages the generator")
+	e = reset(GameSim.SPITTER)
+	sim.players[1].state = 2
+	e.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 8 * GameSim.T
+	e.spd = 2 * GameSim.T
+	var wall = {"id": 999, "kind": "stone", "pos": e.pos - GameSim.DOOR_DIR[0] * 1.5 * GameSim.T, "vert": true, "hp": 400.0, "maxhp": 400.0}
+	sim.built_walls = [wall]
+	for i in range(3):
+		var directions = [GameSim.DOOR_DIR[0], Vector2.UP, Vector2.DOWN]
+		var dir: Vector2 = directions[i]
+		sim.built_walls.append({"id": 1000 + i, "kind": "stone", "pos": e.pos + dir * 1.5 * GameSim.T, "vert": i == 0, "hp": 400.0, "maxhp": 400.0})
+	sim.world.rebuild(sim.nodes, sim.towers, sim.built_walls)
+	sim.audio_events.clear()
+	for i in range(160):
+		step(0.05)
+		if sim.built_walls.any(func(w): return w.hp < 400.0):
+			break
+	check(sim.built_walls.any(func(w): return w.hp < 400.0), "Night Spitter damages a built wall blocking its path")
+	check(sim.audio_events.filter(func(ev): return ev[1] == "spit").size() == 1 and e.swing < 0.4, "A wall spit sounds once and does not restart its swing at impact")
+
+func check_spitter_structure_details() -> void:
+	var active_before: Array = sim.active.duplicate()
+	sim.active = [0, 1, 2]
+	var original_mul: float = SimEnemies.SPITTER_STRUCTURE_DAMAGE_MUL
+	for multiplier in [original_mul, original_mul + 0.37]:
+		SimEnemies.SPITTER_STRUCTURE_DAMAGE_MUL = multiplier
+		var e = reset(GameSim.SPITTER)
+		sim.players[1].state = 2
+		SimTowers.place_tower(sim, 0, field + Vector2(3 * GameSim.T, 0))
+		sim.world.rebuild(sim.nodes, sim.towers, sim.built_walls)
+		var tower = sim.towers[0]
+		var hp: float = tower.hp
+		sim.audio_events.clear()
+		step(0.05)
+		step(SimEnemies.SPIT_WINDUP)
+		check(is_equal_approx(hp - float(tower.hp), float(e.dmg) * multiplier), "One tower spit uses the current structure damage multiplier")
+		check(sim.audio_events.filter(func(ev): return ev[1] == "spit").size() == 1 and e.swing < 0.4, "A tower spit sounds once and does not restart its swing at impact")
+	SimEnemies.SPITTER_STRUCTURE_DAMAGE_MUL = original_mul
+	var e = reset(GameSim.SPITTER)
+	sim.players[1].state = 2
+	e.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 4 * GameSim.T
+	sim.audio_events.clear()
+	step(0.05)
+	step(SimEnemies.SPIT_WINDUP)
+	check(sim.doors[0] < GameSim.DOOR_HP and sim.audio_events.filter(func(ev): return ev[1] == "spit").size() == 1 and e.swing < 0.4, "A door spit sounds once and does not restart its swing at impact")
+	e = reset(GameSim.SPITTER)
+	sim.players[1].state = 2
+	e.pos = Vector2.ZERO
+	e.state = 3
+	sim.audio_events.clear()
+	step(0.05)
+	step(SimEnemies.SPIT_WINDUP)
+	check(sim.base_hp < GameSim.BASE_HP and sim.audio_events.filter(func(ev): return ev[1] == "spit").size() == 1 and e.swing < 0.4, "A generator spit sounds once and does not restart its swing at impact")
+	e = reset(GameSim.SPITTER)
+	sim.players[1].state = 2
+	e.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 4 * GameSim.T
+	step(0.05)
+	var p = sim.players[1]
+	p.state = 0
+	p.pos = e.pos + Vector2(0, 3 * GameSim.T)
+	step(0.1)
+	step(SimEnemies.SPIT_WINDUP)
+	check(sim.doors[0] == GameSim.DOOR_HP and sim.proj.size() == 1, "A player entering range interrupts a structure tell and becomes the target")
+	e = reset(GameSim.SPITTER)
+	sim.players[1].state = 2
+	e.state = 3
+	e.door = 0
+	e.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 5 * GameSim.T
+	e.spd = 2 * GameSim.T
+	step(0.05)
+	check(e.state == 0 and sim.doors[e.door] > 0, "A Spitter outside a repaired breach returns to a living door")
+	e = reset(GameSim.SPITTER)
+	p = sim.players[1]
+	sim.doors[0] = 0
+	sim.broken[0] = true
+	e.pos = field
+	e.spd = 2 * GameSim.T
+	p.pos = field + Vector2(0, 7 * GameSim.T)
+	var before: float = e.pos.distance_to(p.pos)
+	var max_nav: int = 0
+	var used_nav: bool = false
+	for i in range(30):
+		step(0.05)
+		max_nav = maxi(max_nav, sim.enemy_navigation_updates_this_tick)
+		used_nav = used_nav or e.has("nav_way")
+	check(max_nav <= SimEnemies.ENEMY_NAVIGATION_LIMIT and used_nav and e.pos.distance_to(p.pos) < before, "A Spitter chasing outside after a breach uses budgeted navigation and closes distance")
+	e = reset(GameSim.SPITTER)
+	sim.players[1].state = 2
+	e.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 4 * GameSim.T
+	e.spd = 2 * GameSim.T
+	var door_point: Vector2 = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * GameSim.T
+	var wall = {"id": 990, "kind": "stone", "pos": GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 2.5 * GameSim.T, "vert": true, "hp": 400.0, "maxhp": 400.0}
+	sim.built_walls = [wall]
+	sim.world.rebuild(sim.nodes, sim.towers, sim.built_walls)
+	check(not SimWorld.line_clear(sim, e.pos, door_point), "The lane wall blocks sight from the front point")
+	var since_attack: float = 0.0
+	var longest: float = 0.0
+	for i in range(200):
+		var door_hp: float = sim.doors[0]
+		var wall_hp: float = wall.hp
+		step(0.05)
+		since_attack += 0.05
+		if sim.doors[0] < door_hp or wall.hp < wall_hp:
+			longest = maxf(longest, since_attack)
+			since_attack = 0.0
+	longest = maxf(longest, since_attack)
+	check((sim.doors[0] < GameSim.DOOR_HP or wall.hp < 400.0) and longest < 5.0, "A Spitter obstructed at the front attacks a wall or door without five idle seconds")
+	sim.active = active_before
+
+func check_wrecker_ignores_player() -> void:
+	var e = reset(GameSim.WRECKER)
+	var p = sim.players[1]
+	e.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * (e.r + 6)
+	p.pos = e.pos + GameSim.DOOR_DIR[0] * GameSim.T
+	step(2.0)
+	check(p.hp == 1000 and is_equal_approx(GameSim.DOOR_HP - float(sim.doors[0]), 32.0), "Night Wrecker ignores a nearby player and attacks the door at full cadence")
+
 func check_spitter() -> void:
 	var e = reset(GameSim.SPITTER)
 	var p = sim.players[1]
@@ -311,7 +540,7 @@ func check_sealed_breach_recovery() -> void:
 func check_real_tick_cadence() -> void:
 	# The player's immunity runs at 60 Hz while enemies run at 20 Hz. A cooldown must not waste
 	# every other strike on the final fraction of a one-second immunity window.
-	for type in [GameSim.GRUNT, GameSim.WRECKER, GameSim.BOSS]:
+	for type in [GameSim.GRUNT, GameSim.BOSS]:
 		var e = reset(type, GameSim.VOLTSPIRE)
 		if type == GameSim.BOSS:
 			e.sig_cd = INF
