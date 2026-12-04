@@ -193,14 +193,12 @@ func reset() -> void:
 	refresh_log()
 	visible = false
 
+func replace_history(records: Array) -> void:
+	reset()
+	ingest(records)
+
 func ingest(records: Array) -> void:
-	if records.is_empty():
-		if not history.is_empty():
-			history.clear()
-			last_id = 0
-			refresh_log()
-		return
-	if int(records[-1].id) <= last_id:
+	if records.is_empty() or int(records[-1].id) <= last_id:
 		return
 	var changed := false
 	for record in records:

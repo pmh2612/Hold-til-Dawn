@@ -85,6 +85,9 @@ static var _direct_join_reported := false
 var bot_door_policy
 
 var snap = {}
+var room_revision := -1
+var sent_room_revision := -1
+var room_nodes: Array = []
 var my_id := 0
 var local_pos = Vector2.ZERO
 var local_sim_prev = Vector2.ZERO
@@ -408,7 +411,10 @@ func s_admission_result(code: String) -> void:
 func c_admission_prove(proof: String) -> void:
 	if worker:
 		var id := multiplayer.get_remote_sender_id()
-		s_admission_result.rpc_id(id, worker.admit(id, proof, Time.get_ticks_msec()))
+		var result: String = worker.admit(id, proof, Time.get_ticks_msec())
+		s_admission_result.rpc_id(id, result)
+		if result == "admitted":
+			_send_room_state(id)
 
 func _on_admission_challenge(room: String, generation: String, challenge: String) -> void:
 	if connection != Connection.CONNECTING or admission.is_empty():
@@ -439,7 +445,9 @@ func c_admission_begin(protocol: int, content: String, ticket: String, nonce: St
 @rpc("any_peer", "call_remote", "reliable")
 func c_join(pname: String, role: int) -> void:
 	if OS.is_debug_build() and sim and not worker:
-		sim.add_player(multiplayer.get_remote_sender_id(), pname, role)
+		var id := multiplayer.get_remote_sender_id()
+		if sim.add_player(id, pname, role):
+			_send_room_state(id)
 
 func _on_connected() -> void:
 	my_id = multiplayer.get_unique_id()
@@ -471,6 +479,65 @@ func c_action(kind: String, arg: Variant) -> void:
 	elif sim:
 		sim.action(multiplayer.get_remote_sender_id(), kind, arg)
 
+func _send_room_state(peer: int) -> void:
+	s_room_state.rpc_id(peer, sim.room_revision, sim.snapshot_nodes(), sim.chat.messages)
+
+func _room_peers() -> Array:
+	if not networked():
+		return []
+	var peers: Array = worker.admitted.keys() if worker else Array(multiplayer.get_peers())
+	return peers.filter(func(id): return sim.players.has(id))
+
+func _publish_room_state(peers: Array, local: bool) -> void:
+	var changes: PackedInt32Array = sim.take_node_changes()
+	var messages: Array = sim.chat.take_messages()
+	if sent_room_revision != sim.room_revision:
+		var nodes: Array = sim.snapshot_nodes()
+		var history: Variant = sim.chat.messages if sent_room_revision < 0 or sim.phase != "lobby" else null
+		sent_room_revision = sim.room_revision
+		for peer in peers:
+			s_room_state.rpc_id(peer, sent_room_revision, nodes, history)
+		if local:
+			s_room_state(sent_room_revision, nodes, history)
+		changes = PackedInt32Array()
+		if history != null:
+			messages = []
+	if not changes.is_empty():
+		for peer in peers:
+			s_node_changes.rpc_id(peer, changes)
+		if local:
+			s_node_changes(changes)
+	if not messages.is_empty():
+		for peer in peers:
+			s_chat_messages.rpc_id(peer, messages)
+		if local:
+			s_chat_messages(messages)
+
+@rpc("authority", "call_remote", "reliable")
+func s_room_state(revision: int, nodes: Array, history: Variant) -> void:
+	room_revision = revision
+	room_nodes = nodes
+	harvest_view.node_colliders([])
+	if snap.get("room_revision") == revision:
+		snap.nodes = room_nodes
+		_rebuild_snapshot_geometry(snap)
+	if history != null:
+		chat_ui.replace_history(history)
+
+@rpc("authority", "call_remote", "reliable")
+func s_node_changes(changes: PackedInt32Array) -> void:
+	for i in range(0, changes.size(), 2):
+		var index := changes[i]
+		var record: Array = room_nodes[index].duplicate()
+		record[2] = changes[i + 1]
+		room_nodes[index] = record
+	if sim == null and geometry != null and snap.get("room_revision") == room_revision:
+		_rebuild_snapshot_geometry(snap)
+
+@rpc("authority", "call_remote", "reliable")
+func s_chat_messages(messages: Array) -> void:
+	chat_ui.ingest(messages)
+
 func _snapshot_wire(d: Dictionary, recipient: int) -> Dictionary:
 	var scoped := GameSim.snapshot_for(d, recipient)
 	if not worker:
@@ -491,6 +558,9 @@ func s_snap(d: Dictionary) -> void:
 		if not decoded is Dictionary:
 			return
 		d = decoded
+	# Reliable room state and unreliable snapshots can arrive in either order.
+	if d.get("room_revision", -2) != room_revision:
+		return
 	if connection >= Connection.ADMITTED:
 		if not d.get("room") is Dictionary or not d.get("ps") is Dictionary or not d.ps.has(my_id):
 			return
@@ -736,6 +806,10 @@ func _ready() -> void:
 			sim.tick(0.01)
 			sim.elapsed = maxf(0.0, GameSim.FIRST_WAVE_DELAY - 0.5)
 		dev.dev_args(args)
+		for arg in args:
+			if arg.begins_with("--gathered="):
+				sim.reset_node_state()
+				break
 	elif direct_autojoin:
 		_join()
 
@@ -743,6 +817,7 @@ func _ready() -> void:
 
 func start_local() -> void:
 	chat_ui.reset()
+	sent_room_revision = -1
 	multiplayer.multiplayer_peer = null
 	sim = _new_sim()
 	if headless_session or geometry == null:
@@ -773,6 +848,9 @@ func back_to_menu(why) -> void:
 		bot_door_policy.queue_free()
 		bot_door_policy = null
 	snap = {}
+	room_nodes = []
+	room_revision = -1
+	sent_room_revision = -1
 	my_id = 0
 	local_tp = -1
 	camera_tp = -1
@@ -832,13 +910,15 @@ func _physics_process(delta: float) -> void:
 	if frame % 3 != 0:
 		return
 	var data: Dictionary = worker.snapshot(now) if worker else sim.snapshot()
-	if networked():
-		var public_wire := _snapshot_wire(data, 0)
-		for peer_id in (worker.admitted.keys() if worker else multiplayer.get_peers()):
-			if sim.players.has(peer_id):
-				s_snap.rpc_id(peer_id, _snapshot_wire(data, peer_id) if data.chests.has(peer_id) else public_wire)
 	if my_id == 1:
 		self._on_snap(GameSim.snapshot_for(data, 1))
+	if networked():
+		var peers := _room_peers()
+		if my_id != 1:
+			_publish_room_state(peers, false)
+		var public_wire := _snapshot_wire(data, 0)
+		for peer_id in peers:
+			s_snap.rpc_id(peer_id, _snapshot_wire(data, peer_id) if data.chests.has(peer_id) else public_wire)
 
 func move(dt) -> void:
 	var me = snap.ps.get(my_id)
@@ -948,7 +1028,13 @@ func _unhandled_input(input_event) -> void:
 
 # --- hit feedback (derived from snapshot diffs, no extra network) -------
 
+func _rebuild_snapshot_geometry(data: Dictionary) -> void:
+	geometry.rebuild(harvest_view.node_colliders(room_nodes), data.get("tw", []).map(func(tw): return {"pos": tw[1]}), data.get("walls", []).map(func(w): return {"pos": w[0], "vert": w[1]}))
+
 func on_snap(d) -> void:
+	if sim != null:
+		_publish_room_state(_room_peers(), true)
+	d.nodes = room_nodes
 	var step: String = d.get("room", {}).get("timeout", "")
 	var previous_step: String = snap.get("room", {}).get("timeout", "")
 	if step != previous_step:
@@ -956,7 +1042,7 @@ func on_snap(d) -> void:
 	if geometry == null:
 		geometry = WorldGeometry.for_prediction()
 	if headless_session:
-		geometry.rebuild(harvest_view.node_colliders(d.get("nodes", [])), d.get("tw", []).map(func(tw): return {"pos": tw[1]}), d.get("walls", []).map(func(w): return {"pos": w[0], "vert": w[1]}))
+		_rebuild_snapshot_geometry(d)
 	else:
 		sound.from_snap(d)
 	var same: bool = d.get("ph") == snap.get("ph") and d.get("k") == snap.get("k")
@@ -1012,7 +1098,7 @@ func on_snap(d) -> void:
 	for id in d.get("ps", {}):
 		prev_php[id] = d.ps[id][3]
 	if not headless_session:
-		geometry.rebuild(harvest_view.node_colliders(d.get("nodes", [])), d.get("tw", []).map(func(tw): return {"pos": tw[1]}), d.get("walls", []).map(func(w): return {"pos": w[0], "vert": w[1]}))
+		_rebuild_snapshot_geometry(d)
 	if mine != null and (mine[15] != local_tp or not step.is_empty() or not previous_step.is_empty()):
 		var teleported: bool = mine[15] != local_tp
 		local_tp = mine[15]
@@ -1038,7 +1124,6 @@ func on_snap(d) -> void:
 					pending_inputs[sequence] += correction
 	hit_snapshot_at = float(clock)
 	snap = d
-	chat_ui.ingest(d.get("chat", []))
 	exploration_chests.sync_chest_panel(mine, old_me)
 
 func popup(pos, text_, col, size) -> void:

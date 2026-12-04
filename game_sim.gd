@@ -303,9 +303,8 @@ const RADIO_POS: Vector2 = Vector2(3.0, 1.25) * T
 const RADIO_REACH: float = 1.35 * T
 # how close you have to stand to use them
 const BENCH_REACH: float = 1.35 * T
-var harvest_snapshot_source
-var harvest_snapshot = []
-var harvest_snapshot_state = []
+var room_revision := 0
+var node_changes := {}
 
 func leader() -> int:
 	for id in order:
@@ -356,7 +355,7 @@ func remove_player(id) -> void:
 		for bot_id in players.keys():
 			remove_character(bot_id)
 		if phase != "lobby":
-			SimPhases.to_lobby(self)
+			to_lobby()
 
 func mark_vacant(id) -> void:
 	var p = players.get(id)
@@ -484,7 +483,7 @@ func action(id, kind, arg) -> void:
 	elif kind == "lobby":
 		# result screen: Back to lobby (section 2.5)
 		if phase == "result":
-			SimPhases.to_lobby(self)
+			to_lobby()
 	elif kind == "bandage":
 		if p.state == 0 and SimPlayers.is_poisoned(self, p):
 			SimPlayers.note(self, p, "Poisoned: cannot heal")
@@ -579,6 +578,7 @@ func start_match(replay_seed: Variant = null) -> String:
 		next_id = 0
 	SimBosses.draw_bosses(self)
 	SimWorld.gen_nodes(self)
+	reset_node_state()
 	for p in players.values():
 		SimPlayers.reset_player(self, p)
 	SimPhases.dawn(self)
@@ -597,7 +597,7 @@ func tick(dt) -> void:
 	clock += dt
 	if phase == "result":
 		if managed and t <= 0:
-			SimPhases.to_lobby(self)
+			to_lobby()
 		return
 	for i in 3:
 		door_pause[i] -= dt
@@ -682,8 +682,8 @@ func snapshot() -> Variant:
 	var ps = {}
 	for id in players:
 		var p = players[id]
-		ps[id] = [p.name, p.role, p.pos, p.hp, p.maxhp, p.state, p.bleed, p.inv, p.weapon, p.armour, 0, p.swing > 0, p.aim, p.channel, p.revive_p, p.tp, p.note if p.note_t > 0 else "", p.kills, p.dmg, p.inside, p.entry, p.gather_acc, p.activity, p.activity_target, p.input_sequence, p.sel, p.craft_idx, p.craft_t / SimPlayers.player_craft_duration(self, p, int(p.craft_idx)) if p.craft_idx >= 0 else 0.0, p.revives, p.taken, p.get("haste_until", 0.0) > clock, p.get("repair_kit_t", 0.0), p.open_chest, p.unlock_chest, float(p.unlock_t) / CHEST_UNLOCK_TIME, p.chest_use_seq]
-	return {"chat": chat.snapshot(), "audio": audio_events.duplicate(), "ph": phase, "t": t, "k": k, "base": base_hp, "doors": doors, "active": active, "ps": ps, "attack_pose": snapshot_attack_poses(), "hit_reactions": snapshot_hit_reactions(), "poisoned": snapshot_poisoned(), "slowed": snapshot_slowed(), "rooted": snapshot_rooted(), "en": enemies.map(func(e): return [e.id, e.type, e.pos, e.hp, e.maxhp, e.r, e.get("kind", -1), SimBosses.boss_look(self, e), e.get("face", 0.0), e.get("swing", 0.0) > 0, e.get("stun_until", 0.0) > clock, e.get("slow_until", 0.0) > clock, float(e.get("act_t", 0.0)), clock - float(e.get("slam_at", -99.0))]), "chains": SimChainwarden.snapshot(self), "proj": proj.map(func(b): return [b.pos, b.get("kind", "spit"), Vector2(b.vel).angle()]), "tele": tele.filter(func(tl): return not tl.get("hidden", false)).map(func(tl): return [tl.pos, tl.r, tl.t / tl.dur, tl.kind, tl.end, tl.ang, tl.spread, tl.get("acid_from", null), tl.get("fx_style", ""), tl.get("ring_inner", 0.0)]), "acid_pools": SimBosses.acid_pools_snapshot(self), "boss_fx": SimBossSkills.snapshot(self), "nodes": snapshot_nodes(), "drops": drops.map(func(d): return [d.pos, d.item, d.n, d.ttl]), "msg": msg if msg_t > 0 or phase == "result" else "", "unlock": unlock, "votes": votes.size(), "voters": votes.keys(), "need": ceili(0.6 * self.humans()), "leader": self.leader(), "mode": mode, "ext": ext, "pads": pad_clear, "broken": broken, "dpause": door_pause.map(func(v): return v > 0), "inside_en": SimPhases.enemy_inside(self), "tw": towers.filter(func(tw): return tw != null).map(func(tw): return [tw.slot, tw.pos, tw.hp, tw.wrecked, tw.target != null, tw.target if tw.target != null else Vector2.ZERO]), "free_tower": free_tower, "nq": [SimNightSpawns.night_killed(self), night_quota], "sup": SimSupplies.supply_snapshot(self), "chests": SimSupplies.chest_contents_snapshot(self), "rescue": SimSupplies.rescue_snapshot(self), "construction": SimConstruction.construction_snapshot(self), "boss_next": SimBosses.boss_kind_for(self, k) if k == 2 or k == 4 else -1, "sto": storage, "walls": built_walls.map(func(w): return [w.pos, w.vert, w.hp, w.maxhp, w.kind]), "result": result, "result_info": result_info, "tactical": SimTacticalItems.tactical_snapshot(self), "arrows": arrows.map(func(a): return [a.pos, a.vel.angle(), a.get("explosive", false)])}
+		ps[id] = [p.name, p.role, p.pos, p.hp, p.maxhp, p.state, p.bleed, p.inv.duplicate(true), p.weapon, p.armour, 0, p.swing > 0, p.aim, p.channel, p.revive_p, p.tp, p.note if p.note_t > 0 else "", p.kills, p.dmg, p.inside, p.entry, p.gather_acc, p.activity, p.activity_target, p.input_sequence, p.sel, p.craft_idx, p.craft_t / SimPlayers.player_craft_duration(self, p, int(p.craft_idx)) if p.craft_idx >= 0 else 0.0, p.revives, p.taken, p.get("haste_until", 0.0) > clock, p.get("repair_kit_t", 0.0), p.open_chest, p.unlock_chest, float(p.unlock_t) / CHEST_UNLOCK_TIME, p.chest_use_seq]
+	return {"room_revision": room_revision, "audio": audio_events.duplicate(), "ph": phase, "t": t, "k": k, "base": base_hp, "doors": doors.duplicate(), "active": active.duplicate(), "ps": ps, "attack_pose": snapshot_attack_poses(), "hit_reactions": snapshot_hit_reactions(), "poisoned": snapshot_poisoned(), "slowed": snapshot_slowed(), "rooted": snapshot_rooted(), "en": enemies.map(func(e): return [e.id, e.type, e.pos, e.hp, e.maxhp, e.r, e.get("kind", -1), SimBosses.boss_look(self, e), e.get("face", 0.0), e.get("swing", 0.0) > 0, e.get("stun_until", 0.0) > clock, e.get("slow_until", 0.0) > clock, float(e.get("act_t", 0.0)), clock - float(e.get("slam_at", -99.0))]), "chains": SimChainwarden.snapshot(self), "proj": proj.map(func(b): return [b.pos, b.get("kind", "spit"), Vector2(b.vel).angle()]), "tele": tele.filter(func(tl): return not tl.get("hidden", false)).map(func(tl): return [tl.pos, tl.r, tl.t / tl.dur, tl.kind, tl.end, tl.ang, tl.spread, tl.get("acid_from", null), tl.get("fx_style", ""), tl.get("ring_inner", 0.0)]), "acid_pools": SimBosses.acid_pools_snapshot(self), "boss_fx": SimBossSkills.snapshot(self), "drops": drops.map(func(d): return [d.pos, d.item, d.n, d.ttl]), "msg": msg if msg_t > 0 or phase == "result" else "", "unlock": unlock, "votes": votes.size(), "voters": votes.keys(), "need": ceili(0.6 * self.humans()), "leader": self.leader(), "mode": mode, "ext": ext, "pads": pad_clear.duplicate(), "broken": broken.duplicate(), "dpause": door_pause.map(func(v): return v > 0), "inside_en": SimPhases.enemy_inside(self), "tw": towers.filter(func(tw): return tw != null).map(func(tw): return [tw.slot, tw.pos, tw.hp, tw.wrecked, tw.target != null, tw.target if tw.target != null else Vector2.ZERO]), "free_tower": free_tower, "nq": [SimNightSpawns.night_killed(self), night_quota], "sup": SimSupplies.supply_snapshot(self), "chests": SimSupplies.chest_contents_snapshot(self), "rescue": SimSupplies.rescue_snapshot(self), "construction": SimConstruction.construction_snapshot(self), "boss_next": SimBosses.boss_kind_for(self, k) if k == 2 or k == 4 else -1, "sto": storage.duplicate(true), "walls": built_walls.map(func(w): return [w.pos, w.vert, w.hp, w.maxhp, w.kind]), "result": result, "result_info": result_info, "tactical": SimTacticalItems.tactical_snapshot(self), "arrows": arrows.map(func(a): return [a.pos, a.vel.angle(), a.get("explosive", false)])}
 
 static func snapshot_for(data: Dictionary, recipient: int) -> Dictionary:
 	var scoped := data.duplicate()
@@ -698,30 +698,26 @@ func tick_bots(dt: float) -> void:
 	Bots.tick(self, bot_step_accumulator)
 	bot_step_accumulator = 0
 
-# Most resources are unchanged between snapshots; reuse their immutable records instead of allocating
-# hundreds of dictionaries/arrays every 50 ms now that the whole forest can be gathered.
-func snapshot_nodes() -> Variant:
-	var current = nodes
-	if not is_same(current, harvest_snapshot_source) or current.size() != harvest_snapshot_state.size():
-		harvest_snapshot_source = current
-		harvest_snapshot = []
-		harvest_snapshot_state.clear()
-	var i: int = 0
-	while i < current.size():
-		var n = current[i]
-		var state = [int(n.get("type")), Vector2(n.get("pos")), int(n.get("amount")), Cs.s(n.get("sprite", "")), Harvestables.radius(n)]
-		if i < harvest_snapshot_state.size() and harvest_snapshot_state[i] == state:
-			i += 1
-			continue
-		var record = [state[0], state[1], state[2], state[3], state[4]]
-		if i < harvest_snapshot_state.size():
-			harvest_snapshot_state[i] = state
-			harvest_snapshot[i] = record
-		else:
-			harvest_snapshot_state.append(state)
-			harvest_snapshot.append(record)
-		i += 1
-	return harvest_snapshot
+func reset_node_state() -> void:
+	room_revision += 1
+	node_changes.clear()
+
+func snapshot_nodes() -> Array:
+	return nodes.map(func(n): return [int(n.type), Vector2(n.pos), int(n.amount), Cs.s(n.get("sprite", "")), Harvestables.radius(n)])
+
+func set_node_amount(node: Dictionary, amount: int) -> void:
+	if node.amount == amount:
+		return
+	node.amount = amount
+	node_changes[nodes.find(node)] = amount
+
+func take_node_changes() -> PackedInt32Array:
+	var changes := PackedInt32Array()
+	for index in node_changes:
+		changes.append(index)
+		changes.append(node_changes[index])
+	node_changes.clear()
+	return changes
 
 # --- the parts' functions that other scripts call on GameSim ---
 func draw_bosses() -> void:
@@ -896,7 +892,10 @@ func say(s) -> void:
 	SimPlayers.say(self, s)
 
 func to_lobby() -> void:
+	var clear_nodes: bool = managed and not nodes.is_empty()
 	SimPhases.to_lobby(self)
+	if clear_nodes:
+		reset_node_state()
 
 func check_end(dt) -> void:
 	SimPhases.check_end(self, dt)

@@ -13,6 +13,7 @@ func _ready() -> void:
 	sim.nodes = []
 	for type in range(4):
 		sim.nodes.append({"type": type, "pos": Vector2(900 + type * 100, 900), "amount": 5})
+	sim.reset_node_state()
 	on_snap(sim.snapshot())
 	for type in range(4):
 		if harvest_view.gather_animation(Vector2(900 + type * 100, 900)) != expected[type]:
@@ -20,11 +21,13 @@ func _ready() -> void:
 			return
 	# A new world at the same node count must replace the cached resource classification too.
 	sim.nodes[0]["type"] = 2
+	sim.reset_node_state()
 	on_snap(sim.snapshot())
 	if harvest_view.gather_animation(Vector2(900, 900)) != "gather_herb":
 		Cs.fail("Stale resource animation cache")
 		return
 	sim.nodes[0]["type"] = 0
+	sim.reset_node_state()
 	on_snap(sim.snapshot())
 	for skin in ["scout", "healer", "engineer"]:
 		var info = cinfo.chars[skin]

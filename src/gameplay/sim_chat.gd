@@ -2,7 +2,6 @@ class_name SimChat
 extends RefCounted
 
 ## Match-scoped team messages. Sender identity and quick-chat positions come from the simulation.
-## This uses the action/snapshot API so a future network transport can share the same channel.
 const MAX_LENGTH: int = 160
 const HISTORY_LIMIT: int = 80
 const SEND_INTERVAL: float = 1.0
@@ -18,12 +17,14 @@ const QUICK: Array = [
 ]
 
 var messages: Array = []
+var pending: Array = []
 var sequence: int = 0
 var elapsed: float = 0.0
 var last_sent: Dictionary = {}
 
 func clear() -> void:
 	messages.clear()
+	pending.clear()
 	last_sent.clear()
 	# Keep IDs increasing when starting a second match in the same session.
 
@@ -80,10 +81,12 @@ func send(sim, id: int, payload: Variant, quick: bool = false) -> bool:
 	sequence += 1
 	last_sent[id] = elapsed
 	messages.append({"id": sequence, "player": id, "name": clean_text(str(p.name), 16), "role": int(p.role), "text": text_, "quick": quick_id, "pos": Vector2(p.pos), "location": location})
+	pending.append(messages[-1])
 	if messages.size() > HISTORY_LIMIT:
 		messages.pop_front()
 	return true
 
-func snapshot() -> Array:
-	# Records are immutable after insertion; do not deep-copy eighty messages twenty times a second.
-	return messages.duplicate()
+func take_messages() -> Array:
+	var updates := pending
+	pending = []
+	return updates

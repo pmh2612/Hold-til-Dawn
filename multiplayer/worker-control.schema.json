@@ -90,7 +90,7 @@
         "leader": {"type": "integer", "minimum": 0},
         "pid": {"type": "integer", "minimum": 1},
         "protocol": {"const": 1},
-        "content": {"const": "island-7"},
+        "content": {"const": "island-8"},
         "seed": {"type": "string", "pattern": "^-?[0-9]+$", "description": "World seed as a decimal string, sent only in the authenticated result state."}
       }
     },
@@ -112,7 +112,7 @@
         "leader": {"type": "integer", "minimum": 0},
         "pid": {"type": "integer", "minimum": 1},
         "protocol": {"const": 1},
-        "content": {"const": "island-7"},
+        "content": {"const": "island-8"},
         "seed": {"type": "string", "pattern": "^-?[0-9]+$", "description": "World seed as a decimal string, sent only in the authenticated result state."},
         "sequence": {"type": "integer", "minimum": 1},
         "maxFrameMs": {"type": "integer", "minimum": 0}
@@ -268,7 +268,7 @@
     "reservationCodes": ["reserved", "invalid_request", "expired", "recovering", "request_conflict", "room_started", "creator_pending", "creator_exists", "full", "identity_in_use", "busy", "unavailable", "cancelled", "admitted", "insertion_failed"],
     "enetAdmission": {
       "version": 1,
-      "content": "island-7-client-1",
+      "content": "island-8-client-1",
       "versionPolicy": "The admission content string identifies the client build, including map compatibility and the format of admitted gameplay payloads. Bump the protocol on incompatible changes to the admission exchange.",
       "rpcRoot": "/root/Main",
       "procedure": [

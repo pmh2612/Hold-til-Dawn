@@ -45,6 +45,7 @@ func _run_checks() -> void:
 	_check_worker_actions()
 	_check_match()
 	_check_match_identity()
+	_check_reliable_room_state()
 	_check_chest_snapshots()
 	_check_timeout_paths()
 	_check_stalled_input()
@@ -248,6 +249,9 @@ func _check_admission() -> void:
 	var nonce := Protocol.random_hex(32)
 	w.connected(3, 0)
 	check(w.challenge(3, Worker.PROTOCOL, Worker.CONTENT, ticket.ticketId, nonce, 0).code == "incompatible_content", "pre-acknowledgement client build rejected")
+	w.disconnected(3, 0)
+	w.connected(3, 0)
+	check(w.challenge(3, Worker.PROTOCOL, "island-7-client-1", ticket.ticketId, nonce, 0).code == "incompatible_content", "client with the old snapshot layout is rejected during admission")
 	for peer in [4, 5, 6, 7, 8]:
 		var challenge := _challenge(w, peer, ticket.ticketId, nonce, 0)
 		var proof := _proof(w, peer, ticket, nonce, challenge.challenge)
@@ -703,6 +707,49 @@ func _check_match_identity() -> void:
 	check(w.state() == "playing" and w.sim.seed_at_start == world_seed and not rematch.has("seed")
 		and rematch_id is int and rematch_id != 0 and rematch_id != match_id,
 		"a rematch gets a new ID even with the same world seed")
+	check(rematch.room_revision > started.room_revision, "a rematch requires fresh reliable room state")
+
+
+func _check_reliable_room_state() -> void:
+	var sim := GameSim.new()
+	sim.add_player(1, "Engineer", 2)
+	sim.start_match(42)
+	var client := Main.new()
+	root.add_child(client)
+	client.my_id = 1
+	client.headless_session = true
+	client.s_snap(sim.snapshot())
+	check(client.snap.is_empty(), "a gameplay snapshot arriving before reliable room state is ignored")
+	client.s_room_state(sim.room_revision, sim.snapshot_nodes(), sim.chat.messages)
+	client.s_snap(sim.snapshot())
+	var old_snapshot: Dictionary = sim.snapshot()
+	sim.set_node_amount(sim.nodes[0], 0)
+	sim.action(1, "chat", "Scouted the island")
+	# Drop the dynamic snapshot containing this tick's player and generator state.
+	client.s_node_changes(sim.take_node_changes())
+	client.s_chat_messages(sim.chat.take_messages())
+	check(client.snap.nodes[0][2] == 0 and client.chat_ui.history.size() == 1,
+		"node depletion and chat reach a client without a subsequent dynamic snapshot")
+	sim.to_lobby()
+	check(sim.add_player(2, "Scout", 0), "a direct lobby admits a player between matches")
+	client.free()
+	var late := Main.new()
+	root.add_child(late)
+	late.my_id = 2
+	late.headless_session = true
+	late.s_room_state(sim.room_revision, sim.snapshot_nodes(), sim.chat.messages)
+	late.s_snap(sim.snapshot())
+	check(late.snap.ph == "lobby" and late.snap.nodes[0][2] == 0 and late.chat_ui.history.size() == 1
+		and late.chat_ui.history[0].text == "Scouted the island",
+		"admission state includes already-depleted nodes and prior chat")
+	sim.start_match(42)
+	late.s_room_state(sim.room_revision, sim.snapshot_nodes(), sim.chat.messages)
+	late.s_snap(old_snapshot)
+	check(late.snap.ph == "lobby", "a snapshot from the prior match cannot use the rematch's room state")
+	late.s_snap(sim.snapshot())
+	check(late.snap.ph == "day" and late.snap.nodes[0][2] > 0 and late.chat_ui.history.is_empty(),
+		"a rematch replaces the depleted resource layout and old chat")
+	late.free()
 
 
 func _check_timeout_paths() -> void:

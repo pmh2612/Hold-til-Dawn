@@ -38,6 +38,7 @@ func _ready() -> void:
 		p.pos = pos + Vector2(0, 40)
 		p.activity = "gather"
 		p.activity_target = pos
+	sim.reset_node_state()
 	my_id = -1
 	on_snap(sim.snapshot())
 	# catch (Exception E) dropped
@@ -50,7 +51,7 @@ func _process(delta: float) -> void:
 		return
 	clock = review_frame * 0.1
 	for n in sim.nodes:
-		n["amount"] = maxi(0, 5 - int(float(clock) * 0.35))
+		sim.set_node_amount(n, maxi(0, 5 - int(float(clock) * 0.35)))
 	for id in sim.players:
 		var p = sim.players[id]
 		p.gather_acc = fposmod(float(clock) * 0.35, 1)

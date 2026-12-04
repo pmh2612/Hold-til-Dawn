@@ -100,6 +100,26 @@ func _ready() -> void:
 	after.doors[0] = 590
 	event(before, after, "door_hit")
 	event(after, before, "repair")
+	var local := GameSim.new()
+	local.add_player(1, "Engineer", 2)
+	local.phase = "day"
+	advance_clock()
+	audio.sound_last.clear()
+	host.snap = local.snapshot()
+	var host_before: Dictionary = host.snap
+	local.doors[0] -= 10
+	host.on_snap(local.snapshot())
+	check(audio.sound_last.has("door_hit"), "local host hears a door hit after simulation mutates the live door array")
+	local.active.append(0)
+	local.pad_clear[0] = 1.0
+	local.broken[0] = true
+	local.storage[0] = ["wood", 1]
+	local.players[1].inv[0] = ["stone", 1]
+	var stocked: Dictionary = local.snapshot()
+	local.storage[0][1] += 1
+	local.players[1].inv[0][1] += 1
+	check(host_before.active.is_empty() and host_before.pads[0] == 0 and not host_before.broken[0]
+		and stocked.sto[0][1] == 1 and stocked.ps[1][7][0][1] == 1, "local snapshots keep independent arrays and inventory slots")
 	after = before.duplicate(true)
 	after.tw = [[0, Vector2.ZERO, 300, false, true, Vector2.ZERO]]
 	event(before, after, "build")
