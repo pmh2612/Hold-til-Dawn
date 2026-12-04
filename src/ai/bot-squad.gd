@@ -229,7 +229,7 @@ func _tactical_event(sim, crew: Array) -> Array:
 	return crew.map(func(p):
 		var nearby = _near_foe(sim, p)
 		return [nearby != null, p.hp < 0.65 * p.maxhp, _channeling(sim, p),
-			sim.count(p, "bandage") > 0, sim.count(p, "herb") >= 6, sim.count(p, "wood") >= _wood_goal(sim), sim.count(p, "healing_flask") > 0])
+			sim.count(p, "bandage") > 0, sim.count(p, "herb") >= GameSim.RECIPES[GameSim.recipe_idx("healing_flask")][1].herb, sim.count(p, "wood") >= _wood_goal(sim), sim.count(p, "healing_flask") > 0])
 
 
 func _near_foe(sim, p):
@@ -378,7 +378,7 @@ func _options(sim, crew: Array, doors: Array) -> Array[Dictionary]:
 			job = {"kind": "prepare", "target": -1, "repair_wood_goal": _wood_goal(sim) if p.role == 2 else 0}
 			if model_first:
 				var material := "wood" if p.role == 2 else "herb"
-				var goal := _wood_goal(sim) if p.role == 2 else 6
+				var goal := _wood_goal(sim) if p.role == 2 else int(GameSim.RECIPES[GameSim.recipe_idx("healing_flask")][1].herb)
 				job = {"kind": "stockpile", "target": -1, "material": material, "goal": goal} if sim.count(p, material) < goal else {"kind": "hold", "target": -1}
 		else:
 			job = {"kind": "guard", "target": doors[i % doors.size()].id}
@@ -791,13 +791,14 @@ func _survival_event(sim, p, job: Dictionary, action: String) -> void:
 		"action": action, "clock": sim.clock, "hp": p.hp}))
 
 
-func _gather_for_craft(sim, p, job: Dictionary, dt: float) -> bool:
-	var recipe: Array = GameSim.RECIPES[job.target]
+func _gather_for_craft(sim, p, job: Dictionary, dt: float, recipe_id: int = -1) -> bool:
+	var target: int = job.target if recipe_id < 0 else recipe_id
+	var recipe: Array = GameSim.RECIPES[target]
 	for item in recipe[1]:
 		if sim.craft_have(p, item) < recipe[1][item]:
 			return _material(sim, p, job, item, dt)
-	var active := _craft(sim, p, job, job.target, dt)
-	job.crafting = p.craft_idx == job.target
+	var active := _craft(sim, p, job, target, dt)
+	job.crafting = p.craft_idx == target
 	return active
 
 
@@ -843,13 +844,14 @@ func _trip(sim, p, job: Dictionary, dt: float) -> bool:
 			for i in open.slots.size():
 				var slot = open.slots[i]
 				if slot != null and slot[0] in GameSim.COMPONENT_IDS:
-					var destination := Bots._find_inv_slot_for(p, slot[0], false)
+					var destination := Bots._find_inv_slot_for(p, slot[0], true)
 					if destination >= 0:
 						var before: int = sim.count(p, slot[0])
 						sim.move_slot(p, ["chest:" + str(open.id), i, "inv", destination])
 						if sim.count(p, slot[0]) > before:
 							_count("radio_parts_looted")
-			_visited[job.target] = true
+			if not open.slots.any(func(slot): return slot != null and slot[0] in GameSim.COMPONENT_IDS):
+				_visited[job.target] = true
 			_count("chests_opened")
 			job.returning = true
 			return true
@@ -895,7 +897,7 @@ func _prepare(sim, p, job: Dictionary, dt: float) -> bool:
 		if sim.count(p, "repair_kit") > 0 and Bots.repair(sim, p, dt):
 			return true
 		if sim.base_hp <= GameSim.BASE_HP - 100 and sim.count(p, "repair_kit") == 0:
-			return _gather_for_craft(sim, p, {"target": GameSim.recipe_idx("repair_kit")}, dt)
+			return _gather_for_craft(sim, p, job, dt, GameSim.recipe_idx("repair_kit"))
 		if sim.count(p, "wood") < _wood_goal(sim):
 			for i in sim.storage.size():
 				var slot = sim.storage[i]
@@ -922,8 +924,9 @@ func _prepare(sim, p, job: Dictionary, dt: float) -> bool:
 				return _material(sim, p, job, material, dt)
 		return _craft(sim, p, job, GameSim.recipe_idx("long_spear"), dt)
 	if p.role == 1:
-		if sim.count(p, "herb") < 8 and sim.count(p, "wood") < 6:
-			return _material(sim, p, job, "herb" if sim.count(p, "herb") < 6 else "wood", dt)
+		var herb_goal: int = GameSim.RECIPES[GameSim.recipe_idx("healing_flask")][1].herb
+		if sim.count(p, "herb") < herb_goal + 2 and sim.count(p, "wood") < 6:
+			return _material(sim, p, job, "herb" if sim.count(p, "herb") < herb_goal else "wood", dt)
 		var before: int = sim.count(p, "herb") + sim.count(p, "wood")
 		if Bots.deposit_surplus(sim, p, absi(p.id), 3, dt):
 			if sim.count(p, "herb") + sim.count(p, "wood") < before:

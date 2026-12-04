@@ -87,7 +87,59 @@ func _check_replacement_storage() -> void:
 		all_deposited = all_deposited and deposited
 	_check(all_deposited, "Full replacement bags bank from four starts in 30 seconds at the storage chest")
 
+func _check_prepare_and_chest_failures() -> void:
+	var sim := GameSim.new()
+	sim.bot_squad = Squad.new()
+	var squad = sim.bot_squad
+	sim.add_player(1, "Scout", 0)
+	sim.action(1, "add_bot", 0)
+	_check(sim.start_match(37).is_empty(), "Prepare and chest fixture starts")
+	var engineer: Dictionary = sim.players[-1]
+	engineer.inv = SimInventory.empty_slots(GameSim.INV_SLOTS)
+	for i in engineer.inv.size():
+		engineer.inv[i] = ["bandage", SimInventory.stack_of("bandage")]
+	sim.base_hp = GameSim.BASE_HP - 150
+	var job := {"kind": "prepare", "target": -1}
+	squad.jobs[engineer.id] = job
+	squad.run(sim, engineer, 0.05)
+	_check(not squad.jobs.has(engineer.id) and squad.metrics.get("stalled", 0) == 1, "A blocked repair kit fails the prepare job once")
+	engineer.inv = SimInventory.empty_slots(GameSim.INV_SLOTS)
+	sim.storage = SimInventory.empty_slots(GameSim.STORAGE_SLOTS)
+	engineer.pos = Squad.BENCH
+	var origin: Vector2 = engineer.pos
+	job = {"kind": "prepare", "target": -1}
+	squad.jobs[engineer.id] = job
+	squad.run(sim, engineer, 0.05)
+	engineer.pos = origin
+	sim.clock += 8.1
+	squad.run(sim, engineer, 0.05)
+	_check(not squad.jobs.has(engineer.id) and squad.metrics.get("stalled", 0) == 2, "A stuck repair kit gathering trip fails after eight seconds")
+	var scout: Dictionary = sim.players[1]
+	scout.inv = SimInventory.empty_slots(GameSim.INV_SLOTS)
+	for i in scout.inv.size():
+		scout.inv[i] = ["wood", SimInventory.stack_of("wood")]
+	var chest = sim.exploration_chests[0]
+	chest.opened = true
+	chest.slots[0] = [GameSim.COMPONENT_IDS[0], 1]
+	scout.pos = chest.pos
+	scout.open_chest = chest.id
+	var trip := {"kind": "expedition", "target": chest.landmark, "chest": chest.id, "unlock_committed": true}
+	squad.jobs[scout.id] = trip
+	squad._trip(sim, scout, trip, 0.05)
+	_check(sim.count(scout, GameSim.COMPONENT_IDS[0]) > 0 or not squad._visited.has(chest.landmark), "A full bag cannot mark an unlooted radio part visited")
+	for i in scout.inv.size():
+		scout.inv[i] = ["bandage", SimInventory.stack_of("bandage")]
+	chest.slots[0] = [GameSim.COMPONENT_IDS[0], 1]
+	squad._visited.erase(chest.landmark)
+	squad._trip(sim, scout, trip, 0.05)
+	_check(not squad._visited.has(chest.landmark), "A chest stays unvisited when no inventory slot can take its radio part")
+
+
 func _initialize() -> void:
+	if "--prepare-chest-only" in OS.get_cmdline_user_args():
+		_check_prepare_and_chest_failures()
+		quit(int(failures > 0))
+		return
 	if "--replacement-storage-only" in OS.get_cmdline_user_args():
 		_check_replacement_storage()
 		print("bot-squad-check: %d failures" % failures)
@@ -97,6 +149,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	_check_prepare_and_chest_failures()
 	_check_replacement_day()
 	_check_replacement_storage()
 	var sim := GameSim.new()
@@ -320,7 +373,7 @@ func _check_ordered_supplies(squad: RefCounted, sim: GameSim, healer: Dictionary
 	sim.enemies.clear()
 	healer.pos = Squad.BENCH
 	healer.hp = 45
-	sim.set_count(healer, "herb", 2)
+	sim.set_count(healer, "herb", GameSim.RECIPES[GameSim.recipe_idx("bandage")][1].herb)
 	sim.set_count(healer, "bandage", 0)
 	next_choice.index = -1
 	squad.update(sim)
@@ -390,6 +443,7 @@ func _check_local_survival(squad, sim: GameSim) -> void:
 	_check(sim.count(healer, "healing_flask") == 0 and healer.hp > 20 and squad.metrics.get("survival_area_heal") == 1,
 		"A wounded Healer heals itself from the normal area item")
 	sim.tactical_areas.clear()
+	sim.clock += SimTacticalItems.BOT_HEAL_GAP
 	healer.channel = 0.0
 	healer.item_cd = 0.0
 	var scout: Dictionary = sim.players[1]
