@@ -195,11 +195,21 @@ func sfx(cue: String, at = null, db := -5., pitch_jitter := .045, priority: int 
 	if priority >= 2:
 		music_duck_until = maxf(music_duck_until, now + 1.1)
 
+## Hosted snapshots carry the verdict as the String "won" / "lost" / "no_winner" while offline ones
+## carry [win, why, night]. Yields "win", "loss", or "" when the match ended without a winner.
+static func result_outcome(result) -> String:
+	if result is Array:
+		return "win" if result[0] else "loss"
+	if result == "won":
+		return "win"
+	if result == "no_winner":
+		return ""
+	return "loss"
+
 static func music_for(snap: Dictionary) -> String:
 	var ph: String = snap.get("ph", "")
 	if ph == "result":
-		var outcome = snap.get("result")
-		return "win" if outcome != null and outcome[0] else "loss"
+		return result_outcome(snap.get("result"))
 	if ph in ["night", "dusk"]:
 		if snap.get("en", []).any(func(e): return e[1] == GameSim.BOSS and e[3] > 0):
 			return "boss"
@@ -558,5 +568,6 @@ func phase_sound(ph: String, old_ph: String, d: Dictionary) -> void:
 		"dusk": sfx("dusk_horn", null, -6., 0., 3)
 		"night": sfx("night_gong", null, -8., 0., 2)
 		"result":
-			var r = d.get("result")
-			sfx("win" if r != null and r[0] else "lose", null, -9., 0., 3)
+			var outcome := result_outcome(d.get("result"))
+			if outcome != "":
+				sfx("win" if outcome == "win" else "lose", null, -9., 0., 3)

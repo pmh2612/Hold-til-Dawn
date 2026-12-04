@@ -216,6 +216,28 @@ func check_new_audio(audio: Sound) -> void:
 		data.ph = "result"
 		data.result = [won, "", 5]
 		check(Sound.music_for(data) == ("win" if won else "loss"), "result screen selects its own one-shot score")
+	for hosted in [["won", "win"], ["lost", "loss"], ["no_winner", ""]]:
+		var data := base.duplicate(true)
+		data.ph = "result"
+		data.result = hosted[0]
+		check(Sound.music_for(data) == hosted[1], "hosted %s verdict selects %s music" % [hosted[0], hosted[1] if hosted[1] != "" else "neither score"])
+	for hosted in [["won", "win"], ["lost", "lose"]]:
+		var before := base.duplicate(true)
+		var after := base.duplicate(true)
+		before.ph = "night"
+		after.ph = "result"
+		after.result = hosted[0]
+		event(before, after, hosted[1])
+	var vote_before := base.duplicate(true)
+	var vote_after := base.duplicate(true)
+	vote_before.ph = "night"
+	vote_after.ph = "result"
+	vote_after.result = "no_winner"
+	advance_clock()
+	host.sound.sound_last.clear()
+	host.snap = vote_before
+	audio.from_snap(vote_after)
+	check(not audio.sound_last.has("win") and not audio.sound_last.has("lose"), "hosted no_winner verdict plays no sting")
 	var data := base.duplicate(true)
 	data.ph = "night"
 	data.en = [[100,GameSim.BOSS,Vector2.ZERO,100,100,32,0,"",0,false,false,false]]
