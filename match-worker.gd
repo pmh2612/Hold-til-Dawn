@@ -9,7 +9,9 @@ const CAPACITY := 5
 const TRANSPORT_PEERS := 13
 const HANDSHAKE_MS := 5000
 const CHALLENGE_MS := 3000
+const UNADMITTED_SLACK := 2
 const MAX_UNADMITTED_PER_ADDRESS := 5
+const MAX_INPUTS_PER_TICK := 4
 const ACTIVE_IDLE_MS := 900
 const MAX_INPUT_SILENCE_MS := 12000
 const MAX_PAUSE_MS_PER_PEER := 20000
@@ -37,6 +39,7 @@ var creator_admitted := false
 var admitted := {} # peer -> identity
 var last_input := {}
 var input_acks := {}
+var inputs_this_tick := {}
 var pause_spent := {}
 var pause_checked_at := 0
 var reservations := {} # ticket -> reservation
@@ -89,7 +92,10 @@ static func _valid_name(value: Variant) -> bool:
 	if not value is String or value.length() > 64 or value.strip_edges().is_empty():
 		return false
 	for i in value.length():
-		if value.unicode_at(i) < 32 or value.unicode_at(i) == 127:
+		var codepoint: int = value.unicode_at(i)
+		if codepoint < 0x20 or codepoint in [0x7f, 0x061c, 0x200b, 0x200e, 0x200f, 0x2060, 0xfeff] \
+				or (codepoint >= 0x202a and codepoint <= 0x202e) or (codepoint >= 0x2066 and codepoint <= 0x2069) \
+				or (codepoint >= 0xd800 and codepoint <= 0xdfff):
 			return false
 	return true
 
@@ -313,13 +319,20 @@ static func _address_key(address: String) -> String:
 
 
 func connected(peer: int, now: int, address: String = "") -> bool:
-	if admitted.has(peer) or attempts.has(peer):
+	if state() != "waiting" or admitted.has(peer) or attempts.has(peer):
 		return false
+	var budget := UNADMITTED_SLACK
+	for reservation in reservations.values():
+		if now < reservation.until:
+			budget += 1
 	var address_key := _address_key(address)
-	if not address_key.is_empty():
-		var pending := attempts.values().filter(func(attempt): return attempt.address_key == address_key and not _attempt_expired(attempt, now)).size()
-		if pending >= MAX_UNADMITTED_PER_ADDRESS:
-			return false
+	var from_address := 0
+	for attempt in attempts.values():
+		if not _attempt_expired(attempt, now):
+			budget -= 1
+			from_address += int(attempt.address_key == address_key)
+	if budget <= 0 or from_address >= MAX_UNADMITTED_PER_ADDRESS:
+		return false
 	attempts[peer] = {"until": now + HANDSHAKE_MS, "address_key": address_key}
 	return true
 
@@ -392,6 +405,7 @@ func disconnected(peer: int, now: int) -> void:
 	admitted.erase(peer)
 	last_input.erase(peer)
 	input_acks.erase(peer)
+	inputs_this_tick.erase(peer)
 	pause_spent.erase(peer)
 	ready.erase(peer)
 	votes.erase(peer)
@@ -538,6 +552,10 @@ func action(peer: int, kind: String, arg: Variant, now := 0) -> void:
 func receive_input(peer: int, sequence: int, now: int) -> bool:
 	if not admitted.has(peer) or sequence <= input_acks.get(peer, 0):
 		return false
+	var count: int = inputs_this_tick.get(peer, 0)
+	if count >= MAX_INPUTS_PER_TICK:
+		return false
+	inputs_this_tick[peer] = count + 1
 	_charge_pause(now)
 	last_input[peer] = now
 	input_acks[peer] = sequence
@@ -564,6 +582,7 @@ func _charge_pause(now: int) -> void:
 
 
 func update_game(dt: float, now: int) -> Array:
+	inputs_this_tick.clear()
 	_expire_tickets(now)
 	var timed_out := []
 	for peer in attempts.keys():

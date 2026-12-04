@@ -125,18 +125,28 @@ func _run() -> void:
 	await _wait_for("offline deadline", func(): return offline.status.text == "Server offline")
 	assert(offline.front_end.refresh_btn.text == "Retry" and offline_event.at - offline_at <= 5350)
 	assert(bob.connection == Client.Connection.DIRECTORY)
-	# Play Solo with a dead directory: every role starts a three-player crew, late directory callbacks cannot
-	# interrupt it, the pause overlay hides the phase banner, and leaving restores a working online title.
+	# Play Solo with a dead directory, choose bots only when needed, and return to the online title.
 	for role in [2, 1, 0]:
 		offline.role_opt.selected = role
 		offline.front_end.solo_btn.pressed.emit()
 		await _wait_for("solo lobby reaches the client", func(): return offline.snap.get("ph") == "lobby")
+		assert(offline.sim.players.size() == 1, "Solo starts with no bots selected")
+		var bots := 0
+		if role != 2:
+			offline._lobby_ui()
+			assert(offline.front_end.start_btn.disabled, "Solo needs an Engineer before starting")
+			offline.front_end.roster[1].solo_role.item_selected.emit(3)
+			offline.front_end.roster[2].solo_role.item_selected.emit(2 - role)
+			bots = 2
+		offline._lobby_ui()
+		assert(not offline.front_end.start_btn.disabled)
 		offline.front_end.start_btn.pressed.emit()
-		assert(offline.solo and offline.sim != null and offline.sim.phase == "day" and offline.sim.players.size() == 3)
+		assert(offline.solo and offline.sim != null and offline.sim.phase == "day" and offline.sim.players.size() == 1 + bots)
+		assert(not offline.sim.nodes.is_empty() and not offline.sim.exploration_chests.is_empty(), "Solo generates authoritative resources and chests")
 		assert(offline.sim.players[1].role == role, "solo keeps the selected role")
 		assert(offline.sim.players.values().filter(func(p): return p.role == 2).size() == 1, "solo crew always has an Engineer")
-		assert(offline.sim.players.values().filter(func(p): return p.bot).size() == 2, "two bots fill the crew")
-		await _wait_for("solo match reaches the renderer", func(): return offline.snap.get("ph") == "day" and offline.snap.ps.size() == 3)
+		assert(offline.sim.players.values().filter(func(p): return p.bot).size() == bots, "only selected bots fill the crew")
+		await _wait_for("solo match reaches the renderer", func(): return offline.snap.get("ph") == "day" and offline.snap.ps.size() == 1 + bots)
 		if role == 2:
 			offline._reservation_rejected("lobby_offline")
 			offline._on_assignment({"udpEndpoint": {"port": alice.assigned_port}})

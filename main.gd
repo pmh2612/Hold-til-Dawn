@@ -62,6 +62,7 @@ static var MatchWorker: Script:
 const LobbyClient = preload("res://multiplayer/lobby-client.gd")
 const BOT_POLICY_PATH := "res://src/ai/bot-door-policy.gd"
 const WORKER_LIVE_MS := 4800
+const WORKER_INITIAL_STATE_MS := 2 * WORKER_LIVE_MS
 const MAX_SNAPSHOT_BYTES := 1_048_576
 enum Connection { DIRECTORY, RESERVING, CONNECTING, ADMITTED, CREW, MATCH }
 
@@ -374,11 +375,13 @@ func _on_peer_connected(id: int) -> void:
 	if peer == null:
 		transport.disconnect_peer(id)
 		return
-	_configure_enet_timeout(peer)
 	const WorkerScript = preload("res://match-worker.gd")
 	var admission_worker: WorkerScript = worker
 	if not admission_worker.connected(id, Time.get_ticks_msec(), peer.get_remote_address()):
-		transport.disconnect_peer(id)
+		# Release the ENet slot even if the refused peer never acknowledges a disconnect.
+		peer.peer_disconnect_now()
+		return
+	_configure_enet_timeout(peer)
 
 func _on_admission_result(code: String) -> void:
 	if connection != Connection.CONNECTING:
@@ -407,12 +410,13 @@ func s_admission_result(code: String) -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func c_admission_prove(proof: String) -> void:
-	if worker:
-		var id := multiplayer.get_remote_sender_id()
-		var result: String = worker.admit(id, proof, Time.get_ticks_msec())
-		s_admission_result.rpc_id(id, result)
-		if result == "admitted":
-			_send_room_state(id)
+	var id := multiplayer.get_remote_sender_id()
+	if not worker or not worker.attempts.has(id):
+		return
+	var result: String = worker.admit(id, proof, Time.get_ticks_msec())
+	s_admission_result.rpc_id(id, result)
+	if result == "admitted":
+		_send_room_state(id)
 
 func _on_admission_challenge(room: String, generation: String, challenge: String) -> void:
 	if connection != Connection.CONNECTING or admission.is_empty():
@@ -431,9 +435,9 @@ func s_admission_challenge(room: String, generation: String, challenge: String) 
 
 @rpc("any_peer", "call_remote", "reliable")
 func c_admission_begin(protocol: int, content: String, ticket: String, nonce: String) -> void:
-	if not worker:
-		return
 	var id := multiplayer.get_remote_sender_id()
+	if not worker or not worker.attempts.has(id):
+		return
 	var reply: Dictionary = worker.challenge(id, protocol, content, ticket, nonce, Time.get_ticks_msec())
 	if reply.code == "challenge":
 		s_admission_challenge.rpc_id(id, reply.roomId, reply.generation, reply.challenge)
@@ -442,10 +446,11 @@ func c_admission_begin(protocol: int, content: String, ticket: String, nonce: St
 
 @rpc("any_peer", "call_remote", "reliable")
 func c_join(pname: String, role: int) -> void:
-	if OS.is_debug_build() and sim and not worker:
-		var id := multiplayer.get_remote_sender_id()
-		if sim.add_player(id, pname, role):
-			_send_room_state(id)
+	if worker or not OS.is_debug_build() or not sim or not multiplayer.is_server():
+		return
+	var id := multiplayer.get_remote_sender_id()
+	if id > 1 and sim.add_player(id, pname, role):
+		_send_room_state(id)
 
 func _on_connected() -> void:
 	my_id = multiplayer.get_unique_id()
@@ -467,15 +472,25 @@ func _join() -> void:
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func c_input(pos: Vector2, aim: float, atk: bool, inter: bool, ent: bool, tp: int, sequence: int) -> void:
 	var id := multiplayer.get_remote_sender_id()
-	if sim and pos.is_finite() and is_finite(aim) and (not worker or worker.receive_input(id, sequence, Time.get_ticks_msec())):
+	if not _gameplay_rpc_allowed(id) or not pos.is_finite() or not is_finite(aim):
+		return
+	if not worker or worker.receive_input(id, sequence, Time.get_ticks_msec()):
 		sim.input(id, pos, aim, atk, inter, ent, tp, sequence)
 
 @rpc("any_peer", "call_remote", "reliable")
 func c_action(kind: String, arg: Variant) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if not _gameplay_rpc_allowed(id):
+		return
 	if worker:
-		worker.action(multiplayer.get_remote_sender_id(), kind, arg, Time.get_ticks_msec())
-	elif sim:
-		sim.action(multiplayer.get_remote_sender_id(), kind, arg)
+		worker.action(id, kind, arg, Time.get_ticks_msec())
+	else:
+		sim.action(id, kind, arg)
+
+func _gameplay_rpc_allowed(id: int) -> bool:
+	if id <= 1 or not sim or not multiplayer.is_server():
+		return false
+	return worker.admitted.has(id) if worker else OS.is_debug_build() and sim.players.has(id)
 
 func _send_room_state(peer: int) -> void:
 	s_room_state.rpc_id(peer, _room_state_wire(sim.snapshot_nodes(), sim.chat.messages))
@@ -523,6 +538,9 @@ func s_room_state(wire: Dictionary) -> void:
 		_apply_room_state(data.revision, data.nodes, data.get("history"))
 
 func _apply_room_state(revision: int, nodes: Array, history: Variant) -> void:
+	if connection == Connection.ADMITTED and room_revision < 0:
+		last_worker_packet = Time.get_ticks_msec()
+		last_worker_ack = last_worker_packet
 	room_revision = revision
 	room_nodes = nodes
 	harvest_view.node_colliders([])
@@ -569,10 +587,13 @@ func _unpack_snapshot(wire: Dictionary) -> Dictionary:
 func s_snap(d: Dictionary) -> void:
 	if my_id == 0 or connection in [Connection.RESERVING, Connection.CONNECTING]:
 		return
+	# Snapshot traffic cannot extend the deadline for the initial reliable state.
+	if connection == Connection.ADMITTED and room_revision < 0:
+		return
 	if d.has("snapshot"):
 		d = _unpack_snapshot(d)
-	# Reliable room state and unreliable snapshots can arrive in either order.
-	if d.get("room_revision", -2) != room_revision:
+	var revision = d.get("room_revision")
+	if not revision is int or revision < room_revision:
 		return
 	if connection >= Connection.ADMITTED:
 		if not d.get("room") is Dictionary or not d.get("ps") is Dictionary or not d.ps.has(my_id):
@@ -586,7 +607,11 @@ func s_snap(d: Dictionary) -> void:
 		if ack > worker_ack and ack <= input_sequence:
 			last_worker_ack = now
 			worker_ack = ack
-		connection = Connection.CREW if room.state == "waiting" else Connection.MATCH
+		if revision == room_revision:
+			connection = Connection.CREW if room.state == "waiting" else Connection.MATCH
+	# Newer snapshots carry liveness while the reliable room state catches up.
+	if revision != room_revision:
+		return
 	if OS.is_debug_build() and direct_autojoin and not _direct_join_reported \
 			and d.get("ph", "") in ["day", "dusk", "night"] and d.get("ps", {}).has(my_id):
 		_direct_join_reported = true
@@ -594,7 +619,8 @@ func s_snap(d: Dictionary) -> void:
 	self._on_snap(d)
 
 func _new_sim() -> GameSim:
-	var game := GameSim.new(geometry)
+	# Headless clients begin with prediction geometry, which lacks the simulation's landmarks.
+	var game := GameSim.new(null if headless_session else geometry)
 	if not OS.is_debug_build():
 		return game
 	var squad_mode := OS.get_environment("HTD_BOT_SQUAD")
@@ -917,7 +943,10 @@ func _physics_process(delta: float) -> void:
 		return
 	if connection >= Connection.ADMITTED:
 		var packet_age := now - last_worker_packet
-		if packet_age >= WORKER_LIVE_MS or (packet_age < MatchWorker.ACTIVE_IDLE_MS and now - last_worker_ack >= WORKER_LIVE_MS):
+		var awaiting_state := connection == Connection.ADMITTED and room_revision < 0
+		var packet_deadline := WORKER_INITIAL_STATE_MS if awaiting_state else WORKER_LIVE_MS
+		if packet_age >= packet_deadline or (not awaiting_state and packet_age < MatchWorker.ACTIVE_IDLE_MS \
+				and now - last_worker_ack >= WORKER_LIVE_MS):
 			_back_to_menu("Connection to the match worker lost")
 			return
 	if sim == null or not _track_local_step(delta, now):
