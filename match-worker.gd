@@ -329,6 +329,7 @@ func connected(peer: int, now: int, address: String = "", retired: Array[int] = 
 	var budget := unclaimed + UNADMITTED_SLACK
 	var address_key := _address_key(address)
 	var unbound: Array[int] = []
+	var unbound_counts := {}
 	var from_address: Array[int] = []
 	var live := 0
 	for id in attempts:
@@ -341,21 +342,28 @@ func connected(peer: int, now: int, address: String = "", retired: Array[int] = 
 			unclaimed -= 1
 			continue
 		unbound.append(id)
-		if attempt.address_key == address_key:
+		var key: String = attempt.address_key
+		unbound_counts[key] = unbound_counts.get(key, 0) + 1
+		if key == address_key:
 			from_address.append(id)
 	# Four seats can arrive through one NAT before any of their challenges is processed.
 	var address_replacements := maxi(0, from_address.size() + 1 - maxi(UNADMITTED_SLACK, unclaimed))
-	for i in address_replacements:
-		var oldest := from_address[i]
-		unbound.erase(oldest)
-		retired.append(oldest)
-		live -= 1
-	var needed := maxi(0, live + 1 - budget)
-	for i in mini(needed, unbound.size()):
-		retired.append(unbound[i])
+	var needed := maxi(address_replacements, live + 1 - budget)
+	# Returning addresses replace their own attempts. New addresses take from the largest group, oldest first.
+	var candidates := unbound if from_address.is_empty() else from_address
+	var fits := needed <= candidates.size()
+	if fits:
+		for i in needed:
+			var oldest := candidates[0]
+			for id in candidates:
+				if unbound_counts[attempts[id].address_key] > unbound_counts[attempts[oldest].address_key]:
+					oldest = id
+			unbound_counts[attempts[oldest].address_key] -= 1
+			candidates.erase(oldest)
+			retired.append(oldest)
 	for id in retired:
 		attempts.erase(id)
-	if needed > unbound.size():
+	if not fits:
 		return false
 	attempts[peer] = {"until": now + HANDSHAKE_MS, "address_key": address_key}
 	return true

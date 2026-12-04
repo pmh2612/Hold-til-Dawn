@@ -67,6 +67,7 @@ func _run_checks() -> void:
 	_check_admission()
 	_check_pending_admission_budget()
 	_check_reservations_under_pressure()
+	_check_unbound_admission_fairness()
 	_check_player_names()
 	_check_address_admission_limit()
 	_check_admission_networks()
@@ -399,6 +400,10 @@ func _check_address_admission_limit() -> void:
 	unknown._release(unknown_tickets[3].ticketId, "cancelled", 0)
 	check(unknown.connected(8, 0, "", retired) and retired == [3, 4, 5] and unknown.attempts.has(7),
 		"a smaller address budget retires the surplus without displacing a different address")
+	unknown._release(unknown_tickets[4].ticketId, "cancelled", 0)
+	unknown._release(unknown_tickets[5].ticketId, "cancelled", 0)
+	check(not unknown.connected(9, 0, distinct, retired) and retired.is_empty() and unknown.attempts.keys() == [6, 7, 8],
+		"an address with too few attempts of its own to fit a smaller budget cannot displace other addresses")
 
 
 func _check_pending_admission_budget() -> void:
@@ -485,6 +490,48 @@ func _check_reservations_under_pressure() -> void:
 		if challenge.get("code") == "challenge":
 			check(w.admit(21, _proof(w, 21, ticket, nonce, challenge.challenge), 7020) == "admitted",
 				"%s completes admission during sustained contention" % kind)
+
+
+func _check_unbound_admission_fairness() -> void:
+	var addresses := ["192.0.2.1", "192.0.2.2"]
+	var ticket_address := "192.0.2.3"
+	var nonce := Protocol.random_hex(32)
+	for creator in [true, false]:
+		for prefilled in [false, true]:
+			for pattern in ["A", "B", "AB", "BA", "AAAAABBBBB", "BBBBBAAAAA"]:
+				var w := _worker()
+				if not creator:
+					_join(w, 20)
+				var ticket := w.reserve(_request(21, creator), 0, WALL)
+				var label := "%s, prefilled=%s, pattern=%s" % ["creator" if creator else "joiner", prefilled, pattern]
+				if prefilled:
+					w.connected(10, 0, addresses[0])
+					w.connected(11, 0, addresses[0])
+					w.connected(12, 0, addresses[1])
+				check(w.connected(21, 1, ticket_address), "%s connects with its reservation" % label)
+				for i in 30:
+					var address: String = addresses[int(pattern[i % pattern.length()] == "B")]
+					w.connected(50 + i, 2, address)
+				check(w.attempts.has(21), "%s keeps its unbound attempt" % label)
+				var challenge := w.challenge(21, Worker.PROTOCOL, Worker.CLIENT_BUILD, ticket.ticketId, nonce, 2)
+				check(challenge.code == "challenge", "%s reaches the challenge" % label)
+				if challenge.code == "challenge":
+					check(w.admit(21, _proof(w, 21, ticket, nonce, challenge.challenge), 2) == "admitted",
+						"%s completes admission" % label)
+
+	for reservations in range(1, Worker.CAPACITY):
+		var w := _worker()
+		_join(w, 20)
+		for i in reservations:
+			w.reserve(_request(21 + i), 0, WALL)
+		var budget := reservations + Worker.UNADMITTED_SLACK
+		var retired: Array[int] = []
+		w.connected(21, 0, ticket_address)
+		for i in range(1, budget):
+			check(w.connected(50 + i, 0, "198.51.100.%d" % i, retired) and retired.is_empty() and w.attempts.has(21),
+				"fewer distinct addresses than the unbound budget leave the oldest singleton in place")
+		check(w.connected(50 + budget, 0, "198.51.100.%d" % budget, retired) and retired == [21],
+			"at the distinct-address limit the oldest singleton can be replaced")
 
 
 func _check_input_budget() -> void:
