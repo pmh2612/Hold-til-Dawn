@@ -356,6 +356,8 @@ static func tick_players(sim: GameSim, dt) -> void:
 			continue
 		tick_entry(sim, p, dt)
 		tick_craft(sim, p, dt)
+		if p.inside and not SimWorld.inside_base(p.pos):
+			p.inside = false
 		if p.inside:
 			p.revive_p = 0.0
 			p.gathering = false
