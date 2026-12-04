@@ -393,6 +393,10 @@ func resolve_vacancy(id, replace, drop_inventory = true) -> void:
 func humans() -> Variant:
 	return players.values().filter(func(p): return not p.bot).size()
 
+# The early-dusk vote needs live humans: a bots-only crew never votes to skip daylight.
+func early_dusk_vote_met() -> bool:
+	return humans() > 0 and votes.size() >= ceili(0.6 * humans())
+
 func input(id, pos, aim, atk, inter, ent, tp, sequence = null) -> void:
 	if sequence == null:
 		sequence = 0
@@ -632,7 +636,7 @@ func tick(dt) -> void:
 	if SimPhases.team_wiped(self):
 		SimPhases.end(self, false, "Team wiped")
 	elif phase == "day":
-		if t <= 0 or DAY_MAX - t >= DAY_MIN and votes.size() >= ceili(0.6 * self.humans()):
+		if t <= 0 or DAY_MAX - t >= DAY_MIN and early_dusk_vote_met():
 			SimPhases.dusk(self)
 	elif phase == "dusk" and t <= 0:
 		SimPhases.night(self)

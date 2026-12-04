@@ -528,7 +528,7 @@ func _job_key(job: Dictionary) -> String:
 func _day_left(sim) -> float:
 	if sim.phase != "day":
 		return 0.0
-	if sim.votes.size() >= ceili(0.6 * sim.humans()):
+	if sim.early_dusk_vote_met():
 		return maxf(0.0, sim.t - (GameSim.DAY_MAX - GameSim.DAY_MIN))
 	return sim.t
 

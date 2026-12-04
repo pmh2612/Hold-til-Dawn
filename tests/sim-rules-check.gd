@@ -9,7 +9,42 @@ func check(ok: bool, label: String) -> void:
 	else:
 		print("ok: " + label)
 
+func check_tuning_defaults() -> void:
+	var s := AiSettings.new()
+	check(s.night_regular_quota == PackedInt32Array([40, 55, 75, 90, 120]), "night quota default")
+	check(s.crew_budget_factor == PackedFloat64Array([0.75, 1.15, 1.7, 2.4, 3.1]), "crew budget factor default")
+	check(s.max_active_doors_by_crew == PackedInt32Array([2, 2, 3, 3, 3]), "active doors default")
+	check(s.grunt_weight == PackedFloat64Array([1, 1, 1, 1, 1]), "grunt weight default")
+	check(s.spitter_weight == PackedFloat64Array([0, 1, 1, 1, 1]), "spitter weight default")
+	check(s.wrecker_weight == PackedFloat64Array([0, 0, 1, 1, 1]), "wrecker weight default")
+	check(s.stream_ramp == 3.0 and s.stream_min_spacing == 0.5 and s.en_route_floor == 1 and s.contact_radius_tiles == 8.0, "stream and contact defaults")
+	check(s.topup_ring_min_tiles == 18.0 and s.topup_ring_max_tiles == 24.0, "top-up ring defaults")
+	check(s.melee_windup == 0.35 and s.spit_windup == 0.35 and s.spitter_structure_damage_mul == 0.5, "windup defaults")
+	check(s.grunt_hunt_sight_tiles == 6.0 and s.grunt_door_leash_tiles == 12.0 and s.max_hunters_per_player == 2 and s.grunt_reacquire_delay == 3.0, "grunt hunting defaults")
+	check(s.spitter_retreat_tiles == 2.5 and s.spitter_lead == 0.6, "spitter defaults")
+	var cur = AiSettings.get_current()
+	check(cur.night_regular_quota.size() == 5 and cur.crew_budget_factor.size() == 5 and cur.max_active_doors_by_crew.size() == 5, "live resource has five-entry arrays")
+	check(cur.grunt_weight.size() == 5 and cur.spitter_weight.size() == 5 and cur.wrecker_weight.size() == 5, "live resource has five-entry weights")
+
+func check_day_guard() -> void:
+	var solo := GameSim.new()
+	solo.add_player(1, "Engineer", 2)
+	solo.players[1].bot = true
+	check(solo.start_match(37).is_empty(), "bots-only fixture starts")
+	solo.t = GameSim.DAY_MAX - GameSim.DAY_MIN - 1.0
+	solo.tick(0.02)
+	check(solo.phase == "day", "bots-only crew keeps playing after the day minimum")
+	var crew := GameSim.new()
+	crew.add_player(1, "Engineer", 2)
+	check(crew.start_match(37).is_empty(), "voting fixture starts")
+	crew.action(1, "vote", 0)
+	crew.t = GameSim.DAY_MAX - GameSim.DAY_MIN - 1.0
+	crew.tick(0.02)
+	check(crew.phase == "dusk", "a human crew vote reaches dusk after the day minimum")
+
 func _initialize() -> void:
+	check_tuning_defaults()
+	check_day_guard()
 	var sim = GameSim.new()
 	sim.add_player(1, "Engineer", 2)
 	sim.start_match(37)
