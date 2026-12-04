@@ -103,7 +103,7 @@ func run() -> void:
 	s.t = 0.0
 	s.enemies = []
 	s.check_end(0.05)
-	for _i in range(201):
+	for _i in range(ceili(SimPhases.LANDING_HOLD / 0.05) + 1):
 		if s.phase == "result": break
 		s.check_end(0.05)
 	check(s.phase == "result" and s.result[0], "radio and clear pad allow night 5 rescue")

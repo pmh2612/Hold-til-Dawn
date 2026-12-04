@@ -11,7 +11,9 @@ func check_layout() -> void:
 	var s = GameSim.new()
 	s.add_player(1, "Engineer", 2)
 	s.add_player(2, "Scout", 0)
-	s.start_match()
+	s.start_match(42)
+	if s.seed_at_start != 42:
+		Cs.fail("Match did not use the requested layout seed")
 	var w = s.world
 	for b in range(IslandMap.bridges.size()):
 		var c: Vector2 = IslandMap.bridges[b][1]

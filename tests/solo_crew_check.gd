@@ -53,11 +53,12 @@ func _ready() -> void:
 	await get_tree().process_frame
 	var last_picker: OptionButton = game.front_end.roster[4].solo_role
 	check(last_picker.get_global_rect().end.y <= game.front.size.y and game.lobby_panel.get_global_rect().end.y <= game.front.size.y, "solo crew controls fit inside the viewport")
-	await RenderingServer.frame_post_draw
-	var picture := get_viewport().get_texture().get_image()
-	picture.convert(Image.FORMAT_RGBA8)
-	picture.linear_to_srgb()
-	picture.save_png("res://.tmp/solo-crew-setup.png")
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		var picture := get_viewport().get_texture().get_image()
+		picture.convert(Image.FORMAT_RGBA8)
+		picture.linear_to_srgb()
+		picture.save_png("res://.tmp/solo-crew-setup.png")
 	game.front_end.start_btn.pressed.emit()
 	check(game.sim.phase == "day" and game.sim.players.size() == 5 and game.sim.players[-3].role == 1, "Start uses the exact configured crew")
 	game.set_solo_bot(3, -1)

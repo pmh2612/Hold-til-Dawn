@@ -21,6 +21,7 @@ func refresh(sim: GameSim) -> void:
 	game.on_snap(sim.snapshot())
 
 func capture(path: String) -> void:
+	if DisplayServer.get_name() == "headless": return
 	game.hud.queue_redraw()
 	game.queue_redraw()
 	await RenderingServer.frame_post_draw

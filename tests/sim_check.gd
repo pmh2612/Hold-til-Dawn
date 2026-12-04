@@ -21,7 +21,8 @@ func new_match() -> Variant:
 	var s = GameSim.new()
 	s.add_player(1, "Eng", 2)
 	s.add_player(2, "Scout", 0)
-	s.action(1, "start", 0)
+	s.start_match(42)
+	self.check(s.seed_at_start == 42, "match starts with the requested seed")
 	return s
 
 func _ready() -> void:
@@ -887,7 +888,7 @@ func check_bots() -> void:
 	s.action(1, "remove_bot", 0)
 	s.action(1, "add_bot", 0)
 	self.check(s.players.size() == 3, "bots can be removed and added in the lobby")
-	s.action(1, "start", 0)
+	s.start_match(42)
 	self.run(s, 60)
 	self.check(s.players.values().filter(func(p): return p.bot and s.count(p, "wood") + s.count(p, "stone") + s.count(p, "herb") > 0).size() >= 1, "gathering bot collects resources while Scout explores by day")
 	self.check(s.snapshot().need == 1, "only people count for the day-skip vote")
