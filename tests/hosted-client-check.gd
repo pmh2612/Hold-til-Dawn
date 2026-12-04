@@ -142,7 +142,9 @@ func _run() -> void:
 		assert(not offline.front_end.start_btn.disabled)
 		offline.front_end.start_btn.pressed.emit()
 		assert(offline.solo and offline.sim != null and offline.sim.phase == "day" and offline.sim.players.size() == 1 + bots)
-		assert(not offline.sim.nodes.is_empty() and not offline.sim.exploration_chests.is_empty(), "Solo generates authoritative resources and chests")
+		assert(offline.sim.world.lm_at.size() == IslandMap.landmarks.size(), "Solo builds the complete landmark layout")
+		assert(offline.sim.exploration_chests.filter(func(chest): return offline.sim.world.lm_at.has(chest.landmark)).size() == 10,
+			"Solo places ten chests at actual island landmarks")
 		assert(offline.sim.players[1].role == role, "solo keeps the selected role")
 		assert(offline.sim.players.values().filter(func(p): return p.role == 2).size() == 1, "solo crew always has an Engineer")
 		assert(offline.sim.players.values().filter(func(p): return p.bot).size() == bots, "only selected bots fill the crew")

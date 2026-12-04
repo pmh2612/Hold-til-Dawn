@@ -67,6 +67,7 @@ const MAX_SNAPSHOT_BYTES := 1_048_576
 enum Connection { DIRECTORY, RESERVING, CONNECTING, ADMITTED, CREW, MATCH }
 
 var worker
+var closing_admissions: Array[int] = []
 var directory: LobbyClient
 var directory_open := false
 var directory_url := ""
@@ -87,6 +88,8 @@ var bot_door_policy
 
 var snap = {}
 var room_revision := -1
+var awaited_room_revision := -1
+var room_state_deadline := 0
 var sent_room_revision := -1
 var room_nodes: Array = []
 var my_id := 0
@@ -363,6 +366,7 @@ func _configure_enet_timeout(peer: ENetPacketPeer) -> void:
 
 func _on_peer_left(id: int) -> void:
 	if worker:
+		closing_admissions.erase(id)
 		worker.disconnected(id, Time.get_ticks_msec())
 	elif sim and multiplayer.is_server():
 		sim.remove_player(id)
@@ -375,13 +379,34 @@ func _on_peer_connected(id: int) -> void:
 	if peer == null:
 		transport.disconnect_peer(id)
 		return
+	_configure_enet_timeout(peer)
+	if worker.state() != "waiting":
+		_reject_admission(id, "room_started")
+		return
 	const WorkerScript = preload("res://match-worker.gd")
 	var admission_worker: WorkerScript = worker
-	if not admission_worker.connected(id, Time.get_ticks_msec(), peer.get_remote_address()):
-		# Release the ENet slot even if the refused peer never acknowledges a disconnect.
+	var retired: Array[int] = []
+	var accepted := admission_worker.connected(id, Time.get_ticks_msec(), peer.get_remote_address(), retired)
+	for retired_id in retired:
+		_disconnect_unadmitted(retired_id)
+	if not accepted:
+		_disconnect_unadmitted(id)
+
+func _disconnect_unadmitted(id: int) -> void:
+	var peer := (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(id)
+	multiplayer.disconnect_peer(id)
+	if peer and peer.is_active():
 		peer.peer_disconnect_now()
-		return
-	_configure_enet_timeout(peer)
+
+func _reject_admission(id: int, code: String) -> void:
+	# A bounded set of ENet slots can wait for reliable rejection messages to be acknowledged.
+	if closing_admissions.size() >= MatchWorker.UNADMITTED_SLACK:
+		_disconnect_unadmitted(closing_admissions.pop_front())
+	if rpc_id(id, &"s_admission_result", code) == OK:
+		closing_admissions.append(id)
+		(multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(id).peer_disconnect_later()
+	else:
+		_disconnect_unadmitted(id)
 
 func _on_admission_result(code: String) -> void:
 	if connection != Connection.CONNECTING:
@@ -414,9 +439,11 @@ func c_admission_prove(proof: String) -> void:
 	if not worker or not worker.attempts.has(id):
 		return
 	var result: String = worker.admit(id, proof, Time.get_ticks_msec())
-	s_admission_result.rpc_id(id, result)
 	if result == "admitted":
+		s_admission_result.rpc_id(id, result)
 		_send_room_state(id)
+	else:
+		_reject_admission(id, result)
 
 func _on_admission_challenge(room: String, generation: String, challenge: String) -> void:
 	if connection != Connection.CONNECTING or admission.is_empty():
@@ -442,7 +469,7 @@ func c_admission_begin(protocol: int, content: String, ticket: String, nonce: St
 	if reply.code == "challenge":
 		s_admission_challenge.rpc_id(id, reply.roomId, reply.generation, reply.challenge)
 	else:
-		s_admission_result.rpc_id(id, reply.code)
+		_reject_admission(id, reply.code)
 
 @rpc("any_peer", "call_remote", "reliable")
 func c_join(pname: String, role: int) -> void:
@@ -474,7 +501,9 @@ func c_input(pos: Vector2, aim: float, atk: bool, inter: bool, ent: bool, tp: in
 	var id := multiplayer.get_remote_sender_id()
 	if not _gameplay_rpc_allowed(id) or not pos.is_finite() or not is_finite(aim):
 		return
-	if not worker or worker.receive_input(id, sequence, Time.get_ticks_msec()):
+	if worker:
+		worker.submit_input(id, pos, aim, atk, inter, ent, tp, sequence, Time.get_ticks_msec())
+	else:
 		sim.input(id, pos, aim, atk, inter, ent, tp, sequence)
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -541,6 +570,9 @@ func _apply_room_state(revision: int, nodes: Array, history: Variant) -> void:
 	if connection == Connection.ADMITTED and room_revision < 0:
 		last_worker_packet = Time.get_ticks_msec()
 		last_worker_ack = last_worker_packet
+	if revision >= awaited_room_revision:
+		awaited_room_revision = -1
+		room_state_deadline = 0
 	room_revision = revision
 	room_nodes = nodes
 	harvest_view.node_colliders([])
@@ -607,7 +639,11 @@ func s_snap(d: Dictionary) -> void:
 		if ack > worker_ack and ack <= input_sequence:
 			last_worker_ack = now
 			worker_ack = ack
-		if revision == room_revision:
+		if revision > room_revision:
+			if awaited_room_revision < 0:
+				room_state_deadline = now + WORKER_INITIAL_STATE_MS
+			awaited_room_revision = maxi(awaited_room_revision, revision)
+		else:
 			connection = Connection.CREW if room.state == "waiting" else Connection.MATCH
 	# Newer snapshots carry liveness while the reliable room state catches up.
 	if revision != room_revision:
@@ -708,8 +744,12 @@ func _track_local_step(dt: float, now: int) -> bool:
 			local_sim_prev = prev_map[my_id]
 	if worker:
 		worker.update_control(now, int(Time.get_unix_time_from_system() * 1000.0))
+		var admitted_before_tick: Array = worker.admitted.keys()
 		for peer in worker.update_game(dt, now):
-			multiplayer.disconnect_peer(peer)
+			if peer in admitted_before_tick:
+				multiplayer.disconnect_peer(peer)
+			else:
+				_disconnect_unadmitted(peer)
 		if worker.exit_code >= 0:
 			if worker.exit_code != 0:
 				push_error("Managed match worker control authentication failed")
@@ -889,6 +929,8 @@ func back_to_menu(why) -> void:
 	snap = {}
 	room_nodes = []
 	room_revision = -1
+	awaited_room_revision = -1
+	room_state_deadline = 0
 	sent_room_revision = -1
 	my_id = 0
 	local_tp = -1
@@ -942,6 +984,9 @@ func _physics_process(delta: float) -> void:
 		_back_to_menu("Room admission timed out" if worker_linked else "Could not reach the match worker. UDP may be blocked.")
 		return
 	if connection >= Connection.ADMITTED:
+		if room_state_deadline > 0 and now >= room_state_deadline:
+			_back_to_menu("Timed out receiving match state")
+			return
 		var packet_age := now - last_worker_packet
 		var awaiting_state := connection == Connection.ADMITTED and room_revision < 0
 		var packet_deadline := WORKER_INITIAL_STATE_MS if awaiting_state else WORKER_LIVE_MS

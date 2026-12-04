@@ -10,7 +10,6 @@ const TRANSPORT_PEERS := 13
 const HANDSHAKE_MS := 5000
 const CHALLENGE_MS := 3000
 const UNADMITTED_SLACK := 2
-const MAX_UNADMITTED_PER_ADDRESS := 5
 const MAX_INPUTS_PER_TICK := 4
 const ACTIVE_IDLE_MS := 900
 const MAX_INPUT_SILENCE_MS := 12000
@@ -40,6 +39,7 @@ var admitted := {} # peer -> identity
 var last_input := {}
 var input_acks := {}
 var inputs_this_tick := {}
+var latest_inputs := {}
 var pause_spent := {}
 var pause_checked_at := 0
 var reservations := {} # ticket -> reservation
@@ -318,20 +318,44 @@ static func _address_key(address: String) -> String:
 	return "%x:%x:%x:%x" % words.slice(0, 4)
 
 
-func connected(peer: int, now: int, address: String = "") -> bool:
+func connected(peer: int, now: int, address: String = "", retired: Array[int] = []) -> bool:
+	retired.clear()
 	if state() != "waiting" or admitted.has(peer) or attempts.has(peer):
 		return false
-	var budget := UNADMITTED_SLACK
+	var unclaimed := 0
 	for reservation in reservations.values():
 		if now < reservation.until:
-			budget += 1
+			unclaimed += 1
+	var budget := unclaimed + UNADMITTED_SLACK
 	var address_key := _address_key(address)
-	var from_address := 0
-	for attempt in attempts.values():
-		if not _attempt_expired(attempt, now):
-			budget -= 1
-			from_address += int(attempt.address_key == address_key)
-	if budget <= 0 or from_address >= MAX_UNADMITTED_PER_ADDRESS:
+	var unbound: Array[int] = []
+	var from_address: Array[int] = []
+	var live := 0
+	for id in attempts:
+		var attempt: Dictionary = attempts[id]
+		if _attempt_expired(attempt, now):
+			retired.append(id)
+			continue
+		live += 1
+		if reservations.has(attempt.get("ticket", "")):
+			unclaimed -= 1
+			continue
+		unbound.append(id)
+		if attempt.address_key == address_key:
+			from_address.append(id)
+	# Four seats can arrive through one NAT before any of their challenges is processed.
+	var address_replacements := maxi(0, from_address.size() + 1 - maxi(UNADMITTED_SLACK, unclaimed))
+	for i in address_replacements:
+		var oldest := from_address[i]
+		unbound.erase(oldest)
+		retired.append(oldest)
+		live -= 1
+	var needed := maxi(0, live + 1 - budget)
+	for i in mini(needed, unbound.size()):
+		retired.append(unbound[i])
+	for id in retired:
+		attempts.erase(id)
+	if needed > unbound.size():
 		return false
 	attempts[peer] = {"until": now + HANDSHAKE_MS, "address_key": address_key}
 	return true
@@ -340,9 +364,9 @@ func connected(peer: int, now: int, address: String = "") -> bool:
 func challenge(peer: int, protocol: int, content: String, ticket: String, nonce: String, now: int) -> Dictionary:
 	_expire_tickets(now)
 	var attempt: Dictionary = attempts.get(peer, {})
-	if attempt.is_empty() or now >= attempt.until or attempt.get("spent", false):
+	attempts.erase(peer)
+	if attempt.is_empty() or now >= attempt.until or attempt.has("ticket"):
 		return {"code": "invalid_attempt"}
-	attempt.spent = true
 	if protocol != PROTOCOL or content != CLIENT_BUILD:
 		return {"code": "incompatible_content"}
 	if Protocol.is_hex(nonce, 32) and started_tickets.has(ticket):
@@ -351,11 +375,15 @@ func challenge(peer: int, protocol: int, content: String, ticket: String, nonce:
 		return {"code": "room_unavailable"}
 	if not Protocol.is_hex(ticket, 16) or not Protocol.is_hex(nonce, 32) or not reservations.has(ticket):
 		return {"code": "invalid_ticket"}
+	for pending in attempts.values():
+		if pending.get("ticket") == ticket and not _attempt_expired(pending, now):
+			return {"code": "invalid_attempt"}
 	var random := Protocol.random_hex(32)
 	if random.length() != 64:
 		return {"code": "unavailable"}
 	attempt.merge({"ticket": ticket, "ticket_until": reservations[ticket].until, "nonce": nonce, "challenge": random}, true)
-	attempt.until = mini(attempt.until, now + CHALLENGE_MS)
+	attempt.until = now + CHALLENGE_MS
+	attempts[peer] = attempt
 	return {"code": "challenge", "challenge": random, "roomId": control.room_id, "generation": control.generation}
 
 
@@ -366,13 +394,10 @@ static func ticket_proof(secret: String, room: String, generation: String, ticke
 func admit(peer: int, proof: String, now: int) -> String:
 	_expire_tickets(now)
 	var attempt: Dictionary = attempts.get(peer, {})
+	attempts.erase(peer)
 	if not attempt.has("ticket") or now >= attempt.until or not Protocol.is_hex(proof, 32):
-		if not attempt.is_empty():
-			attempt.spent = true
-			attempt.erase("ticket")
 		return "invalid_proof"
 	var ticket: String = attempt.ticket
-	attempt.erase("ticket")
 	var reservation: Dictionary = reservations.get(ticket, started_tickets.get(ticket, {}))
 	if reservation.is_empty():
 		return "room_unavailable" if state() != "waiting" else "invalid_ticket"
@@ -388,7 +413,6 @@ func admit(peer: int, proof: String, now: int) -> String:
 		requests[reservation.request].code = "insertion_failed"
 		return "insertion_failed"
 	admitted[peer] = reservation.identity
-	attempts.erase(peer)
 	empty_since = -1
 	empty_paused_at = -1
 	if reservation.creator:
@@ -406,6 +430,7 @@ func disconnected(peer: int, now: int) -> void:
 	last_input.erase(peer)
 	input_acks.erase(peer)
 	inputs_this_tick.erase(peer)
+	latest_inputs.erase(peer)
 	pause_spent.erase(peer)
 	ready.erase(peer)
 	votes.erase(peer)
@@ -552,14 +577,21 @@ func action(peer: int, kind: String, arg: Variant, now := 0) -> void:
 func receive_input(peer: int, sequence: int, now: int) -> bool:
 	if not admitted.has(peer) or sequence <= input_acks.get(peer, 0):
 		return false
-	var count: int = inputs_this_tick.get(peer, 0)
-	if count >= MAX_INPUTS_PER_TICK:
-		return false
-	inputs_this_tick[peer] = count + 1
 	_charge_pause(now)
 	last_input[peer] = now
 	input_acks[peer] = sequence
 	return true
+
+
+func submit_input(peer: int, pos: Vector2, aim: float, atk: bool, inter: bool, ent: bool, tp: int, sequence: int, now: int) -> void:
+	if not receive_input(peer, sequence, now):
+		return
+	var count: int = inputs_this_tick.get(peer, 0)
+	if count < MAX_INPUTS_PER_TICK - 1:
+		inputs_this_tick[peer] = count + 1
+		sim.input(peer, pos, aim, atk, inter, ent, tp, sequence)
+	else:
+		latest_inputs[peer] = [peer, pos, aim, atk, inter, ent, tp, sequence]
 
 
 func _charge_pause(now: int) -> void:
@@ -582,6 +614,9 @@ func _charge_pause(now: int) -> void:
 
 
 func update_game(dt: float, now: int) -> Array:
+	for sample in latest_inputs.values():
+		sim.input.callv(sample)
+	latest_inputs.clear()
 	inputs_this_tick.clear()
 	_expire_tickets(now)
 	var timed_out := []

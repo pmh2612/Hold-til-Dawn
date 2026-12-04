@@ -13,13 +13,13 @@ class LocalWorker extends Worker:
 
 class ActionSim extends GameSim:
 	var actions := []
-	var input_count := 0
+	var inputs := []
 
 	func action(peer, kind, arg) -> void:
 		actions.append([peer, kind, arg])
 
-	func input(_id, _pos, _aim, _atk, _inter, _ent, _tp, _sequence = null) -> void:
-		input_count += 1
+	func input(id, _pos, _aim, _atk, _inter, _ent, _tp, sequence = null) -> void:
+		inputs.append([id, sequence])
 
 class ReplaySim extends GameSim:
 	func start_match(_replay_seed: Variant = null) -> String:
@@ -66,6 +66,7 @@ func _initialize() -> void:
 func _run_checks() -> void:
 	_check_admission()
 	_check_pending_admission_budget()
+	_check_reservations_under_pressure()
 	_check_player_names()
 	_check_address_admission_limit()
 	_check_admission_networks()
@@ -75,17 +76,20 @@ func _run_checks() -> void:
 	await _check_solo_lobby()
 	_check_managed_gameplay_input()
 	_check_input_budget()
-	_check_unadmitted_rpcs()
 	_check_sim_action_guards()
 	_check_worker_actions()
 	_check_match()
 	_check_match_identity()
 	_check_reliable_room_state()
+	_check_missing_newer_room_state()
 	var room_fixture := Node.new()
 	root.add_child(room_fixture)
+	await _check_unadmitted_rpcs(room_fixture)
 	await _check_managed_room_delivery(room_fixture)
 	for branch in room_fixture.get_children():
-		get_multiplayer(branch.get_path()).multiplayer_peer.close()
+		var peer := get_multiplayer(branch.get_path()).multiplayer_peer
+		if peer:
+			peer.close()
 		set_multiplayer(null, branch.get_path())
 	room_fixture.free()
 	_check_chest_snapshots()
@@ -109,9 +113,9 @@ func check(ok: bool, label: String) -> void:
 		push_error(label)
 
 
-func _worker(game: GameSim = null) -> Worker:
+func _worker(game: GameSim = null, now := 0) -> Worker:
 	var worker := LocalWorker.new(GameSim.new() if game == null else game, {"roomId": "crew", "generation": "new", "udp": 7778, "tcp": 2569,
-		"key": Crypto.new().generate_random_bytes(32), "name": "Created room"}, 0)
+		"key": Crypto.new().generate_random_bytes(32), "name": "Created room"}, now)
 	worker.control.status = "online"
 	worker.started = true
 	return worker
@@ -317,7 +321,8 @@ func _check_admission() -> void:
 			w.disconnected(peer, now)
 	check(w.sim.leader() == 8 and w._report().name.length() == 16, "creator identity determines the first leader")
 	check(w.reserve(creator, 0, WALL).code == "admitted", "consumed reserve replay reports its outcome")
-	check(w.update_game(0, 5000).size() == 2, "failed and abandoned ENet handshakes time out")
+	check(w.attempts.is_empty(), "failed proofs and incompatible builds release their attempts")
+	check(w.connected(10, 0) and w.update_game(0, Worker.HANDSHAKE_MS) == [10], "abandoned ENet handshakes time out")
 	_join(w, 9)
 	for id in [11, 12, 13]:
 		check(w.reserve(_request(id, false, 2, 5100), 5000, WALL + 5000).code == "reserved", "slot reserved")
@@ -351,41 +356,49 @@ func _check_address_admission_limit() -> void:
 	var tickets := _reserve_waiting_crew(w)
 	var shared := "192.0.2.1"
 	var distinct := "192.0.2.2"
-	for peer in range(2, 7):
-		check(w.connected(peer, 0, shared), "five peers sharing one address are accepted")
-	check(not w.connected(7, 0, shared), "sixth pending peer at the same address is refused")
-	check(w.connected(8, 0, distinct), "another address can connect")
-	w.disconnected(7, 0)
-	check(not w.connected(9, 0, shared), "disconnecting a refused peer does not free a slot")
-	w.disconnected(8, 0)
-	for peer in range(2, 7):
-		w.disconnected(peer, 0)
-	for peer in range(2, 7):
-		check(w.connected(peer, 0, shared), "unadmitted disconnect releases address slots")
-	check(w.update_game(0, Worker.HANDSHAKE_MS).size() == 5, "pending handshakes time out")
-	for peer in range(2, 7):
-		check(w.connected(peer, Worker.HANDSHAKE_MS, shared), "handshake timeout releases address slots")
 	var nonce := Protocol.random_hex(32)
+	var proofs := {}
+	for peer in tickets:
+		check(w.connected(peer, 0, shared), "each reserved crew member can connect from one address")
+	check(w.attempts.size() == tickets.size(), "four simultaneous reserved joins fit behind the same address before any challenge")
 	for peer in tickets:
 		var ticket: Dictionary = tickets[peer]
-		var challenge := w.challenge(peer, Worker.PROTOCOL, Worker.CLIENT_BUILD, ticket.ticketId, nonce, Worker.HANDSHAKE_MS)
-		check(w.admit(peer, _proof(w, peer, ticket, nonce, challenge.challenge), Worker.HANDSHAKE_MS) == "admitted",
-			"the waiting crew can admit from one address")
-	w.disconnected(6, Worker.HANDSHAKE_MS)
+		var challenge := w.challenge(peer, Worker.PROTOCOL, Worker.CLIENT_BUILD, ticket.ticketId, nonce, 0)
+		if challenge.code != "challenge":
+			check(false, "every simultaneous shared-address join can bind its own reservation")
+			return
+		proofs[peer] = _proof(w, peer, ticket, nonce, challenge.challenge)
+	var retired: Array[int] = []
+	check(w.connected(6, 0, shared) and w.connected(7, 0, shared), "remaining unbound peers can connect from the shared address")
+	check(w.connected(8, 0, shared, retired) and retired == [6], "a full address replaces its oldest unbound peer")
+	check(w.connected(9, 0, distinct, retired) and retired == [7], "a different address replaces the oldest unbound peer at the global limit")
+	for peer in proofs:
+		check(w.admit(peer, proofs[peer], 0) == "admitted", "the waiting crew can admit from one address")
+	w.disconnected(8, 0)
+	w.disconnected(9, 0)
 	check(w.attempts.is_empty(), "admission and disconnect clear pending handshakes")
 
 	var expiring := _worker()
 	var ticket: Dictionary = _reserve_waiting_crew(expiring, 100)[2]
-	for peer in range(2, 7):
-		check(expiring.connected(peer, 0, shared), "address slots can be reserved before a ticket is presented")
+	check(expiring.connected(2, 0, shared), "an unbound peer can connect before presenting a ticket")
 	var challenge := expiring.challenge(2, Worker.PROTOCOL, Worker.CLIENT_BUILD, ticket.ticketId, nonce, 0)
 	check(challenge.code == "challenge", "a pending peer receives a challenge before expiry")
-	check(expiring.connected(7, 100, shared), "ticket expiry releases its address slot before the next update")
-	check(not expiring.connected(8, 100, distinct), "expired reservations cannot increase the shared connection budget")
-	check(expiring.admit(2, _proof(expiring, 2, ticket, nonce, challenge.challenge), 100) == "invalid_ticket",
-		"ticket expiry rejects the proof")
-	check(expiring.update_game(0, 100) == [2], "ticket expiry retires the expired handshake")
-	check(not expiring.connected(8, 100, shared), "expiry releases only its own slot")
+	check(expiring.connected(7, 100, shared, retired) and retired == [2], "ticket expiry retires its handshake before the next update")
+	check(expiring.admit(2, _proof(expiring, 2, ticket, nonce, challenge.challenge), 100) != "admitted", "ticket expiry rejects the proof")
+	for peer in range(8, 14):
+		expiring.connected(peer, 100, "192.0.2.%d" % peer)
+	check(expiring.attempts.size() == 3 + Worker.UNADMITTED_SLACK, "expired reservations cannot increase the shared connection budget")
+
+	var unknown := _worker()
+	var unknown_tickets := _reserve_waiting_crew(unknown)
+	for peer in range(2, 7):
+		unknown.connected(peer, 0)
+	check(unknown.attempts.size() == 4 and unknown.connected(7, 0, distinct),
+		"empty addresses share the per-address limit even with space in the global budget")
+	unknown._release(unknown_tickets[2].ticketId, "cancelled", 0)
+	unknown._release(unknown_tickets[3].ticketId, "cancelled", 0)
+	check(unknown.connected(8, 0, "", retired) and retired == [3, 4, 5] and unknown.attempts.has(7),
+		"a smaller address budget retires the surplus without displacing a different address")
 
 
 func _check_pending_admission_budget() -> void:
@@ -409,8 +422,10 @@ func _check_pending_admission_budget() -> void:
 
 	var unknown_address := _worker()
 	check(unknown_address.connected(2, 0) and unknown_address.connected(3, 0)
-		and not unknown_address.connected(4, 0), "an empty address still shares the pending connection budget")
-	check(unknown_address.connected(4, Worker.HANDSHAKE_MS), "expired attempts do not consume the pending connection budget")
+		and unknown_address.connected(4, 0) and unknown_address.attempts.size() == 2,
+		"an empty address still shares the pending connection budget")
+	check(unknown_address.connected(5, Worker.HANDSHAKE_MS) and unknown_address.attempts.keys() == [5],
+		"expired attempts do not consume the pending connection budget")
 	unknown_address.sim.phase = "day"
 	check(not unknown_address.connected(5, 2 * Worker.HANDSHAKE_MS), "playing room refuses new connections")
 	unknown_address.connection_paused = true
@@ -437,64 +452,128 @@ func _check_player_names() -> void:
 	check(w.reserve(request, 0, WALL).code == "reserved", "name permits Persian ZWNJ and emoji ZWJ")
 
 
+func _check_reservations_under_pressure() -> void:
+	for creator in [true, false]:
+		var w := _worker()
+		if not creator:
+			_join(w, 20)
+		w.connected(45, 0, "192.0.2.1")
+		w.connected(46, 0, "192.0.2.1")
+		var ticket := w.reserve(_request(21, creator, 2, Worker.TICKET_MS), 1, WALL + 1)
+		var nonce := Protocol.random_hex(32)
+		var challenge := {}
+		var next_peer := 50
+		for now in [20, 1020, 2020, 5020, 6020, 7020]:
+			w.update_game(0, now)
+			# Refill available attempts before and after the ticketed peer sends its first message.
+			for address in ["192.0.2.1", "192.0.2.2", "192.0.2.3"]:
+				for i in 3:
+					next_peer += 1
+					if w.connected(next_peer, now, address) and i == 0:
+						check(w.challenge(next_peer, Worker.PROTOCOL, Worker.CLIENT_BUILD, "", nonce, now).code == "invalid_ticket",
+							"invalid begin is rejected under admission pressure")
+						check(not w.attempts.has(next_peer), "invalid begin releases its slot immediately")
+			if now == 5020 and w.connected(21, now, "192.0.2.4"):
+				challenge = w.challenge(21, Worker.PROTOCOL, Worker.CLIENT_BUILD, ticket.ticketId, nonce, now)
+				if challenge.code == "challenge" and w.connected(47, now, "192.0.2.4"):
+					check(w.challenge(47, Worker.PROTOCOL, Worker.CLIENT_BUILD, ticket.ticketId, nonce, now).code != "challenge",
+						"only one live attempt can bind the same reservation")
+			check(w.attempts.size() + w.admitted.size() < Worker.TRANSPORT_PEERS, "admission pressure leaves transport headroom")
+		var kind := "creator" if creator else "reserved joiner"
+		check(challenge.get("code") == "challenge", "%s reaches the challenge while attempts keep refilling" % kind)
+		check(w.attempts.has(21), "%s's challenged connection survives continued admission pressure" % kind)
+		if challenge.get("code") == "challenge":
+			check(w.admit(21, _proof(w, 21, ticket, nonce, challenge.challenge), 7020) == "admitted",
+				"%s completes admission during sustained contention" % kind)
+
+
 func _check_input_budget() -> void:
-	var w := _worker()
+	var sim := ActionSim.new()
+	var w := _worker(sim)
 	_join(w, 2)
 	_join(w, 3)
-	for sequence in range(1, 5):
-		check(w.receive_input(2, sequence, sequence), "four fresh inputs fit one peer's tick budget")
-	check(not w.receive_input(2, 5, 5) and w.input_acks[2] == 4 and w.last_input[2] == 4,
-		"excess input in the same tick leaves liveness and acknowledgement unchanged")
-	check(w.receive_input(3, 1, 5), "another peer has its own input budget")
-	w.update_game(0, 5)
-	check(w.receive_input(2, 5, 5), "the next tick accepts the input previously over budget")
+	for sequence in range(1, 7):
+		w.submit_input(2, Vector2.ZERO, 0, false, false, false, 0, sequence, sequence)
+	w.submit_input(2, Vector2.ZERO, 0, false, false, false, 0, 5, 7)
+	w.submit_input(3, Vector2.ZERO, 0, false, false, false, 0, 1, 7)
+	check(w.input_acks[2] == 6 and w.last_input[2] == 6,
+		"the latest fresh input in a burst drives acknowledgement and liveness")
+	w.update_game(0, 7)
+	check(sim.inputs == [[2, 1], [2, 2], [2, 3], [3, 1], [2, 6]], "each peer has a separate budget and its newest input wins")
+	w.submit_input(2, Vector2.ZERO, 0, false, false, false, 0, 7, 8)
+	check(sim.inputs.back() == [2, 7], "the next tick can apply fresh input immediately")
 
 
-func _check_unadmitted_rpcs() -> void:
-	var endpoint := EscapeClient.new()
-	root.add_child(endpoint)
+func _check_unadmitted_rpcs(fixture: Node) -> void:
+	var server := ENetMultiplayerPeer.new()
+	server.set_bind_ip("127.0.0.1")
+	check(server.create_server(0, 2) == OK, "RPC eligibility fixture opens a server")
+	var endpoint := Main.new()
 	var sim := ActionSim.new()
 	endpoint.sim = sim
-	endpoint.c_input(Vector2.ZERO, 0, false, false, false, 0, 1)
-	endpoint.c_action("chat", "Hello")
-	check(sim.input_count == 0, "unadmitted input does not reach the direct-host simulation")
+	_room_test_endpoint(fixture, endpoint, server)
+	var peer := ENetMultiplayerPeer.new()
+	check(peer.create_client("127.0.0.1", server.host.get_local_port()) == OK, "RPC eligibility fixture opens a client")
+	var client := Main.new()
+	# This endpoint has no directory or direct join request.
+	client.connection = Main.Connection.RESERVING
+	_room_test_endpoint(fixture, client, peer)
+	if not await _wait_for_room_state(func(): return not endpoint.multiplayer.get_peers().is_empty(), "RPC eligibility fixture connects a real peer"):
+		return
+	var id := peer.get_unique_id()
+	check(id > 1 and not endpoint._gameplay_rpc_allowed(id), "a connected direct peer needs a player before gameplay RPCs")
+	client.c_input.rpc_id(1, Vector2.ZERO, 0.0, false, false, false, 0, 1)
+	client.c_action.rpc_id(1, "chat", "Hello")
+	await create_timer(0.1).timeout
+	check(sim.inputs.is_empty(), "unadmitted input does not reach the direct-host simulation")
 	check(sim.actions.is_empty(), "unadmitted action does not reach the direct-host simulation")
-	sim.input_count = 0
-	sim.actions.clear()
+	check(sim.add_player(id, "Scout", 0) and endpoint._gameplay_rpc_allowed(id), "a joined direct peer can use gameplay RPCs")
 	endpoint.worker = _worker(sim)
-	endpoint.c_input(Vector2.ZERO, 0, false, false, false, 0, 1)
-	endpoint.c_action("chat", "Hello")
-	check(sim.input_count == 0 and sim.actions.is_empty(), "unadmitted gameplay RPCs do not reach the managed simulation")
-	endpoint.free()
+	check(not endpoint._gameplay_rpc_allowed(id), "a managed peer needs ticket admission even when its simulation player exists")
+	client.c_input.rpc_id(1, Vector2.ZERO, 0.0, false, false, false, 0, 2)
+	client.c_action.rpc_id(1, "chat", "Hello")
+	await create_timer(0.1).timeout
+	check(sim.inputs.is_empty() and sim.actions.is_empty(), "unadmitted gameplay RPCs do not reach the managed simulation")
+	endpoint.worker.sim.phase = "day"
+	var late_peer := ENetMultiplayerPeer.new()
+	check(late_peer.create_client("127.0.0.1", server.host.get_local_port()) == OK, "late admission fixture opens a client")
+	var late := Main.new()
+	late.connection = Main.Connection.CONNECTING
+	late.worker_linked = true
+	peer.close()
+	_room_test_endpoint(fixture, late, late_peer)
+	await _wait_for_room_state(func(): return late.notice == "Match already running", "late connection displays the match-started result")
 
 
 func _check_admission_networks() -> void:
 	var w := _worker()
-	var tickets := _reserve_waiting_crew(w)
-	for peer in range(2, 7):
-		check(w.connected(peer, 0, "2001:db8::%x" % peer), "five different IPv6 peers in one network can connect")
-	check(not w.connected(7, 0, "2001:db8::7"), "sixth pending IPv6 peer in the same /64 is refused")
-	check(not w.connected(8, 0, "2001:0DB8:0000:0:0:0:0:8"), "expanded IPv6 uses the same /64 as compressed IPv6")
-	check(not w.connected(9, 0, "2001:db8::9%en0"), "an IPv6 zone suffix does not change the /64")
-	check(w.connected(10, 0, "2001:db8:0:1::1"), "another IPv6 /64 can connect")
+	_join(w, 30)
+	var tickets := {2: w.reserve(_request(2), 0, WALL)}
+	var retired: Array[int] = []
+	check(w.connected(6, 0, "2001:db8::6") and w.connected(7, 0, "2001:db8::7"), "a shared IPv6 /64 can hold two unbound attempts")
+	check(w.connected(8, 0, "2001:0DB8:0000:0:0:0:0:8", retired) and retired == [6], "expanded IPv6 uses the same /64 as compressed IPv6")
+	check(w.connected(9, 0, "2001:db8::9%en0", retired) and retired == [7], "an IPv6 zone suffix does not change the /64")
+	check(w.connected(10, 0, "2001:db8:0:1::1", retired) and retired.is_empty(), "another IPv6 /64 can connect")
+	for peer in range(3, 6):
+		tickets[peer] = w.reserve(_request(peer), 0, WALL)
 	var nonce := Protocol.random_hex(32)
 	for peer in tickets:
 		var ticket: Dictionary = tickets[peer]
+		check(w.connected(peer, 100, "2001:db8::%x" % peer), "the waiting crew can start admission from one IPv6 network")
 		var challenge := w.challenge(peer, Worker.PROTOCOL, Worker.CLIENT_BUILD, ticket.ticketId, nonce, 100)
 		check(w.admit(peer, _proof(w, peer, ticket, nonce, challenge.challenge), 100) == "admitted",
 			"the waiting crew can admit from one IPv6 network")
-	w.disconnected(6, 100)
 	w.disconnected(10, 100)
-	check(w.attempts.is_empty(), "IPv6 admission and disconnect clear pending attempts")
+	w.update_game(0, Worker.HANDSHAKE_MS + 100)
+	check(w.attempts.is_empty(), "IPv6 admission, disconnect and expiry clear pending attempts")
 
 	var mapped := _worker()
-	_reserve_waiting_crew(mapped)
+	_join(mapped, 30)
+	mapped.reserve(_request(2), 0, WALL)
 	check(mapped.connected(2, 0, "::FFFF:203.0.113.7"), "an IPv4-mapped peer can connect")
 	check(mapped.connected(3, 0, "0:0:0:0:0:ffff:cb00:7107"), "a hex-encoded IPv4-mapped peer uses the same address")
-	for peer in range(4, 7):
-		check(mapped.connected(peer, 0, "203.0.113.7"), "plain IPv4 peers can fill the remaining mapped slots")
-	check(not mapped.connected(7, 0, "203.0.113.7"), "mapped and plain IPv4 share an admission bucket")
-	check(not mapped.connected(8, 0, "::ffff:203.0.113.7"), "a mapped spelling cannot bypass a full IPv4 bucket")
+	check(mapped.connected(7, 0, "203.0.113.7", retired) and retired == [2], "mapped and plain IPv4 share an admission bucket")
+	check(mapped.connected(8, 0, "::ffff:203.0.113.7", retired) and retired == [3], "a mapped spelling cannot bypass a full IPv4 bucket")
 	check(mapped.connected(9, 0, "203.0.113.8"), "a different IPv4 address can still connect")
 
 
@@ -920,6 +999,24 @@ func _check_reliable_room_state() -> void:
 	stalled.free()
 
 
+func _check_missing_newer_room_state() -> void:
+	var client := Main.new()
+	root.add_child(client)
+	client.my_id = 2
+	client.connection = Main.Connection.CREW
+	client.room_revision = 0
+	client.s_snap({"room_revision": 1, "room": {"state": "playing", "inputAcks": {}}, "ps": {2: []}})
+	check(client.room_state_deadline > Time.get_ticks_msec(), "a newer snapshot starts the room-state deadline")
+	client.room_state_deadline = Time.get_ticks_msec() - 1
+	client._apply_room_state(0, [], null)
+	client.input_sequence = 1
+	client.s_snap({"room_revision": 2, "room": {"state": "playing", "inputAcks": {2: 1}}, "ps": {2: []}})
+	client._physics_process(0)
+	check(client.connection == Main.Connection.DIRECTORY and client.notice == "Timed out receiving match state",
+		"newer snapshots cannot extend the deadline for a missing room revision")
+	client.free()
+
+
 func _room_test_endpoint(fixture: Node, endpoint: Main, peer: ENetMultiplayerPeer) -> void:
 	var branch := Node.new()
 	fixture.add_child(branch)
@@ -958,8 +1055,14 @@ func _admit_room_test_client(fixture: Node, w: Worker, port: int) -> RoomClient:
 	client.proof_sent = true
 	var now := Time.get_ticks_msec()
 	var ticket := w.reserve(_request(client.my_id, not w.creator_admitted), now, WALL)
+	if ticket.code != "reserved":
+		check(false, "room delivery fixture reserves its seat")
+		return null
 	var nonce := Protocol.random_hex(32)
 	var challenge := _challenge(w, client.my_id, ticket.ticketId, nonce, now)
+	if challenge.code != "challenge":
+		check(false, "room delivery fixture binds a ticket")
+		return null
 	client.c_admission_prove.rpc_id(1, _proof(w, client.my_id, ticket, nonce, challenge.challenge))
 	if not await _wait_for_room_state(func(): return client.connection == Main.Connection.ADMITTED and client.room_revision == w.sim.room_revision, "admission sends complete room state before any publication"):
 		return null
@@ -985,7 +1088,7 @@ func _check_managed_room_delivery(fixture: Node) -> void:
 		check(false, "room delivery worker binds an ephemeral loopback port")
 		return
 	var port := server.host.get_local_port()
-	var w := _worker(ReplaySim.new())
+	var w := _worker(ReplaySim.new(), Time.get_ticks_msec())
 	var host := Main.new()
 	host.sim = w.sim
 	host.worker = w
@@ -1008,6 +1111,7 @@ func _check_managed_room_delivery(fixture: Node) -> void:
 	w.action(client.my_id, "chat", "First message", now)
 	if not await _publish_managed_room(host, w, [client], "match snapshots follow full room state"):
 		return
+	check(client.room_state_deadline == 0, "the reliable match-start state clears its deadline")
 	check(client.room_nodes[0][2] == 0 and client.chat_ui.history.size() == 1 and client.chat_ui.history[0].text == "First message", "match-start full state includes queued changes")
 	check(client.compressed_bytes > 0 and client.compressed_bytes < client.full_bytes / 2, "match-start full state arrives compressed")
 	print("Managed match-start room state: %d raw bytes, %d FastLZ bytes" % [client.full_bytes, client.compressed_bytes])
