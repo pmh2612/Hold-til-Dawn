@@ -264,10 +264,10 @@ func _ready() -> void:
 		b.channel = 0.0
 		b.craft_idx = -1
 		team_s.set_count(b, "bandage", 0)
-		team_s.set_count(b, "herb", 4)
-		team_s.set_count(b, "wood", 42)
-		team_s.set_count(b, "stone", 30)
-		team_s.set_count(b, "titanium", 8)
+		team_s.set_count(b, "herb", 2 * int(GameSim.RECIPES[GameSim.recipe_idx("bandage")][1].herb))
+		team_s.set_count(b, "wood", int(GameSim.RECIPES[GameSim.recipe_idx("light_armour")][1].wood) + int(GameSim.RECIPES[GameSim.recipe_idx("cargo_frame")][1].wood) + int(GameSim.RECIPES[GameSim.recipe_idx("bow")][1].wood) + int(GameSim.RECIPES[GameSim.recipe_idx("stone_spear")][1].wood))
+		team_s.set_count(b, "stone", int(GameSim.RECIPES[GameSim.recipe_idx("cargo_frame")][1].stone) + int(GameSim.RECIPES[GameSim.recipe_idx("bow")][1].stone) + int(GameSim.RECIPES[GameSim.recipe_idx("stone_spear")][1].stone))
+		team_s.set_count(b, "titanium", int(GameSim.RECIPES[GameSim.recipe_idx("cargo_frame")][1].titanium) + int(GameSim.TOWER_COST.titanium))
 	# Give Engineer enough time to build a tower AND craft gear/backpack/bandages; Healer & Scout craft gear/backpack/bandages.
 	for _i in range(600):
 		team_s.tick(0.05)

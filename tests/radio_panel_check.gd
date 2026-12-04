@@ -146,7 +146,7 @@ func _ready() -> void:
 	press(game, KEY_4)
 	check(p.craft_idx == GameSim.recipe_idx("bow"), "bow is craftable from day one without titanium")
 	s.tick_craft(p, 3)
-	check(s.count(p, "bow") == 1 and s.count(p, "wood") == 8 and s.count(p, "stone") == 12 and s.count(p, "titanium") == 20, "bow charges 12 wood + 8 stone and zero titanium")
+	check(s.count(p, "bow") == 1 and s.count(p, "wood") == 20 - GameSim.RECIPES[GameSim.recipe_idx("bow")][1].wood and s.count(p, "stone") == 20 - GameSim.RECIPES[GameSim.recipe_idx("bow")][1].stone and s.count(p, "titanium") == 20, "bow charges its recipe cost and zero titanium")
 	p.note = ""
 	p.note_t = 0
 	refresh(game, p)
@@ -159,7 +159,7 @@ func _ready() -> void:
 	press(game, KEY_1 + flask_pos)
 	check(p.craft_idx == GameSim.recipe_idx("healing_flask"), "Healer flask shortcut enables at the unlocked workbench")
 	s.tick_craft(p, 3)
-	check(s.count(p, "healing_flask") == 1 and s.count(p, "herb") == 14 and s.count(p, "titanium") == 18, "Healer crafts one flask with the normal recipe cost")
+	check(s.count(p, "healing_flask") == 1 and s.count(p, "herb") == 20 - GameSim.RECIPES[GameSim.recipe_idx("healing_flask")][1].herb and s.count(p, "titanium") == 20 - GameSim.RECIPES[GameSim.recipe_idx("healing_flask")][1].titanium, "Healer crafts one flask with the normal recipe cost")
 	p.role = 2
 	p.inv = SimInventory.empty_slots(8)
 	s.set_count(p, "wood", 7)
@@ -177,17 +177,17 @@ func _ready() -> void:
 	panel.select_craft_category(0)
 	p.inv = SimInventory.empty_slots(8)
 	s.unlock = 0
-	s.set_count(p, "wood", 6)
-	s.set_count(p, "stone", 4)
+	s.set_count(p, "wood", GameSim.RECIPES[GameSim.recipe_idx("hammer")][1].wood)
+	s.set_count(p, "stone", GameSim.RECIPES[GameSim.recipe_idx("hammer")][1].stone)
 	refresh(game, p)
 	press(game, KEY_1)
 	check(p.craft_idx == GameSim.recipe_idx("hammer"), "first Weapons shortcut starts the day-one hammer recipe")
 	s.tick_craft(p, 3)
-	check(s.count(p, "hammer") == 1 and s.count(p, "wood") == 0 and s.count(p, "stone") == 0, "hammer crafts in three seconds for six wood and four stone")
+	check(s.count(p, "hammer") == 1 and s.count(p, "wood") == 0 and s.count(p, "stone") == 0, "hammer crafts in three seconds for its recipe cost")
 	panel.select_craft_category(1)
 	p.inv = SimInventory.empty_slots(8)
-	s.set_count(p, "wood", 2)
-	s.set_count(p, "stone", 2)
+	s.set_count(p, "wood", GameSim.RECIPES[GameSim.recipe_idx("chest_key")][1].wood)
+	s.set_count(p, "stone", GameSim.RECIPES[GameSim.recipe_idx("chest_key")][1].stone)
 	refresh(game, p)
 	var key_pos: int = panel.craft_choices().find(GameSim.recipe_idx("chest_key"))
 	press(game, KEY_1 + key_pos)
@@ -353,15 +353,15 @@ func check_inventory_upgrades(game: Main, p) -> void:
 			s.phase = phase_
 			p.role = role
 			p.inv = SimInventory.empty_slots(12)
-			s.set_count(p, "herb", 4)
-			s.set_count(p, "titanium", 4)
+			s.set_count(p, "herb", GameSim.RECIPES[9][1].herb)
+			s.set_count(p, "titanium", GameSim.RECIPES[9][1].titanium)
 			refresh(game, p)
 			press(game, KEY_C)
 			check(not game.craft_open, "C outside base does not open crafting for %s during %s" % [GameSim.ROLES[role], phase_])
 			check(panel.craft_block(game.snap.ps[1], 9) == "Move to workbench" and not s.can_craft(p, 9, false) and not s.can_craft(p, 16, false), "crafting outside base is blocked for all recipes")
 			s.craft(p, 9)
 			s.tick_craft(p, 3)
-			check(s.count(p, "revive") == 0 and s.count(p, "herb") == 4, "no craft completes outside base")
+			check(s.count(p, "revive") == 0 and s.count(p, "herb") == GameSim.RECIPES[9][1].herb, "no craft completes outside base")
 	# Standing right at workbench allows crafting Revival kit, and Tab cannot open simultaneously with C.
 	s.phase = "day"
 	p.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)

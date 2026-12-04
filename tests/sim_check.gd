@@ -278,18 +278,18 @@ func check_progression() -> void:
 		ch.pos = prev_ch_pos
 		ch.opened = prev_opened
 	eng.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
-	s.set_count(eng, "wood", 1)
+	s.set_count(eng, "wood", GameSim.RECIPES[0][1].wood)
 	s.action(1, "craft", 0)
 	self.run(s, 2.9)
-	self.check(s.count(eng, "arrow") == 0, "crafting takes 3 s (BAL-19)")
+	self.check(eng.craft_idx == 0 and s.count(eng, "arrow") == 0, "crafting takes 3 s (BAL-19)")
 	self.run(s, 0.2)
 	self.check(s.count(eng, "arrow") == 5 and s.count(eng, "wood") == 0, "combat ammo crafted at workbench")
 	s.add_item(eng, "light_armour", 1)
 	self.check(eng.armour == 1 and s.count(eng, "light_armour") == 0, "looted armour is worn and takes no bag slot")
 	# a3f6a63 added armour, healing, kits and chest keys to the workbench; base repairs restore the base, not an item
 	self.check(GameSim.RECIPES.all(func(r): return GameSim.ITEMS.has(r[3]) or r[3] == "base"), "every recipe makes a known item (or repairs the base)")
-	s.set_count(eng, "wood", 8)
-	s.set_count(eng, "stone", 12)
+	s.set_count(eng, "wood", GameSim.RECIPES[1][1].wood)
+	s.set_count(eng, "stone", GameSim.RECIPES[1][1].stone)
 	s.action(1, "craft", 1)
 	self.run(s, 3.1)
 	self.check(s.count(eng, "stone_spear") == 1, "stone spear can be crafted on day one")
@@ -353,7 +353,7 @@ func check_mechanics() -> void:
 	self.check(e1.inside and SimWorld.inside_base(e1.pos), "Engineer holds F 2 s at a closed door and gets inside")
 	# walks over to the workbench by the north wall
 	e1.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
-	s.set_count(e1, "wood", 1)
+	s.set_count(e1, "wood", GameSim.RECIPES[0][1].wood)
 	s.action(1, "craft", 0)
 	self.run(s, 3.1)
 	self.check(s.count(e1, "arrow") == 5, "Engineer crafts combat ammo at night inside")
