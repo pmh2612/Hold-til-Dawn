@@ -159,9 +159,9 @@ func craft_desc(id) -> Variant:
 	if id == "arrow":
 		out.append("Bow ammo | Auto-loads")
 	elif id == "bandage":
-		out.append("Q: +30 HP")
+		out.append("{bandage}: +30 HP")
 	elif id == "revive":
-		out.append("Hold E: revive dead ally")
+		out.append("Hold {interact}: revive dead ally")
 	elif id == "base":
 		out.append("+100 base HP | Day only")
 	return out
@@ -346,7 +346,7 @@ func draw_radio_panel(c, vs: Vector2, me) -> void:
 	c.draw_rect(p, Color("101219"))
 	c.draw_rect(p, GOLD, false, 1.5)
 	main.text(c, p.position + Vector2(20, 28), "LOCATOR RADIO", 18, GOLD, 0, -1, true)
-	main.text(c, p.position + Vector2(p.size.x - 164, 28), "C / ESC: CLOSE", 11, Color.WHITE)
+	main.text(c, p.position + Vector2(p.size.x - 164, 28), "%s / ESC: CLOSE" % KeyBindings.get_current().label(&"craft").to_upper(), 11, Color.WHITE)
 	var close_r: Rect2 = craft_close_button(vs)
 	InventoryUi.draw_close_button(c, close_r, close_r.has_point(mouse))
 	c.draw_line(p.position + Vector2(16, HEAD_H - 8), Vector2(p.end.x - 16, p.position.y + HEAD_H - 8), Color(1, 1, 1, 0.15), 1)
@@ -365,8 +365,8 @@ func draw_radio_panel(c, vs: Vector2, me) -> void:
 		var state_col: Color = Color("7FD38A") if placed else GOLD if have else Color(1, 1, 1, 0.45)
 		main.text(c, card.position + Vector2(0, 124), state_txt, 10, state_col, 1, card.size.x, true)
 	main.text(c, p.position + Vector2(20, 240), "%d / 3 INSTALLED" % [rescue[3].count(1)], 14, GOLD, 0, -1, true)
-	var hint_line: String = "Click part, drag from bag, or press E to insert" if not carried_parts.is_empty() else "Find parts in island chests & bring them here"
-	main.text(c, p.position + Vector2(20, 266), hint_line, 11, GOLD if not carried_parts.is_empty() else Color(1, 1, 1, 0.78))
+	var hint_line: String = "Click part, drag from bag, or press {interact} to insert" if not carried_parts.is_empty() else "Find parts in island chests & bring them here"
+	main.text(c, p.position + Vector2(20, 266), KeyBindings.get_current().fill(hint_line), 11, GOLD if not carried_parts.is_empty() else Color(1, 1, 1, 0.78))
 	main.text(c, p.position + Vector2(20, 290), "Deadline: night 5", 11, Color(1, 1, 1, 0.65))
 	draw_craft_bag(c, vs, me, mouse)
 	var d = craft_detail(p)
@@ -387,8 +387,8 @@ func draw_radio_panel(c, vs: Vector2, me) -> void:
 	c.draw_rect(b, (GOLD.lightened(0.12) if active_btn and b.has_point(mouse) else GOLD) if active_btn else Color("33383F"))
 	if progress > 0:
 		c.draw_rect(Rect2(b.position, Vector2(b.size.x * progress, b.size.y)), GOLD)
-	var label: String = "REPAIRING %d%%" % [int(progress * 100)] if progress > 0 else ("E: INSERT PARTS" if carried_parts.size() > 1 else "E: INSERT PART") if can_insert else "E: REPAIR" if blocked == "" else blocked.to_upper()
-	main.text(c, b.position + Vector2(0, 25), label, 13, INK if active_btn else Color.WHITE, 1, b.size.x, true)
+	var label: String = "REPAIRING %d%%" % [int(progress * 100)] if progress > 0 else ("{interact}: INSERT PARTS" if carried_parts.size() > 1 else "{interact}: INSERT PART") if can_insert else "{interact}: REPAIR" if blocked == "" else blocked.to_upper()
+	main.text(c, b.position + Vector2(0, 25), KeyBindings.get_current().fill(label), 13, INK if active_btn else Color.WHITE, 1, b.size.x, true)
 
 func draw_craft_card(c, me, i: int, card: Rect2, mouse: Vector2, busy: int) -> void:
 	var r = GameSim.RECIPES[i]
@@ -450,7 +450,7 @@ func draw_craft_detail(c, me, v: Vector2, d: Rect2, mouse: Vector2, busy: int) -
 	main.text(c, Vector2(tx, d.position.y + 20), Cs.s(r[0]), 17, Color.WHITE, 0, -1.0, true)
 	main.text(c, Vector2(tx, d.position.y + 38), self.craft_tag(id), 10, GOLD, 0, -1.0, true)
 	var ly: float = d.position.y + 114
-	for line in self.craft_desc(id):
+	for line in self.craft_desc(id).map(func(line): return KeyBindings.get_current().fill(line)):
 		main.text(c, Vector2(d.position.x, ly), line, 11, Color(1, 1, 1, 0.85))
 		ly += 16
 	# how it is made: ingredients + ingredients -> result

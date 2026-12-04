@@ -12,47 +12,57 @@ const SUPPORT = Color("91C985")
 const ENGINEER = Color("E9A373")
 const MENU = Color("9DAFE4")
 
+# Rebindable actions by action id: [name, colour, title, detail]. "{action_id}" takes the current key and
+# "{move}" the four move keys; fill() is applied when a key is looked up. Keys that cannot be rebound stay in FIXED.
 const ACTIONS = {
-	"Enter": ["Chat", MENU, "TEAM CHAT", "Enter: open / send & close\nWASD: move | Esc: cancel"],
-	"Z": ["Quick chat", MENU, "QUICK CHAT", "Z: open / close\n1-8 / click: send"],
+	&"chat": ["Chat", MENU, "TEAM CHAT", "{chat}: open | Enter: send & close\n{move}: move | Esc: cancel"],
+	&"quick_chat": ["Quick chat", MENU, "QUICK CHAT", "{quick_chat}: open / close\n1-8 / click: send"],
+	&"bag": ["Bag", MENU, "BAG / STORAGE", "Bag / nearby chest.\nDrag outside: drop item."],
+	&"bandage": ["Bandage", SUPPORT, "BANDAGE", "+30 HP"],
+	&"move_up": ["Move", MOVE, "MOVE FORWARD", "{move}: move\nMouse: aim"],
+	&"move_left": ["Move", MOVE, "MOVE LEFT", "{move}: move\nMouse: aim"],
+	&"move_down": ["Move", MOVE, "MOVE BACK", "{move}: move\nMouse: aim"],
+	&"move_right": ["Move", MOVE, "MOVE RIGHT", "{move}: move\nMouse: aim"],
+	&"interact": ["Interact", ACTION, "INTERACT", "Tap: gather (stand still) / repair\nChest: key + hold 2s\nHold: revive ally"],
+	&"build": ["Tower", ENGINEER, "PLACE TOWER", "Engineer | Build: 6s\nLMB: place; stay still\nRMB / Esc: cancel"],
+	&"enter_door": ["Enter", ENGINEER, "ENTER / LEAVE", "Engineer | Night only\nHold {enter_door} at intact door"],
+	&"pickup": ["Pick up", ACTION, "PICK UP", "Pick up nearby dropped\nitems (enemy or player)."],
+	&"help": ["Help", MENU, "CONTROLS", "{help} / Esc: close"],
+	&"craft": ["Craft", SUPPORT, "CRAFT / RADIO", "Workbench / radio nearby\nRevival kit: anywhere"],
+	&"vote": ["Vote", ACTION, "SKIP DAY", "Vote when available"],
+	&"map": ["Map", MENU, "ISLAND MAP", "{map}: open / close"]
+}
+const FIXED := {
 	"Esc": ["Pause", MENU, "PAUSE / CLOSE", "Close panel / pause."],
-	"Tab": ["Bag", MENU, "BAG / STORAGE", "Bag / nearby chest.\nDrag outside: drop item."],
-	"Q": ["Bandage", SUPPORT, "BANDAGE", "+30 HP"],
-	"W": ["Move", MOVE, "MOVE FORWARD", "WASD: move\nMouse: aim"],
-	"A": ["Move", MOVE, "MOVE LEFT", "WASD: move\nMouse: aim"],
-	"S": ["Move", MOVE, "MOVE BACK", "WASD: move\nMouse: aim"],
-	"D": ["Move", MOVE, "MOVE RIGHT", "WASD: move\nMouse: aim"],
-	"E": ["Interact", ACTION, "INTERACT", "Tap: gather (stand still) / repair\nChest: key + hold 2s\nHold: revive ally"],
-	"T": ["Tower", ENGINEER, "PLACE TOWER", "Engineer | Build: 6s\nLMB: place; stay still\nRMB / Esc: cancel"],
-	"F": ["Enter", ENGINEER, "ENTER / LEAVE", "Engineer | Night only\nHold F at intact door"],
-	"G": ["Pick up", ACTION, "PICK UP", "Pick up nearby dropped\nitems (enemy or player)."],
-	"H": ["Help", MENU, "CONTROLS", "H / Esc: close"],
-	"C": ["Craft", SUPPORT, "CRAFT / RADIO", "Workbench / radio nearby\nRevival kit: anywhere"],
-	"V": ["Vote", ACTION, "SKIP DAY", "Vote when available"],
-	"M": ["Map", MENU, "ISLAND MAP", "M: open / close"],
 	"Ctrl": ["Zoom", MENU, "ZOOM", "Ctrl + wheel"]
 }
+const MOVE_ACTIONS := ["move_up", "move_left", "move_down", "move_right"]
+const UNDRAWN_LINES := 2
 
 var main: Main
 var keys: Array = []
+var codes := {}  # cap name -> physical key
 
 func _init(host: Main) -> void:
 	main = host
-	var functions: Array = [["Esc", 1], ["", 0.5]]
+	# [cap, width in units, physical key]
+	var functions: Array = [["Esc", 1, KEY_ESCAPE], ["", 0.5]]
 	for i in range(1, 13):
-		functions.append(["F%d" % i, 1])
+		functions.append(["F%d" % i, 1, KEY_F1 + i - 1])
 	add_row(functions, 100)
-	add_row([["`", 1], ["1", 1], ["2", 1], ["3", 1], ["4", 1], ["5", 1], ["6", 1], ["7", 1], ["8", 1], ["9", 1], ["0", 1], ["-", 1], ["=", 1], ["Back", 2]], 155)
-	add_row([["Tab", 1.5], ["Q", 1], ["W", 1], ["E", 1], ["R", 1], ["T", 1], ["Y", 1], ["U", 1], ["I", 1], ["O", 1], ["P", 1], ["[", 1], ["]", 1], ["\\", 1.5]], 210)
-	add_row([["Caps", 1.75], ["A", 1], ["S", 1], ["D", 1], ["F", 1], ["G", 1], ["H", 1], ["J", 1], ["K", 1], ["L", 1], [";", 1], ["'", 1], ["Enter", 2.25]], 265)
-	add_row([["Shift", 2.25], ["Z", 1], ["X", 1], ["C", 1], ["V", 1], ["B", 1], ["N", 1], ["M", 1], [",", 1], [".", 1], ["/", 1], ["Shift", 2.75]], 320)
-	add_row([["Ctrl", 1.25], ["Win", 1.25], ["Alt", 1.25], ["Space", 6.25], ["Alt", 1.25], ["Fn", 1.25], ["Ctrl", 1.5]], 375)
+	add_row([["`", 1, KEY_QUOTELEFT], ["1", 1, KEY_1], ["2", 1, KEY_2], ["3", 1, KEY_3], ["4", 1, KEY_4], ["5", 1, KEY_5], ["6", 1, KEY_6], ["7", 1, KEY_7], ["8", 1, KEY_8], ["9", 1, KEY_9], ["0", 1, KEY_0], ["-", 1, KEY_MINUS], ["=", 1, KEY_EQUAL], ["Back", 2, KEY_BACKSPACE]], 155)
+	add_row([["Tab", 1.5, KEY_TAB], ["Q", 1, KEY_Q], ["W", 1, KEY_W], ["E", 1, KEY_E], ["R", 1, KEY_R], ["T", 1, KEY_T], ["Y", 1, KEY_Y], ["U", 1, KEY_U], ["I", 1, KEY_I], ["O", 1, KEY_O], ["P", 1, KEY_P], ["[", 1, KEY_BRACKETLEFT], ["]", 1, KEY_BRACKETRIGHT], ["\\", 1.5, KEY_BACKSLASH]], 210)
+	add_row([["Caps", 1.75, KEY_CAPSLOCK], ["A", 1, KEY_A], ["S", 1, KEY_S], ["D", 1, KEY_D], ["F", 1, KEY_F], ["G", 1, KEY_G], ["H", 1, KEY_H], ["J", 1, KEY_J], ["K", 1, KEY_K], ["L", 1, KEY_L], [";", 1, KEY_SEMICOLON], ["'", 1, KEY_APOSTROPHE], ["Enter", 2.25, KEY_ENTER]], 265)
+	add_row([["Shift", 2.25, KEY_SHIFT], ["Z", 1, KEY_Z], ["X", 1, KEY_X], ["C", 1, KEY_C], ["V", 1, KEY_V], ["B", 1, KEY_B], ["N", 1, KEY_N], ["M", 1, KEY_M], [",", 1, KEY_COMMA], [".", 1, KEY_PERIOD], ["/", 1, KEY_SLASH], ["Shift", 2.75, KEY_SHIFT]], 320)
+	add_row([["Ctrl", 1.25, KEY_CTRL], ["Win", 1.25, KEY_META], ["Alt", 1.25, KEY_ALT], ["Space", 6.25, KEY_SPACE], ["Alt", 1.25, KEY_ALT], ["Fn", 1.25], ["Ctrl", 1.5, KEY_CTRL]], 375)
 
 func add_row(row: Array, y: float) -> void:
 	var x := 36.0
 	for entry in row:
 		if entry[0] != "":
 			keys.append({"name": entry[0], "box": Rect2(x, y, float(entry[1]) * UNIT - 4, 29)})
+		if entry.size() > 2:
+			codes[entry[0]] = entry[2]
 		x += float(entry[1]) * UNIT
 
 func action_for(key: String) -> Array:
@@ -60,7 +70,24 @@ func action_for(key: String) -> Array:
 		var n := int(key)
 		var detail := "Hotbar: slot %d\nWorkbench: craft %d" % [n, n] if n <= 4 else "Workbench: craft %d" % n
 		return [("Slot %d" if n <= 4 else "Craft %d") % n, ACTION, "HOTBAR / CRAFT" if n <= 4 else "CRAFT RECIPE", detail]
-	return ACTIONS.get(key, [])
+	var action: StringName = KeyBindings.get_current().action_of(codes.get(key, KEY_NONE))
+	if action == &"":
+		return FIXED.get(key, [])
+	var entry: Array = ACTIONS[action]
+	return [entry[0], entry[1], entry[2], KeyBindings.get_current().fill(entry[3]).replace("{move}", move_keys())]
+
+## The four move keys side by side: "WASD" while every key is one letter.
+func move_keys() -> String:
+	var labels: Array = MOVE_ACTIONS.map(func(id): return KeyBindings.get_current().label(id))
+	return "".join(labels) if labels.all(func(k): return k.length() == 1) else " ".join(labels)
+
+## Actions on keys the diagram does not draw, as "Up = Move up".
+func undrawn_actions() -> Array:
+	var out := []
+	for row in KeyBindings.ACTIONS:
+		if not KeyBindings.get_current().key_of(row[0]) in codes.values():
+			out.append("%s = %s" % [KeyBindings.get_current().label(row[0]), row[1]])
+	return out
 
 func help_close_button_local() -> Rect2:
 	return Rect2(SIZE.x - 44.0, 14.0, 26.0, 26.0)
@@ -88,7 +115,8 @@ func draw_guide(c: Control, viewport: Vector2) -> void:
 	c.draw_rect(Rect2(Vector2.ZERO, SIZE), Main.GOLD, false, 2)
 	main.text(c, Vector2(24, 33), "KEYBOARD & MOUSE", 23, PAPER, 0, -1, true)
 	main.text(c, Vector2(24, 58), "Hover a key for details", 11, MUTED)
-	main.text(c, Vector2(652, 33), "H / ESC  CLOSE", 12, Main.GOLD, 2, 184)
+	main.text(c, Vector2(652, 33), "%s / ESC  CLOSE" % KeyBindings.get_current().label(&"help").to_upper(), 12, Main.GOLD, 2, 184)
+	main.text(c, Vector2(652, 58), "Change keys: Esc > Controls", 11, MUTED, 2, 184)
 	var close_r: Rect2 = help_close_button_local()
 	InventoryUi.draw_close_button(c, close_r, close_r.has_point(mouse))
 	c.draw_line(Vector2(24, 73), Vector2(876, 73), Color("34404D"), 1)
@@ -104,7 +132,11 @@ func draw_guide(c: Control, viewport: Vector2) -> void:
 		draw_key(c, key, action, hit)
 	draw_mouse(c)
 	draw_details(c, hovered)
-	main.text(c, Vector2(24, 461), "WASD  MOVE", 10, MOVE)
+	var undrawn: Array = undrawn_actions()
+	for i in mini(undrawn.size(), UNDRAWN_LINES):
+		var extra: int = undrawn.size() - UNDRAWN_LINES if i == UNDRAWN_LINES - 1 else 0
+		main.text(c, Vector2(650, 424 + i * 15), ("Not on diagram: " if i == 0 else "") + undrawn[i] + ("  +%d more" % extra if extra > 0 else ""), 10, MUTED, 0, 226)
+	main.text(c, Vector2(24, 461), "%s  MOVE" % move_keys(), 10, MOVE)
 	main.text(c, Vector2(185, 461), "GOLD  ACTIONS", 10, ACTION)
 	main.text(c, Vector2(371, 461), "GREEN  SUPPORT", 10, SUPPORT)
 	main.text(c, Vector2(578, 461), "ORANGE  ENGINEER", 10, ENGINEER)
@@ -154,8 +186,8 @@ func draw_mouse(c: Control) -> void:
 
 func draw_details(c: Control, action: Array) -> void:
 	var col: Color = action[1] if not action.is_empty() else MENU
-	c.draw_rect(Rect2(650, 283, 226, 155), Color("18222D"))
-	c.draw_rect(Rect2(650, 283, 3, 155), col)
+	c.draw_rect(Rect2(650, 283, 226, 125), Color("18222D"))
+	c.draw_rect(Rect2(650, 283, 3, 125), col)
 	main.text(c, Vector2(665, 307), action[2] if not action.is_empty() else "POINT TO A KEY", 12, col, 0, -1, true)
 	var detail: String = action[3] if not action.is_empty() else "Hover a highlighted key"
 	var lines := detail.split("\n")
