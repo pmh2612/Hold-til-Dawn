@@ -99,16 +99,23 @@ func _ready() -> void:
 	check(s.sent == ["bandage"] and game.build_menu.local_note.is_empty(), "a bound B acts and shows no hint")
 	kb.reset_defaults()
 
-	# Movement: the Up arrow moves north, W does not.
-	check(kb.rebind(&"move_up", KEY_UP) == "", "move up rebinds to the Up arrow")
+	# Movement: the Up arrow takes over the step W made, and W does nothing. The spawn point varies and may have
+	# an obstacle to the north, so the rebound step is compared with the default one instead of a fixed direction.
 	var start: Vector2 = game.local_pos
+	hold(KEY_W, true)
+	game.move(0.1)
+	hold(KEY_W, false)
+	var default_step: Vector2 = game.local_pos
+	game.local_pos = start
+	check(not default_step.is_equal_approx(start), "the default W moves the player")
+	check(kb.rebind(&"move_up", KEY_UP) == "", "move up rebinds to the Up arrow")
 	hold(KEY_W, true)
 	game.move(0.1)
 	check(game.local_pos.is_equal_approx(start), "W no longer moves the player")
 	hold(KEY_W, false)
 	hold(KEY_UP, true)
 	game.move(0.1)
-	check(game.local_pos.y < start.y and is_equal_approx(game.local_pos.x, start.x), "the Up arrow moves the player north")
+	check(game.local_pos.is_equal_approx(default_step), "the Up arrow moves the player the way W did")
 	hold(KEY_UP, false)
 	kb.reset_defaults()
 
