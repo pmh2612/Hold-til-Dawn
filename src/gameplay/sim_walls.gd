@@ -37,7 +37,7 @@ static func build(sim: GameSim, p, arg) -> void:
 	if kind == "tower":
 		SimTowers.build_tower(sim, p, pos)
 		return
-	SimPlayers.note(sim, p, "T: tower")
+	SimPlayers.note(sim, p, "{build}: tower")
 
 static func player_on_wall(sim: GameSim, pos: Vector2, vert: bool) -> bool:
 	for piece in WorldGeometry.wall_pieces(pos, vert):

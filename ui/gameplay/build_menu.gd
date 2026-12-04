@@ -111,7 +111,7 @@ func draw_build_menu(c, vs, me) -> void:
 	main.panel(c, box_)
 	var existing_towers: int = main.snap.get("tw", []).size() + main.snap.get("construction", []).size()
 	var limit: int = SimTowers.max_towers_for_day(int(main.snap.get("k", 1)))
-	main.text(c, box_.position + Vector2(10, 16), "TOWER (%d/%d) | T: cancel" % [existing_towers, limit], 10, GOLD, 0, -1.0, true)
+	main.text(c, box_.position + Vector2(10, 16), KeyBindings.get_current().fill("TOWER (%d/%d) | {build}: cancel" % [existing_towers, limit]), 10, GOLD, 0, -1.0, true)
 	for i in range(BUILD_OPTIONS.size()):
 		var o = BUILD_OPTIONS[i]
 		var locked: bool = existing_towers >= limit

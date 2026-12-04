@@ -420,7 +420,7 @@ func draw_bag(c, vs, me) -> void:
 	c.draw_rect(frame_, Color("10151C"))
 	c.draw_rect(frame_, GOLD, false, 1.5)
 	main.text(c, all.position + Vector2(0, -14), bag_title(me), 11, GOLD, 0, -1.0, true)
-	main.text(c, Vector2(frame_.position.x, all.end.y + 28), "Drag: move / drop outside | Tab / X: close", 10, Color(1, 1, 1, 0.6), 1, frame_.size.x)
+	main.text(c, Vector2(frame_.position.x, all.end.y + 28), "Drag: move / drop outside | {bag} / X: close", 10, Color(1, 1, 1, 0.6), 1, frame_.size.x)
 	var close_r: Rect2 = bag_close_button(vs, me)
 	draw_close_button(c, close_r, close_r.has_point(mouse))
 	if slots.size() > me[7].size():

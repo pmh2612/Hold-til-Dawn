@@ -19,10 +19,12 @@ func _init(host: Main) -> void:
 # context hints and gameplay key bindings.
 
 # Context hint above the hotbar: towers, gathering, door repair and night entry.
-func draw_interaction_hint(c, vs, me, ph) -> void:
-	if help_open:
-		return
-	var hint = me[16]
+# Returns the line plus two facts for drawing it: whether it is a drop hint and whether a harvestable node is near.
+func interaction_hint(me, ph) -> Dictionary:
+	var drop_hint = false
+	var gathering_hint = false
+	# The server writes "{build}" style tokens; they become this player's keys here.
+	var hint: String = me[16]
 	for job in main.snap.get("construction", []):
 		if job[2] == main.my_id:
 			hint = "Building %.0f%%" % [float(job[1]) * 100]
@@ -35,35 +37,33 @@ func draw_interaction_hint(c, vs, me, ph) -> void:
 			if qid == main.my_id or q[5] == 0 or main.local_pos.distance_to(Vector2(main.shown_p.get(qid, q[2]))) > 1.5 * T:
 				continue
 			if q[5] == 1:
-				hint = "E: revive"
+				hint = "{interact}: revive"
 			else:
-				hint = "E: revive (kit)" if InventoryUi.carried(me, "revive") > 0 else "Need revival kit"
+				hint = "{interact}: revive (kit)" if InventoryUi.carried(me, "revive") > 0 else "Need revival kit"
 			break
 	# standing at the base furniture
 	if hint == "" and me[5] == 0:
 		if main.inventory.in_base_local(me) and SimWorld.near_radio(Vector2(main.local_pos)):
-			hint = "C: radio (insert parts)" if not main.craft_panel.radio_carried_unplaced(me).is_empty() else "C: radio"
+			hint = "{craft}: radio (insert parts)" if not main.craft_panel.radio_carried_unplaced(me).is_empty() else "{craft}: radio"
 		elif main.inventory.at_bench_local(me):
-			hint = "C: craft"
+			hint = "{craft}: craft"
 		elif main.inventory.at_storage_local(me):
-			hint = "Tab: storage"
-	var gathering_hint = false
+			hint = "{bag}: storage"
 	if hint == "" and me[1] == 2 and me[5] == 0:
 		if (me[19] or SimWorld.inside_base(main.local_pos)) and Vector2(main.local_pos).length() <= 2.4 * T and float(main.snap.get("base", GameSim.BASE_HP)) < float(GameSim.BASE_HP):
-			hint = "E / Kit: repair base (+100 HP)" if InventoryUi.carried(me, "repair_kit") > 0 else "Need repair kit"
+			hint = "{interact} / Kit: repair base (+100 HP)" if InventoryUi.carried(me, "repair_kit") > 0 else "Need repair kit"
 	if hint == "" and me[1] == 2 and me[5] == 0 and not me[19]:
 		var tws = main.snap.get("tw", [])
 		for tw in tws:
 			if main.local_pos.distance_to(tw[1]) <= 1.5 * T:
 				var tcap: float = float(GameSim.TOWER_HP * (0.3 if tw[3] else 1.0))
 				if tw[2] < tcap:
-					hint = "Tower %d/%d  |  %s" % [tw[2], tcap, "E / Kit: repair (+100 HP)" if InventoryUi.carried(me, "repair_kit") > 0 else "Need repair kit"]
+					hint = "Tower %d/%d  |  %s" % [tw[2], tcap, "{interact} / Kit: repair (+100 HP)" if InventoryUi.carried(me, "repair_kit") > 0 else "Need repair kit"]
 				else:
 					hint = "Tower %d/%d" % [tw[2], tcap]
 				break
 		if hint == "" and main.free_tower_here():
-			hint = "T: tower"
-	var drop_hint = false
+			hint = "{build}: tower"
 	if hint == "" and me[5] == 0:
 		var best_drop = null
 		var best_d: float = SimInventory.PICKUP_REACH
@@ -77,7 +77,7 @@ func draw_interaction_hint(c, vs, me, ph) -> void:
 				best_drop = d
 		if best_drop != null:
 			var label: String = SimInventory.item_name(best_drop[1])
-			hint = "G: pick up %s x%d" % [label, int(best_drop[2])] if int(best_drop[2]) > 1 else "G: pick up %s" % [label]
+			hint = "{pickup}: pick up %s x%d" % [label, int(best_drop[2])] if int(best_drop[2]) > 1 else "{pickup}: pick up %s" % [label]
 			drop_hint = true
 	if hint == "" and ph in ["day", "dusk"] and me[5] == 0:
 		for nd in main.snap.get("nodes", []):
@@ -100,22 +100,29 @@ func draw_interaction_hint(c, vs, me, ph) -> void:
 			elif main.snap.dpause[i]:
 				hint = "Interrupted!"
 			else:
-				hint = "E / Kit: repair door %s (+100 HP)" % [dn]
+				hint = "{interact} / Kit: repair door %s (+100 HP)" % [dn]
 			if ph == "night" and dur > 0:
-				hint += "F: enter" if hint == "" else "  |  F: enter"
+				hint += "{enter_door}: enter" if hint == "" else "  |  {enter_door}: enter"
 			break
 	if hint == "" and ph == "night" and me[1] == 2 and me[5] == 0:
 		if me[19]:
-			hint = "F: leave at door"
+			hint = "{enter_door}: leave at door"
 		else:
 			for i in 3:
 				if main.snap.doors[i] > 0 and main.local_pos.distance_to(GameSim.DOOR_POS[i]) <= 2.0 * T:
-					hint = "F: enter"
+					hint = "{enter_door}: enter"
+	return {"text": KeyBindings.get_current().fill(hint), "drop": drop_hint, "gather": gathering_hint}
+
+func draw_interaction_hint(c, vs, me, ph) -> void:
+	if help_open:
+		return
+	var out: Dictionary = interaction_hint(me, ph)
+	var hint: String = out.text
 	if hint != "":
-		if drop_hint or (not gathering_hint and me[22] != "gather"):
+		if out.drop or (not out.gather and me[22] != "gather"):
 			var at := Vector2(0, vs.y - 74)
 			c.draw_string_outline(main.font_ui, at, hint, HORIZONTAL_ALIGNMENT_CENTER, vs.x, 13, 3, Color.BLACK)
-			c.draw_string(main.font_ui, at, hint, HORIZONTAL_ALIGNMENT_CENTER, vs.x, 13, GOLD if drop_hint else Color("FF4C42"))
+			c.draw_string(main.font_ui, at, hint, HORIZONTAL_ALIGNMENT_CENTER, vs.x, 13, GOLD if out.drop else Color("FF4C42"))
 
 # Gameplay keys (F3 and zoom stay in Main.cs). Each key sends one action string to GameSim.Action.
 func gameplay_key(code) -> void:

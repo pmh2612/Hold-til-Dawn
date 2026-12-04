@@ -19,7 +19,7 @@ The C# version is kept on the `csharp-demo` branch.
 
 ## Play
 
-Start with the [gameplay guide](docs/gameplay-guide.md) for the first day, radio expeditions, night defense and default controls.
+Start with the [gameplay guide](docs/gameplay-guide.md) for the first day, radio expeditions, night defense and default controls. The **Controls** panel, on the title screen or the Esc pause screen, changes the keyboard bindings; they are saved in `user://keybinds.cfg`.
 
 Open the desktop build and set your callsign and role. **Play Solo** opens the local crew lobby even if the directory is offline. You lead the crew, starting with Medium difficulty and no automatic bots. Choose zero to four teammates and their roles in the crew slots, then select **Start Expedition**. **Leave** returns you to the title screen. During the match, Esc closes any open panel first, then opens the solo pause screen. **Leave Match** returns you to the title screen.
 
@@ -244,6 +244,7 @@ Enemy creation uses typed stats, RNG and collision resolution. Navigation uses t
 - `tests/EnemyCombatCheck.tscn` checks repeated basic hits for all seven bosses and regular enemies, player/structure target priority, 13-tile detection, switching targets, breached-base entry, immediate pursuit after specials, attack snapshots, Spitter obstruction handling, wall/range/stun safety and boss structure damage. `tests/SimCheck.tscn -- --bosses-only` isolates the signature-move regression checks. The `--boss=0..6` playtest flag retains normal walking speed.
 - `tests/CombatReadabilityCheck.tscn` checks cave collision, healing inventory, actual weapon damage reach, all 1,296 integrated attack frames, transparent gutters, foot anchors, animated poses, compact attack/held weapon proportions, downward resting poses and outward metal-pixel motion in eight directions, packed texture memory, all held-item idle/walk frames, hotbar switching/empty-stack behavior, and last-arrow animation identity. `tools/CombatReadabilityPreview.tscn` renders all nine attacks for all roles and directions, checks low-FPS timing, pose/aim locking and return to idle, and saves wind-up/strike/recovery frames under `.tmp/combat-readability/`. Grey endpoint rulers exist only in this review scene. Use `tests/CombatReadabilityCheck.tscn -- --combat-art-only` for the isolated sprite checks.
 - `tests/GameplayRefineCheck.tscn` covers manual towers, disabled wall requests, night sight, controls, and rescue timer pause/resume.
+- `tests/KeybindsCheck.tscn` checks the keyboard binding table: defaults, refused and accepted changes, saving and resetting. `tests/KeybindsHintsCheck.tscn` checks that the H keyboard diagram and the gameplay hints follow rebound keys.
 
 - Daytime patrols concentrate around unopened chests: two enemies on days 1-2, three from day 3 (including one Spitter from day 4). They appear gradually as a living player approaches within 18 tiles, on accessible ground 2-4 tiles around the chest. Patrols share the existing 14-roamer cap, with at most one arrival per spawn interval and no endless same-day replacements. Opened chests request no new patrols. Living patrols **never block unlocking or taking loot**: players can fight, evade or lure them away. `tests/ChestPatrolCheck.tscn` covers all twenty sites, pacing, caps and unlocking beside living enemies.
 
