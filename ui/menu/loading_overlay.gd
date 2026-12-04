@@ -56,7 +56,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE and cancel_button.visible:
 		cancelled.emit()
 	# Modal loading must not trigger chat, attacks or lobby shortcuts underneath it.
-	if event is InputEventKey:
+	if event is InputEventKey or (event is InputEventMouseButton and (not cancel_button.visible or not cancel_button.get_global_rect().has_point(event.position))):
 		get_viewport().set_input_as_handled()
 
 func _process(dt: float) -> void:

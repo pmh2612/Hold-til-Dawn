@@ -936,6 +936,11 @@ func _physics_process(delta: float) -> void:
 		for peer_id in peers:
 			s_snap.rpc_id(peer_id, _snapshot_wire(data, peer_id) if data.chests.has(peer_id) else public_wire)
 
+func prediction_move(from: Vector2, to: Vector2, mask: int) -> Vector2:
+	var destination := IslandMap.keep(from, to, BODY_R)
+	var moved := geometry.move_body_fast(from, destination, BODY_R, SimWorld.wall_rects(mask))
+	return SimWorld.collide_fast(IslandMap.keep(from, moved, BODY_R), BODY_R, mask)
+
 func move(dt) -> void:
 	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		panel_click_held = false
@@ -953,7 +958,6 @@ func move(dt) -> void:
 	var sim_me = sim.players.get(my_id) if sim != null else null
 	var sim_reacting: bool = sim_me != null and SimPlayers.is_reacting(sim_me)
 	var reacting: bool = me[5] == 0 and (snap.get("hit_reactions", {}).has(my_id) or sim_reacting)
-	var local_before: Vector2 = Vector2(local_pos)
 	if reacting:
 		if sim_me != null:
 			if local_sim_valid and local_sim_prev.distance_to(local_sim_curr) < 4.0 * T:
@@ -964,14 +968,15 @@ func move(dt) -> void:
 			local_pos = Vector2(local_pos).lerp(Vector2(me[2]), minf(1.0, dt * 20.0))
 		pending_inputs.clear()
 	elif playing and me[5] == 0 and not inventory.drop_prompt_open and not pause_menu.paused:
+		var wall_mask: int = SimWorld.open_mask(self.doors_open())
 		var dir = Vector2(self._key(68) - self._key(65), self._key(83) - self._key(87))
 		var slow_mul: float = 0.7 if snap.get("slowed", {}).has(my_id) else 1.0
 		var destination = local_pos + dir.normalized() * GameSim.SPEED * (1.2 if me[1] == 0 else 1.0) * (1.2 if me.size() > 30 and me[30] else 1.0) * slow_mul * dt
-		local_pos = geometry.move_body_fast(local_pos, IslandMap.keep(local_pos, destination, BODY_R), BODY_R, SimWorld.walls(self.doors_open()))
-		local_pos = self.bump(local_pos, BODY_R)
+		local_pos = prediction_move(local_pos, destination, wall_mask)
+		for e in snap.get("en", []):
+			local_pos = push(local_pos, BODY_R, e[2], e[5] * ENEMY_BODY)
+		local_pos = prediction_move(local_pos, local_pos, wall_mask)
 	if playing:
-		local_pos = IslandMap.keep(local_before, Vector2(local_pos), float(BODY_R))
-		local_pos = SimWorld.collide(local_pos, 0.4 * T, self.doors_open())
 		if snap.ph == "night" and not self.breach() and not me[19] and not SimWorld.inside_base(local_pos):
 			local_pos = SimWorld.push_out(local_pos, 0.4 * T)
 	send_acc += dt
@@ -1585,20 +1590,12 @@ func _draw() -> void:
 	cave_view.draw_cave_isolation(geometry)
 	weather_station.draw_weather_isolation(geometry)
 
-func bump(pos, r) -> Variant:
-	# Keeps the local player's feet out of trees, rocks, the lighthouse and workbench, resource nodes
-	# (not herbs), towers and enemies; it slides around them. Walls come after this, so a wall always wins.
-	pos = geometry.resolve(pos, r)
-	for e in snap.get("en", []):
-		pos = push(pos, r, shown_e.get(e[0], e[2]), e[5] * ENEMY_BODY)
-	return pos
-
 static func push(pos, r, c, cr) -> Variant:
 	var d = pos - c
 	var need = r + cr
 	if d.length_squared() >= need * need:
 		return pos
-	return c + (d.normalized() if d.length() > 0.01 else Vector2.DOWN) * need
+	return c + (d.normalized() if d.length_squared() > 0.001 else Vector2.DOWN) * need
 
 func var_(n, k) -> Variant:
 	return "%s_%d" % [n, absi(k) % maxi(1, nvar.get(n, 1))]

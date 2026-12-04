@@ -1,5 +1,11 @@
 extends SceneTree
 
+class InputListener extends Node:
+	var buttons: Array[int] = []
+	func _unhandled_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton:
+			buttons.append(event.button_index)
+
 var failed := false
 var checks := 0
 
@@ -16,6 +22,8 @@ func _initialize() -> void:
 
 func run() -> void:
 	root.size = Vector2i(960, 540)
+	var listener := InputListener.new()
+	root.add_child(listener)
 	var overlay := LoadingOverlay.new()
 	root.add_child(overlay)
 	overlay.begin("CONNECTING", true)
@@ -23,6 +31,13 @@ func run() -> void:
 	await process_frame
 	var cancelled := [false]
 	overlay.cancelled.connect(func(): cancelled[0] = true)
+	for button in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_LEFT]:
+		var outside := InputEventMouseButton.new()
+		outside.button_index = button
+		outside.position = Vector2(10, 10)
+		outside.pressed = true
+		root.push_input(outside)
+	check(listener.buttons.is_empty(), "loading blocks wheel and outside clicks from unhandled input")
 	var click := InputEventMouseButton.new()
 	click.button_index = MOUSE_BUTTON_LEFT
 	click.position = overlay.cancel_button.get_global_rect().get_center()
@@ -39,6 +54,7 @@ func run() -> void:
 	root.push_input(escape)
 	check(cancelled[0], "Escape cancels loading")
 	overlay.queue_free()
+	listener.queue_free()
 	await process_frame
 	var original_orphans := Node.get_orphan_node_ids()
 	for cycle in range(3):
