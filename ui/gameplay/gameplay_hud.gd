@@ -119,32 +119,33 @@ func draw_interaction_hint(c, vs, me, ph) -> void:
 
 # Gameplay keys (F3 and zoom stay in Main.cs). Each key sends one action string to GameSim.Action.
 func gameplay_key(code) -> void:
-	if help_open and code != KEY_H:
+	var action: StringName = main.bindings.action_of(code)
+	if help_open and action != &"help":
 		return
-	if code == KEY_E:
+	if action == &"interact":
 		if main.craft_open and main.craft_panel.radio_mode:
 			main.craft_panel.repair_radio()
 		elif not main.inventory.ui_captures_mouse():
 			main.act("interact_tap")
 		return
-	if code == KEY_H:
+	if action == &"help":
 		help_open = not help_open
 		if help_open:
 			main.build_menu.close_build()
 			main.inventory.bag_open = false
 			main.craft_open = false
 			main.minimap.map_big = false
-	elif code == 81:
+	elif action == &"bandage":
 		main.act("bandage")
-	elif code == 84:
+	elif action == &"build":
 		main.build_menu.toggle_build()
-	elif code == 86:
+	elif action == &"vote":
 		main.act("vote")
-	elif code == 71:
+	elif action == &"pickup":
 		main.act("pickup")
-	elif code == 77:
+	elif action == &"map":
 		main.minimap.toggle_map()
-	elif code == 67:
+	elif action == &"craft":
 		if main.craft_open:
 			main.craft_open = false
 			main.craft_panel.radio_mode = false
@@ -173,7 +174,7 @@ func gameplay_key(code) -> void:
 		main.inventory.bag_open = false
 		main.exploration_chests.bag_exploration_chest = -1
 		main.inventory.drag_from = null
-	elif code == 4194306:
+	elif action == &"bag":
 		# Never allow opening Tab while C (workbench/radio) is already open.
 		if main.craft_open:
 			return

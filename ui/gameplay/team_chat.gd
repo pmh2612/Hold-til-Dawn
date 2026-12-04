@@ -148,8 +148,7 @@ func blocks_gameplay() -> bool:
 		return true
 	if release_pending:
 		var held: bool = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
-		for code in [KEY_E, KEY_F]:
-			held = held or Input.is_physical_key_pressed(code)
+		held = held or main.bindings.held(&"interact") or main.bindings.held(&"enter_door")
 		release_pending = held
 	return release_pending
 
@@ -250,8 +249,9 @@ func handle_input(event: InputEvent) -> bool:
 		return false
 	if event is InputEventKey and event.pressed and not event.echo:
 		var code: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
+		var action: StringName = main.bindings.action_of(code)
 		if captures_input():
-			if code == KEY_ESCAPE or (quick_open and code == KEY_Z):
+			if code == KEY_ESCAPE or (quick_open and action == &"quick_chat"):
 				close_chat()
 				return true
 			if code in [KEY_ENTER, KEY_KP_ENTER]:
@@ -267,8 +267,8 @@ func handle_input(event: InputEvent) -> bool:
 				if code >= KEY_1 and code <= KEY_8:
 					send_quick(code - KEY_1)
 				return true
-		elif can_open() and code in [KEY_ENTER, KEY_KP_ENTER, KEY_Z]:
-			open_chat(code == KEY_Z)
+		elif can_open() and (action == &"chat" or action == &"quick_chat"):
+			open_chat(action == &"quick_chat")
 			return true
 	# LineEdit and the buttons receive GUI events; Main swallows any unhandled events while open.
 	return false

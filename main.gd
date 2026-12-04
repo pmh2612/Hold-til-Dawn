@@ -89,6 +89,7 @@ var room_revision := -1
 var sent_room_revision := -1
 var room_nodes: Array = []
 var my_id := 0
+var bindings: KeyBindings = KeyBindings.get_current()
 var local_pos = Vector2.ZERO
 var local_sim_prev = Vector2.ZERO
 var local_sim_curr = Vector2.ZERO
@@ -204,9 +205,6 @@ func _set_notice(why: String) -> void:
 
 func _name() -> String:
 	return str(front_end.get_player_name())
-
-func _key(keycode: Key) -> float:
-	return float(self.key(keycode))
 
 func _build_ui() -> void:
 	front_end.build_ui()
@@ -969,7 +967,7 @@ func move(dt) -> void:
 		pending_inputs.clear()
 	elif playing and me[5] == 0 and not inventory.drop_prompt_open and not pause_menu.paused:
 		var wall_mask: int = SimWorld.open_mask(self.doors_open())
-		var dir = Vector2(self._key(68) - self._key(65), self._key(83) - self._key(87))
+		var dir = Vector2(float(bindings.held(&"move_right")) - float(bindings.held(&"move_left")), float(bindings.held(&"move_down")) - float(bindings.held(&"move_up")))
 		var slow_mul: float = 0.7 if snap.get("slowed", {}).has(my_id) else 1.0
 		var destination = local_pos + dir.normalized() * GameSim.SPEED * (1.2 if me[1] == 0 else 1.0) * (1.2 if me.size() > 30 and me[30] else 1.0) * slow_mul * dt
 		local_pos = prediction_move(local_pos, destination, wall_mask)
@@ -989,8 +987,8 @@ func move(dt) -> void:
 		var hand_item = me[7][int(me[25])]
 		if hand_item != null and SimTacticalItems.is_tactical_use(Cs.s(hand_item[0])):
 			atk = false
-		var inter = playing and not reacting and not input_blocked and not inventory.ui_captures_mouse() and Input.is_physical_key_pressed(69)
-		var ent = playing and not reacting and not input_blocked and Input.is_physical_key_pressed(70)
+		var inter = playing and not reacting and not input_blocked and not inventory.ui_captures_mouse() and bindings.held(&"interact")
+		var ent = playing and not reacting and not input_blocked and bindings.held(&"enter_door")
 		input_sequence += 1
 		if playing:
 			pending_inputs[input_sequence] = local_pos
@@ -1028,8 +1026,8 @@ func _unhandled_input(input_event) -> void:
 			return
 		if pause_menu.paused:
 			return
-		elif ev.physical_keycode == 66:
-			build_menu.note("T: tower")
+		elif ev.physical_keycode == KEY_B and bindings.action_of(KEY_B) == &"":
+			build_menu.note(bindings.fill("{build}: tower"))
 		elif not build_menu.build_key(ev.physical_keycode):
 			gameplay_hud.gameplay_key(ev.physical_keycode)
 	elif ev is InputEventMouseButton and ev.pressed and ev.button_index in [4, 5]:
@@ -1916,9 +1914,6 @@ func build_scene() -> void:
 	beacon.texture_repeat = CanvasItem.TEXTURE_REPEAT_DISABLED
 	deco = geometry.deco
 	scatter = geometry.scatter
-
-func key(k) -> Variant:
-	return 1.0 if Input.is_physical_key_pressed(k) else 0.0
 
 func doors_open() -> Variant:
 	var night: bool = snap.get("ph", "") == "night"
