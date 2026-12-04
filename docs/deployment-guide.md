@@ -29,6 +29,7 @@ Clone with `git clone --recurse-submodules <game-repository-url>`, or run `git s
 - Desktop clients for any hosted path: Godot desktop export templates for the [macOS arm64 and Windows x86-64 presets](../export_presets.cfg).
 - systemd hosting: matching Godot export templates including the extracted Linux x86-64 `linux_release.x86_64`, and the extracted Node 26.13.0 Linux x64 distribution. The release script checks the Linux template's embedded build metadata and executable formats; activation verifies both bundled executable versions. The VM needs Linux x86-64, 4 vCPU and 4 GB RAM, systemd and polkit, nginx, Certbot, `nsupdate`, curl and Python 3.
 - Docker: the build machine needs Docker with `linux/amd64` support (Apple Silicon uses emulation) in addition to Godot and the SDK above; no export templates are needed for the image. The host needs Linux x86-64, Docker Engine with Docker Compose v2.24 or newer, git and OpenSSL; Node, Godot, nginx and Certbot run in containers.
+- Local Docker also requires Compose v2.24 or newer for the loopback-only port override.
 - Any public host: a public IPv4, control of `<game-hostname>`, and for a dynamic IP a DNS provider supporting RFC 2136 updates with a narrowly scoped TSIG key. The repo does not prescribe a Linux distribution or account-creation command.
 
 ## Local development and testing
@@ -38,7 +39,7 @@ Clone with `git clone --recurse-submodules <game-repository-url>`, or run `git s
 1. Install the pinned tools and, in the checkout, initialise the submodule, fetch, import and build:
 
    ```sh
-   git submodule update --init
+   python3 tools/prepare_multiplayer.py
    python3 tools/fetch-colyseus-sdk.py
    godot --headless --path . --import
    npm ci --prefix multiplayer-server
@@ -96,6 +97,7 @@ godot --headless --path . tests/GeometryCheck.tscn
 This runs the same image as a hosted Docker deployment, with the directory on `ws://127.0.0.1:2567` and workers on local UDP 7778–7780. Build the image once per change, then start it:
 
 ```sh
+python3 tools/prepare_multiplayer.py
 GODOT_BIN="$(command -v godot)" multiplayer-server/deploy/build-docker.sh hold-til-dawn:local
 multiplayer-server/deploy/docker-local.sh
 ```
@@ -165,6 +167,8 @@ This uses the packaged service and worker PCK with the local Godot binary, not t
 ### 2. Provision the VM
 
 1. Create service user and group `htd`; the [directory](https://github.com/nangsontay/hold-til-dawn-server/blob/main/deploy/hold-til-dawn-multiplayer.service) and [worker](https://github.com/nangsontay/hold-til-dawn-server/blob/main/deploy/hold-til-dawn-worker@.service) units run as `htd:htd`. Create `/opt/hold-til-dawn-releases`, `/etc/hold-til-dawn` and `/var/lib/hold-til-dawn/workers`; make the state directory `htd:htd` mode 0700. Copy the complete release to `/opt/hold-til-dawn-releases/<release-id>` and keep releases root-owned. Before first activation, `/opt/hold-til-dawn` must be an **absolute symlink** to a complete release: the activation script requires an existing symlink even on first use.
+
+   The units allow writes to `/var/lib/hold-til-dawn/workers` and their private temporary directories. If `WORKER_STATE_DIR` differs, add that path to `ReadWritePaths` in overrides for both units. Test worker startup, state writes and logging on the host before deploying the hardened units.
 
    For example, after creating the account and copying the bundle:
 
@@ -263,7 +267,7 @@ One Compose stack runs the directory with its three workers in one container, ng
 On the build machine, check out the game revision to release with its submodule, fetch the SDK, then build the image and the desktop clients from that same revision:
 
 ```sh
-git submodule update --init
+python3 tools/prepare_multiplayer.py
 python3 tools/fetch-colyseus-sdk.py
 GODOT_BIN="$(command -v godot)" multiplayer-server/deploy/build-docker.sh hold-til-dawn:<release-id>
 PACKAGE_DESKTOP=1 multiplayer-server/deploy/package-release.sh /absolute/output/<release-id> <release-id> <game-hostname>
