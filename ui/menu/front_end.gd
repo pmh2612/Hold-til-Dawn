@@ -32,6 +32,8 @@ var room_rows: Array = []
 var ready_btn := Button.new()
 
 var audio_credits: AcceptDialog
+## The one Controls panel, shared by the title screen and the pause screen; build_ui creates it.
+var controls_panel: ControlsPanel
 static var ROLE_INFO = [["MOBILITY", "Fast movement & attacks"], ["SUPPORT", "5 Healing flasks & fast revives"], ["DEFENCE", "Towers & repairs"]]
 
 # constants shared with Main
@@ -291,11 +293,15 @@ func build_ui() -> void:
 	solo_btn.pressed.connect(main.start_solo)
 	menu.add_child(solo_btn)
 	build_directory_ui()
-	var credits_btn = self.ui_button("AUDIO CREDITS")
-	credits_btn.custom_minimum_size.y = 26
-	credits_btn.add_theme_font_size_override("font_size", 11)
-	credits_btn.pressed.connect(show_audio_credits)
-	menu.add_child(credits_btn)
+	var small_buttons := HBoxContainer.new()
+	menu.add_child(small_buttons)
+	for entry in [["CONTROLS", func(): controls_panel.open()], ["AUDIO CREDITS", show_audio_credits]]:
+		var small_btn = self.ui_button(entry[0])
+		small_btn.custom_minimum_size.y = 26
+		small_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		small_btn.add_theme_font_size_override("font_size", 11)
+		small_btn.pressed.connect(entry[1])
+		small_buttons.add_child(small_btn)
 	main.status.add_theme_font_size_override("font_size", 11)
 	main.status.add_theme_color_override("font_color", Color("F2B544"))
 	main.status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -437,6 +443,9 @@ func build_ui() -> void:
 	main.banner.add_theme_color_override("font_outline_color", Color.BLACK)
 	root.add_child(main.banner)
 	main.pause_menu.setup_timeout(root)
+	controls_panel = load("res://ui/menu/controls_panel.tscn").instantiate()
+	root.add_child(controls_panel)
+	controls_panel.setup(main)
 
 func theme() -> Variant:
 	var th = Theme.new()

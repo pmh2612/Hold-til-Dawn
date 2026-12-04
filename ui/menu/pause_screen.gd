@@ -1,6 +1,6 @@
 class_name PauseScreen
 extends Control
-## Pause overlay (Esc, section 6.3): audio settings and Resume / Leave match. The layout is in
+## Pause overlay (Esc, section 6.3): audio settings, the Controls panel button and Resume / Leave match. The layout is in
 ## ui/menu/pause_screen.tscn; the paused state and the Esc key stay in ui/menu/pause_menu.gd.
 ## Owner: Mai Thien Ngon.
 
@@ -11,10 +11,12 @@ var _was_paused := false
 func setup(host: Main) -> void:
 	main = host
 	HudLabels.style_title(%Title, main)
+	HudLabels.style_title(%ControlsButton, main)
 	HudLabels.style_title(%Resume, main)
 	HudLabels.style_title(%Leave, main)
 	setup_audio()
 	setup_display()
+	%ControlsButton.pressed.connect(func(): main.front_end.controls_panel.open())
 	%Resume.pressed.connect(func(): main.pause_menu.paused = false)
 	%Leave.pressed.connect(func():
 		main.pause_menu.paused = false

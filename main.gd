@@ -883,6 +883,8 @@ func back_to_menu(why) -> void:
 	inventory.cancel_hotbar_drag()
 	minimap.map_big = false
 	gameplay_hud.help_open = false
+	if front_end.controls_panel != null:
+		front_end.controls_panel.close()
 	pause_menu.paused = false
 	inventory.drag_from = null
 	build_menu.close_build()
