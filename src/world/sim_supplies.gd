@@ -75,16 +75,34 @@ static func clear_supplies(sim: GameSim) -> void:
 		p.open_chest = -1
 		p.chest_use_seq = 0
 
-static func place_supplies(sim: GameSim) -> void:
+static func place_supplies(sim: GameSim, layout_attempts: int = 16) -> void:
 	clear_supplies(sim)
 	cache_chest_scenery(sim)
 	# Earlier chests can exhaust a region's legal spots. Retry the whole layout with the same RNG stream.
-	for attempt in range(16):
+	for attempt in range(layout_attempts):
 		if try_place_chests(sim):
 			assign_radio_parts(sim, sim.rng)
 			return
 		sim.exploration_chests.clear()
-	Cs.fail("No accessible exploration chest layout after 16 attempts")
+	place_reachable_chests(sim)
+	assign_radio_parts(sim, sim.rng)
+
+static func place_reachable_chests(sim: GameSim) -> void:
+	# A whole-island search can use accessible ground beyond the regional and landmark quotas.
+	var start: Vector2 = GameSim.DOOR_POS[2] + GameSim.DOOR_DIR[2] * (4 * GameSim.T)
+	var cells := sim.world.reachable_navigation_cells(start, 0.3 * GameSim.T, SimWorld.outside_navigation_walls)
+	for cell in cells:
+		var at := Vector2(cell) * GameSim.T
+		if not chest_spot_free(sim, at, sim.chest_scenery):
+			continue
+		var chest := ExplorationChest.new()
+		chest.id = sim.exploration_chests.size()
+		chest.pos = at
+		fill_chest(chest, sim.rng, GameSim.CHEST_SUPPORT)
+		sim.exploration_chests.append(chest)
+		if sim.exploration_chests.size() == 20:
+			return
+	Cs.fail("Island has only %d reachable chest spots" % sim.exploration_chests.size())
 
 static func try_place_chests(sim: GameSim) -> bool:
 	var random = sim.rng
@@ -130,15 +148,18 @@ static func try_place_chests(sim: GameSim) -> bool:
 			c.pos = scattered_chest_spot(sim, random, region)
 		if not c.pos.is_finite():
 			return false
-		SimInventory.add_to(c.slots, "wood", random.randi_range(4, 10))
-		SimInventory.add_to(c.slots, "stone", random.randi_range(3, 8))
-		SimInventory.add_to(c.slots, "herb", random.randi_range(2, 5))
-		SimInventory.add_to(c.slots, "titanium", random.randi_range(3, 6))
-		# Named sites always get one support; scattered sites have a 35% chance. Eight slots suffice.
-		if i < 10 or random.randf() < 0.35:
-			SimInventory.add_to(c.slots, support[i % support.size()], 1)
+		fill_chest(c, random, support)
 		sim.exploration_chests.append(c)
 	return true
+
+static func fill_chest(chest: ExplorationChest, random: RandomNumberGenerator, support: Array) -> void:
+	SimInventory.add_to(chest.slots, "wood", random.randi_range(4, 10))
+	SimInventory.add_to(chest.slots, "stone", random.randi_range(3, 8))
+	SimInventory.add_to(chest.slots, "herb", random.randi_range(2, 5))
+	SimInventory.add_to(chest.slots, "titanium", random.randi_range(3, 6))
+	# The first ten chests always provide support. The other ten have a 35% chance.
+	if chest.id < 10 or random.randf() < 0.35:
+		SimInventory.add_to(chest.slots, support[chest.id % support.size()], 1)
 
 # Weighted random selection of 3 distinct chests for the radio parts:
 # strongly favours wide separation across 3 distinct island regions, keeps nearby pairs rare,

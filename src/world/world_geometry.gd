@@ -83,7 +83,9 @@ var stamp_t: int = 0
 const NAV_REACH: int = 128
 const NAV_WIDTH: int = 257
 var fast_grids = {}
-var sea_cells = {}
+var navigation_terrain_cells := {}
+var navigation_rasters := {}
+var navigation_terrain_edges := {}
 
 var navigation_grid_builds: int = 0
 
@@ -704,8 +706,8 @@ func get_navigation_grid(radius: float, walls) -> Variant:
 		return cached
 	var grid = Cs.init(AStarGrid2D.new(), {"region": Rect2i(-NAV_REACH, -NAV_REACH, NAV_WIDTH, NAV_WIDTH), "cell_size": Vector2.ONE * 32, "diagonal_mode": AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES})
 	grid.update()
-	var sea = sea_cells.get(radius, null)
-	if not sea_cells.has(radius):
+	var terrain = navigation_terrain_cells.get(radius, null)
+	if terrain == null:
 		var cells = []
 		for y in range(-NAV_REACH, NAV_REACH + 1):
 			var start: int = -2147483648
@@ -716,26 +718,33 @@ func get_navigation_grid(radius: float, walls) -> Variant:
 				if not solid_ and start != -2147483648:
 					cells.append(Rect2i(start, y, x - start, 1))
 					start = -2147483648
-		sea = Array(cells).duplicate()
-		sea_cells[radius] = sea
-	# Fill contiguous sea spans; no interop call for every ocean cell.
-	for span in sea:
+		for rail in IslandMap.bridge_rails:
+			var barrier := rail.grow(radius)
+			var lo := Vector2i((barrier.position / 32).ceil())
+			var hi := Vector2i((barrier.end / 32).floor())
+			if lo.x <= hi.x and lo.y <= hi.y:
+				cells.append(Rect2i(lo, hi - lo + Vector2i.ONE))
+		terrain = cells
+		navigation_terrain_cells[radius] = terrain
+	# Batch ocean spans and bridge rails instead of marking each cell individually.
+	for span in terrain:
 		grid.fill_solid_region(span)
 	var padding_cells := {}
-	for _it1 in solid_t:
-		var centre = _it1[0]
-		var solid_radius = _it1[1]
-		var reach: float = solid_radius + radius
-		var padded: float = reach + 1.0
-		var lo = Vector2i(((centre - Vector2.ONE * padded) / 32).floor())
-		var hi = Vector2i(((centre + Vector2.ONE * padded) / 32).ceil())
-		for y in range(maxi(-NAV_REACH, lo.y), mini(NAV_REACH, hi.y) + 1):
-			for x in range(maxi(-NAV_REACH, lo.x), mini(NAV_REACH, hi.x) + 1):
-				var distance := (Vector2(x, y) * 32).distance_squared_to(centre)
-				if distance < reach * reach:
-					grid.set_point_solid(Vector2i(x, y))
-				elif distance < padded * padded:
-					padding_cells[Vector2i(x, y)] = true
+	# Reuse footprints for unchanged circles and drop entries for removed resources or construction.
+	var previous: Dictionary = navigation_rasters.get(radius, {})
+	var current := {}
+	for solid in solid_t:
+		var centre: Vector2 = solid[0]
+		var key := [centre, solid[1]]
+		var footprint = previous.get(key)
+		if footprint == null:
+			footprint = rasterize_navigation_solid(centre, float(solid[1]) + radius)
+		current[key] = footprint
+		for cell in footprint[0]:
+			grid.set_point_solid(cell)
+		for cell in footprint[1]:
+			padding_cells[cell] = true
+	navigation_rasters[radius] = current
 	for wall in walls:
 		var box: Rect2 = wall.grow(radius + 1)
 		var lo = Vector2i((box.position / 32).floor())
@@ -775,15 +784,32 @@ func get_navigation_grid(radius: float, walls) -> Variant:
 	navigation_grid_builds += 1
 	return result
 
+static func rasterize_navigation_solid(centre: Vector2, reach: float) -> Array:
+	var solid: Array[Vector2i] = []
+	var padding: Array[Vector2i] = []
+	var padded := reach + 1.0
+	var lo := Vector2i(((centre - Vector2.ONE * padded) / 32).floor())
+	var hi := Vector2i(((centre + Vector2.ONE * padded) / 32).ceil())
+	for y in range(maxi(-NAV_REACH, lo.y), mini(NAV_REACH, hi.y) + 1):
+		for x in range(maxi(-NAV_REACH, lo.x), mini(NAV_REACH, hi.x) + 1):
+			var distance := (Vector2(x, y) * 32).distance_squared_to(centre)
+			if distance < reach * reach:
+				solid.append(Vector2i(x, y))
+			elif distance < padded * padded:
+				padding.append(Vector2i(x, y))
+	return [solid, padding]
+
 func navigation_cell_edges_clear(grid: AStarGrid2D, cell: Vector2i, radius: float, walls: Array) -> bool:
-	var origin := Vector2(cell) * 32
 	var neighbours: Array[Vector2i] = []
 	for offset in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
 		var next: Vector2i = cell + offset
 		if grid.is_in_boundsv(next) and not grid.is_point_solid(next):
-			if not navigation_segment_clear(origin, Vector2(next) * 32, radius, walls, Vector2.INF):
-				return false
 			neighbours.append(offset)
+	if neighbours.size() < 2:
+		return false
+	for offset in neighbours:
+		if not navigation_grid_edge_clear(cell, cell + offset, radius, walls):
+			return false
 	for horizontal in [Vector2i.LEFT, Vector2i.RIGHT]:
 		for vertical in [Vector2i.UP, Vector2i.DOWN]:
 			if not neighbours.has(horizontal) or not neighbours.has(vertical):
@@ -791,12 +817,46 @@ func navigation_cell_edges_clear(grid: AStarGrid2D, cell: Vector2i, radius: floa
 			var diagonal: Vector2i = cell + horizontal + vertical
 			if grid.is_point_solid(diagonal):
 				continue
-			if not navigation_segment_clear(origin, Vector2(diagonal) * 32, radius, walls, Vector2.INF):
+			if not navigation_grid_edge_clear(cell, diagonal, radius, walls):
 				return false
 			# Opening this corner also enables the diagonal between its other two neighbours.
-			if not navigation_segment_clear(Vector2(cell + horizontal) * 32, Vector2(cell + vertical) * 32, radius, walls, Vector2.INF):
+			if not navigation_grid_edge_clear(cell + horizontal, cell + vertical, radius, walls):
 				return false
-	return neighbours.size() >= 2
+	return true
+
+func navigation_grid_edge_clear(a: Vector2i, b: Vector2i, radius: float, walls: Array) -> bool:
+	var from := Vector2(a) * 32
+	var to := Vector2(b) * 32
+	if not navigation_obstacles_clear(from, to, radius, walls, Vector2.INF):
+		return false
+	# Only the sea and bridge rails survive collider changes. Always check current obstacles above.
+	if not navigation_terrain_edges.has(radius):
+		navigation_terrain_edges[radius] = {}
+	var edges: Dictionary = navigation_terrain_edges[radius]
+	var key := Vector4i(a.x, a.y, b.x, b.y)
+	if not edges.has(key):
+		edges[key] = navigation_terrain_clear(from, to, radius)
+	return edges[key]
+
+func reachable_navigation_cells(from: Vector2, radius: float, walls: Array) -> Dictionary:
+	var grid: AStarGrid2D = get_navigation_grid(radius, walls).grid
+	var start := open_cell_fast(grid, from)
+	if grid.is_point_solid(start):
+		return {}
+	var reachable := {start: true}
+	var cells: Array[Vector2i] = [start]
+	var cursor := 0
+	while cursor < cells.size():
+		var cell := cells[cursor]
+		cursor += 1
+		for offset in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+			var next: Vector2i = cell + offset
+			if reachable.has(next) or not grid.is_in_boundsv(next) or grid.is_point_solid(next):
+				continue
+			if navigation_segment_clear(Vector2(cell) * 32, Vector2(next) * 32, radius, walls, Vector2.INF):
+				reachable[next] = true
+				cells.append(next)
+	return reachable
 
 func waypoint_fast(from: Vector2, to: Vector2, radius: float, walls) -> Vector2:
 	# The destination may be a resource/tower centre, as in the original Waypoint.
@@ -825,6 +885,9 @@ func waypoint_fast(from: Vector2, to: Vector2, radius: float, walls) -> Vector2:
 	return from
 
 func navigation_segment_clear(from: Vector2, to: Vector2, radius: float, walls, ignore: Vector2) -> bool:
+	return navigation_obstacles_clear(from, to, radius, walls, ignore) and navigation_terrain_clear(from, to, radius)
+
+func navigation_obstacles_clear(from: Vector2, to: Vector2, radius: float, walls, ignore: Vector2) -> bool:
 	var step: Vector2 = to - from
 	var length2: float = step.length_squared()
 	for i in candidates_fast(from, to, radius):
@@ -849,8 +912,19 @@ func navigation_segment_clear(from: Vector2, to: Vector2, radius: float, walls, 
 	for wall in walls:
 		if segment_box_fast(from, to, wall.grow(radius)):
 			return false
+	return true
+
+static func navigation_terrain_clear(from: Vector2, to: Vector2, radius: float) -> bool:
+	var lo := from.min(to)
+	var hi := from.max(to)
+	for rail in IslandMap.bridge_rails:
+		if hi.x < rail.position.x - radius or lo.x > rail.end.x + radius or hi.y < rail.position.y - radius or lo.y > rail.end.y + radius:
+			continue
+		if segment_box_fast(from, to, rail.grow(radius)):
+			return false
 	# no short cut over the water: the sea, and the rivers beside their bridges (IslandMap.OnLand)
-	var samples: int = int(sqrt(length2) / 12.0) + 1
+	var step := to - from
+	var samples: int = int(step.length() / 12.0) + 1
 	for k in range(1, samples + 1):
 		if not IslandMap.on_land(from + step * (float(k) / samples), radius * 0.9):
 			return false

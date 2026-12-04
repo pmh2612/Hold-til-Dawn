@@ -73,6 +73,24 @@ func check_walkable_navigation_gap() -> void:
 	w.get_navigation_grid(radius, day_walls)
 	check(builds >= 2 and w.navigation_grid_builds == builds, "prebuilt navigation grids serve their first queries from cache")
 	check(not grid.get_id_path(start, end).is_empty(), "navigation routes through the walkable gap")
+	for rail in IslandMap.bridge_rails:
+		var barrier := rail.grow(radius)
+		var lo := Vector2i((barrier.position / GameSim.T).ceil())
+		var hi := Vector2i((barrier.end / GameSim.T).floor())
+		for y in range(lo.y, hi.y + 1):
+			for x in range(lo.x, hi.x + 1):
+				var cell := Vector2i(x, y)
+				var at := Vector2(cell) * GameSim.T
+				if not grid.is_point_solid(cell) or w.navigation_segment_clear(at, at, radius, walls, Vector2.INF):
+					check(false, "bridge rail blocks movement and navigation at %s" % cell)
+					return
+	check(true, "bridge rail barriers block the same cells in movement and navigation")
+	w.rebuild(sim.nodes, [{"pos": gap}], sim.built_walls)
+	var blocked: AStarGrid2D = w.get_navigation_grid(radius, walls).grid
+	check(blocked.get_id_path(start, end).is_empty(), "adding a tower closes the cached navigation gap")
+	w.rebuild(sim.nodes, sim.towers, sim.built_walls)
+	var reopened: AStarGrid2D = w.get_navigation_grid(radius, walls).grid
+	check(not reopened.get_id_path(start, end).is_empty(), "removing the tower reopens the navigation gap")
 
 func run_checks() -> void:
 	var first = WorldGeometry.new()
