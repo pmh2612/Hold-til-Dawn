@@ -25,7 +25,7 @@ static var hills = []
 static var trees = []
 static var landmarks = []
 static var bays = []
-# walkable decks out over the water (the Old Fishing Pier, src/world/WorldLandmarks.cs)
+# walkable decks out over the water (the Old Fishing Pier, src/world/world_landmarks.gd)
 static var docks = []
 # the island's box, in pixels
 static var box: Rect2 = Rect2()
@@ -256,7 +256,7 @@ static func by_id(id: int) -> Variant:
 # (IslandMap.OnLand): players, enemies, bosses and bots cross only on a bridge, and the bots' and enemies' route
 # grids mark the water solid the same way they mark the sea. Grass, trees, rocks and landmarks keep off the
 # water and its muddy banks (IslandMap.OnGrass). Each river runs straight north-south under its bridges, so the
-# decks are plain east-west boxes. Drawn by src/world/view/Main.Rivers.cs.
+# decks are plain east-west boxes. Drawn by src/world/view/rivers.gd.
 # half the width of the water, and the muddy bank on each side
 const RIVER_HALF: float = 2.2 * TL
 const RIVER_BANK: float = 0.9 * TL
@@ -268,7 +268,8 @@ const BRIDGE_RAIL_OFFSET: float = BRIDGE_HALF_W - 2
 # the course of each river in tiles from the outpost, north to south, from the sea to the sea
 static var RIVER_COURSE = [[Vector2(-36, -118), Vector2(-34, -95), Vector2(-34, -75), Vector2(-36, -55), Vector2(-35, -35), Vector2(-38, -15), Vector2(-47, 15), Vector2(-51, 35), Vector2(-50, 75), Vector2(-43, 95), Vector2(-46, 118)], [Vector2(26, -118), Vector2(25.5, -95), Vector2(25.5, -75), Vector2(27, -55), Vector2(48.5, -15), Vector2(52.5, 15), Vector2(41, 35), Vector2(34.5, 55), Vector2(36.5, 75), Vector2(39.5, 95), Vector2(36, 118)]]
 # the bridges in tiles: [river, centre]; the river runs straight north-south through each
-static var BRIDGE_SPOTS = [[0, Vector2(-43, 0)], [0, Vector2(-55, 55)], [0, Vector2(-36, -52)], [1, Vector2(51, 0)], [1, Vector2(38, -36)]]
+static var BRIDGE_SPOTS = []
+static var bridge_rails: Array[Rect2] = []
 # centre lines (pixels, a point every half tile) and bridge centres (pixels)
 static var rivers = []
 static var bridges = []
@@ -278,24 +279,40 @@ static var RN: int = 0
 static var river_grid = null
 
 static func build_rivers() -> void:
+	if coast_depth == null: coast_depth = depth_grid(coast)
+	BRIDGE_SPOTS.clear()
 	rivers.clear()
 	bridges.clear()
+	bridge_rails.clear()
 	var k: int = 0
 	while k < RIVER_COURSE.size():
-		var ctrl = Array(RIVER_COURSE[k]).duplicate()
-		for _it1 in BRIDGE_SPOTS:
-			var river = _it1[0]
-			var at = _it1[1]
-			if river != k:
-				continue
-			# straight north-south for a stretch either side of the deck
-			Cs.remove_all(ctrl, func(c): return absf(c.y - at.y) < 9)
-			ctrl.append(at + Vector2(0, -5))
-			ctrl.append(at)
-			ctrl.append(at + Vector2(0, 5))
+		var original: Array = Array(RIVER_COURSE[k]).duplicate()
+		var course: Array = smooth(original.map(func(point): return point * TL))
+		var centres: Array[Vector2] = []
+		for fraction in [1.0 / 3.0, 2.0 / 3.0]:
+			centres.append(river_fraction_point(course, fraction) / TL)
+		# Flatten a short stretch under each east-west deck; refine the arc-length locations
+		# after flattening so they stay at thirds of the actual river, not of its bounding box.
+		for iteration in range(5):
+			# Bosses have only a narrow clear lane between the rails. Align that lane with
+			# the 32 px navigation grid; otherwise every grid cell can miss a walkable deck.
+			for i in range(centres.size()): centres[i].y = roundf(centres[i].y)
+			var ctrl: Array = original.duplicate()
+			for at in centres:
+				Cs.remove_all(ctrl, func(point): return absf(point.y - at.y) < 9)
+				ctrl.append(at + Vector2(0, -5))
+				ctrl.append(at)
+				ctrl.append(at + Vector2(0, 5))
+			Cs.sort_cmp(ctrl, func(a, b): return Cs.compare(a.y, b.y))
+			course = smooth(ctrl.map(func(point): return point * TL))
+			if iteration < 4:
+				for i in range(2): centres[i] = river_fraction_point(course, float(i + 1) / 3.0) / TL
+		for at in centres:
+			BRIDGE_SPOTS.append([k, at])
 			bridges.append([k, at * TL])
-		Cs.sort_cmp(ctrl, func(a, b): return Cs.compare(a.y, b.y))
-		rivers.append(smooth(Array(ctrl.map(func(c): return c * TL)).duplicate()))
+			for side in [-1, 1]:
+				bridge_rails.append(Rect2(at * TL + Vector2(-BRIDGE_HALF_LEN + 10, side * BRIDGE_RAIL_OFFSET - BRIDGE_RAIL_RADIUS), Vector2(2 * (BRIDGE_HALF_LEN - 10), 2 * BRIDGE_RAIL_RADIUS)))
+		rivers.append(course)
 		k += 1
 
 static func build_river_grid() -> void:
@@ -318,7 +335,8 @@ static func build_river_grid() -> void:
 					if d < river_grid[y * RN + x]:
 						river_grid[y * RN + x] = d
 
-# pixels from P to the middle of the nearest river
+# Locate a fraction along the river between its two coastline crossings.
+
 static func river_dist(p: Vector2) -> float:
 	if river_grid == null:
 		build_river_grid()
@@ -375,3 +393,19 @@ class Landmark:
 class Hill:
 	var top: Vector2 = Vector2.ZERO
 	var rings = []  # foot first, top last
+
+static func river_fraction_point(path: Array, fraction: float) -> Vector2:
+	var first := 0
+	var last: int = path.size() - 1
+	while first < last and depth(path[first]) < 0: first += 1
+	while last > first and depth(path[last]) < 0: last -= 1
+	var total := 0.0
+	for i in range(first, last): total += Vector2(path[i]).distance_to(path[i + 1])
+	var remaining: float = total * clampf(fraction, 0, 1)
+	for i in range(first, last):
+		var length: float = Vector2(path[i]).distance_to(path[i + 1])
+		if remaining <= length: return Vector2(path[i]).lerp(path[i + 1], remaining / maxf(length, 0.001))
+		remaining -= length
+	return path[last]
+
+# pixels from P to the middle of the nearest river

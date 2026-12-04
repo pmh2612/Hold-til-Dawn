@@ -12,10 +12,12 @@ class Client extends "res://main.gd":
 
 	func _ready() -> void:
 		super._ready()
+		cinfo = JSON.parse_string(FileAccess.get_file_as_string(CHARS + "chars.json"))
 		for skin in ROLE_SKIN:
 			csheet[skin] = load(CHARS + skin + ".png")
-		_build_ui()
-		name_edit.text = callsign
+		if front_end.play_btn == null:
+			_build_ui()
+		front_end.name_edit.text = callsign
 		role_opt.selected = initial_role
 		_open_directory()
 
@@ -102,9 +104,9 @@ func _run() -> void:
 	var offline_at := Time.get_ticks_msec()
 	assert(offline.status.text == "Connecting…")
 	await _wait_for("directory recovered", func(): return alice.directory.create_available)
-	alice.create_btn.pressed.emit()
+	alice.front_end.create_btn.pressed.emit()
 	var request_id := alice.directory.request_id
-	alice.create_btn.pressed.emit()
+	alice.front_end.create_btn.pressed.emit()
 	assert(not request_id.is_empty() and alice.directory.request_id == request_id)
 	await _wait_for("creator admitted to crew", func(): return _phase(alice, "waiting"))
 	await _wait_for("creator published once", func(): return bob.directory.rooms.size() == 1)
@@ -121,13 +123,15 @@ func _run() -> void:
 	bob._back_to_menu("Left the room")
 	await _wait_for("seat released after leaving", func(): return bob.directory.rooms[room].available == 4)
 	await _wait_for("offline deadline", func(): return offline.status.text == "Server offline")
-	assert(offline.refresh_btn.text == "Retry" and offline_event.at - offline_at <= 5350)
+	assert(offline.front_end.refresh_btn.text == "Retry" and offline_event.at - offline_at <= 5350)
 	assert(bob.connection == Client.Connection.DIRECTORY)
 	# Play Solo with a dead directory: every role starts a three-player crew, late directory callbacks cannot
 	# interrupt it, the pause overlay hides the phase banner, and leaving restores a working online title.
 	for role in [2, 1, 0]:
 		offline.role_opt.selected = role
-		offline.solo_btn.pressed.emit()
+		offline.front_end.solo_btn.pressed.emit()
+		await _wait_for("solo lobby reaches the client", func(): return offline.snap.get("ph") == "lobby")
+		offline.front_end.start_btn.pressed.emit()
 		assert(offline.solo and offline.sim != null and offline.sim.phase == "day" and offline.sim.players.size() == 3)
 		assert(offline.sim.players[1].role == role, "solo keeps the selected role")
 		assert(offline.sim.players.values().filter(func(p): return p.role == 2).size() == 1, "solo crew always has an Engineer")
@@ -140,20 +144,20 @@ func _run() -> void:
 			await create_timer(0.1).timeout
 			assert(offline.solo and offline.sim != null and offline.snap.get("ph") == "day" and offline.notice == "")
 			offline.escape_key()
-			assert(offline.paused)
+			assert(offline.pause_menu.paused)
 			await process_frame
 			await process_frame
 			assert(not offline.banner.visible)
 			offline.escape_key()
-			assert(not offline.paused)
+			assert(not offline.pause_menu.paused)
 			await process_frame
 			await process_frame
 			assert(offline.banner.visible)
 		offline._back_to_menu("Left the match")
-		await _wait_for("title restored after solo", func(): return offline.snap.is_empty() and not offline.solo and offline.solo_btn.visible)
-	offline.play_btn.pressed.emit()
+		await _wait_for("title restored after solo", func(): return offline.snap.is_empty() and not offline.solo and offline.front_end.solo_btn.visible)
+	offline.front_end.play_btn.pressed.emit()
 	await _wait_for("online Play still opens the directory", func(): return offline.directory_open and offline.status.text == "Connecting…")
-	offline.cancel_btn.pressed.emit()
+	offline.front_end.cancel_btn.pressed.emit()
 	await _wait_for("Cancel returns to the title", func(): return not offline.directory_open and offline.connection == Client.Connection.DIRECTORY)
 	print("Solo from an offline directory in all three roles, pause banner guard, departure and online retry passed")
 	await create_timer(1.05).timeout # Give the next request burst its own directory rate-limit window.
@@ -184,10 +188,10 @@ func _run() -> void:
 	dana._request_room(room)
 	ellis._request_room(room)
 	finn._request_room(room)
-	carol.create_btn.pressed.emit()
+	carol.front_end.create_btn.pressed.emit()
 	await _wait_for("five-human crew", func(): return alice.snap.ps.size() == 5)
 	await _wait_for("full room published", func(): return not guest.directory.rooms[room].joinable)
-	assert(guest.room_rows.any(func(row): return row.id == room and row.join.disabled and row.info.text.ends_with("Full")))
+	assert(guest.front_end.room_rows.any(func(row): return row.id == room and row.join.disabled and row.info.text.ends_with("Full")))
 	guest._request_room(room)
 	assert(guest.connection == Client.Connection.DIRECTORY and guest.assignments == 0)
 	guest.directory.rooms[room].joinable = true
@@ -196,44 +200,44 @@ func _run() -> void:
 	await _wait_for("independent room admitted", func(): return _phase(carol, "waiting"))
 
 	guest.assignment_behavior = "cancel"
-	guest.create_btn.pressed.emit()
+	guest.front_end.create_btn.pressed.emit()
 	await _wait_for("cancel assigned Create", func(): return guest.assignments == 1)
 	var cancelled_port := guest.assigned_port
 	await _wait_for("cancelled Create frees its port early", func(): return guest.directory.create_available, 3.0)
 	guest.assignment_behavior = ""
-	guest.create_btn.pressed.emit()
+	guest.front_end.create_btn.pressed.emit()
 	await _wait_for("third room admitted", func(): return _phase(guest, "waiting"))
 	assert(guest.assigned_port == cancelled_port)
 	ellis._back_to_menu("Left the room")
 	finn._back_to_menu("Left the room")
 	await _wait_for("directory at capacity", func(): return finn.directory.create_code == "server_full")
-	assert(finn.create_btn.disabled and finn.status.text.begins_with("Server full") and finn.refresh_btn.text == "Refresh")
+	assert(finn.front_end.create_btn.disabled and finn.status.text.begins_with("Server full") and finn.front_end.refresh_btn.text == "Refresh")
 	await _wait_for("three humans in waiting crew", func(): return alice.snap.ps.size() == 3)
 	await _wait_for("room has both seats available", func(): return guest.directory.rooms[room].available == 2)
 	alice._lobby_ui()
-	assert(alice.bot_row.visible)
+	assert(alice.front_end.bot_row.visible)
 	bob._act("add_bot", 0)
 	await create_timer(0.2).timeout
 	assert(bob.snap.room.bots.is_empty())
-	alice.bot_buttons[0].pressed.emit()
+	alice.front_end.bot_buttons[0].pressed.emit()
 	await _wait_for("demo bot appears", func(): return alice.snap.room.bots.size() == 1 and guest.directory.rooms[room].available == 1)
 	alice._lobby_ui()
-	assert(alice.roster.any(func(row): return row.badge.text == "BOT"))
-	alice.bot_buttons[1].pressed.emit()
+	assert(alice.front_end.roster.any(func(row): return row.badge.text == "BOT"))
+	alice.front_end.bot_buttons[1].pressed.emit()
 	await _wait_for("demo bot removed", func(): return alice.snap.room.bots.is_empty() and guest.directory.rooms[room].available == 2)
 	var stale_waiting: Dictionary = guest.directory.rooms[room].duplicate()
 	var crew := [alice, bob, dana]
 	for client in crew:
-		client.ready_btn.pressed.emit()
+		client.front_end.ready_btn.pressed.emit()
 	await _wait_for("all humans ready", func(): return alice.snap.room.ready.size() == 3)
 	bob._act("role", 1)
 	await _wait_for("role change clears every Ready flag", func():
 		return crew.all(func(client): return client.snap.room.ready.is_empty() and client.snap.ps[bob.my_id][1] == 1)
 	)
 	alice._lobby_ui()
-	assert(alice.start_btn.disabled and alice.lobby_hint.text.contains("Ready"))
+	assert(alice.front_end.start_btn.disabled and alice.front_end.lobby_hint.text.contains("Ready"))
 	for client in crew:
-		client.ready_btn.pressed.emit()
+		client.front_end.ready_btn.pressed.emit()
 	await _wait_for("all humans readied again", func(): return alice.snap.room.ready.size() == 3)
 	var next_mode: int = (alice.snap.mode + 1) % 3
 	alice._act("mode", next_mode)
@@ -241,24 +245,26 @@ func _run() -> void:
 		return crew.all(func(client): return client.snap.room.ready.is_empty() and client.snap.mode == next_mode)
 	)
 	for client in crew:
-		client.ready_btn.pressed.emit()
+		client.front_end.ready_btn.pressed.emit()
 	await _wait_for("crew can start", func(): return alice.snap.room.ready.size() == 3)
 	alice._lobby_ui()
-	assert(not alice.start_btn.disabled)
+	assert(not alice.front_end.start_btn.disabled)
 	var waiting_tp: int = bob.local_tp
 	ellis.assignment_behavior = "hold"
 	ellis._request_room(room)
 	await _wait_for("assignment held before ENet proof", func(): return ellis.proof_held)
-	alice.start_btn.pressed.emit()
+	alice.front_end.start_btn.pressed.emit()
 	await _wait_for("started room reports terminal notice over the directory", func(): return ellis.notice == "Match already running")
 	assert(ellis.connection == Client.Connection.DIRECTORY and ellis.admission.is_empty())
 	await _wait_for("active match", func(): return _phase(bob, "playing") and bob.snap.ps[bob.my_id][24] > 0)
 	assert(bob.local_tp != waiting_tp and bob.worker_ack > 0)
 	var healer: Array = bob.snap.ps[bob.my_id]
-	assert(healer[1] == 1 and healer[10] == 3)
-	bob.act("flask", healer[2])
-	await _wait_for("managed full-health flask cast", func(): return bob.snap.ps[bob.my_id][16] == "At full health")
-	assert(bob.snap.ps[bob.my_id][10] == 3)
+	assert(healer[1] == 1 and InventoryUi.carried(healer, "healing_flask") == 5)
+	bob.act("use_healing_flask", healer[2])
+	await _wait_for("managed area heal consumes one inventory item", func():
+		return InventoryUi.carried(bob.snap.ps[bob.my_id], "healing_flask") == 4
+	)
+	assert(bob.snap.get("tactical", []).any(func(area): return area[0] == "heal"))
 	alice.act("vote")
 	await _wait_for("all clients see the day voter", func():
 		return crew.all(func(client):
@@ -292,10 +298,10 @@ func _run() -> void:
 	var paused_tp: int = bob.local_tp
 	var match_time: float = bob.snap.t
 	bob._timeout_ui()
-	assert(bob.vote_panel.visible and bob.vote_warning.visible and bob.vote_details.text.contains("Alice"))
-	bob.vote_buttons[1].pressed.emit()
+	assert(bob.pause_menu.vote_panel.visible and bob.pause_menu.vote_warning.visible and bob.pause_menu.vote_details.text.contains("Alice"))
+	bob.pause_menu.vote_buttons[1].pressed.emit()
 	await _wait_for("first vote counted", func(): return bob.snap.room.votesCast == 1 and bob.snap.room.votes == 0)
-	bob.vote_buttons[0].pressed.emit()
+	bob.pause_menu.vote_buttons[0].pressed.emit()
 	await _wait_for("vote change counted", func(): return bob.snap.room.votesCast == 1 and bob.snap.room.votes == 1)
 	assert(bob.snap.t == match_time and bob.local_pos == bob.snap.ps[bob.my_id][2])
 	dana._cast_timeout_vote(true)
@@ -304,7 +310,7 @@ func _run() -> void:
 	dana._cast_timeout_vote(true)
 	await _wait_for("resume countdown", func(): return _step(bob, "countdown"))
 	bob._timeout_ui()
-	assert(bob.vote_title.text.begins_with("Resume in") and bob.snap.t == match_time)
+	assert(bob.pause_menu.vote_title.text.begins_with("Resume in") and bob.snap.t == match_time)
 	# The worker may publish the replacement and clear the pause before the first resumed simulation tick.
 	await _wait_for("play resumed with replacement", func():
 		return _phase(bob, "playing") and alice_id in bob.snap.room.bots and bob.snap.t < match_time

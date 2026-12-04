@@ -134,7 +134,7 @@ class Client extends "res://main.gd":
 			if room.timeout in ["continue", "bot"]:
 				c_action.rpc_id(1, "timeout_vote", [room.timeout, room.timeout == "continue"])
 		if room.state == "playing" and time >= sample_at:
-			print("CLIENT sample %d %.3f %d" % [data.seed, data.t, packets])
+			print("CLIENT sample %d %.3f %d" % [int(data.match_id), data.t, packets])
 			sample_at = time + 0.5
 		var previous: Array = snap.get("ps", {}).get(my_id, [])
 		if not move_checked and room.state == "playing" and not previous.is_empty() and previous[15] == data.ps[my_id][15] and data.ps[my_id][24] > 0:

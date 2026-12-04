@@ -1,9 +1,11 @@
 class_name SurvivalWorldCheck
 extends Node
 var checks: int = 0
+var failed := false
 
 func check(pass_: bool, message) -> void:
 	if not pass_:
+		failed = true
 		Cs.fail(message)
 		return
 	checks += 1
@@ -12,8 +14,8 @@ func check(pass_: bool, message) -> void:
 func _ready() -> void:
 	# try (GDScript has no exceptions; the body runs unguarded)
 	run()
-	print("SURVIVAL WORLD ALL OK: %s checks" % [checks])
-	get_tree().quit()
+	print("SURVIVAL WORLD %s: %s checks" % ["FAILED" if failed else "ALL OK", checks])
+	get_tree().quit(1 if failed else 0)
 	# catch (Exception Error) dropped
 
 func run() -> void:
@@ -24,10 +26,10 @@ func run() -> void:
 	var w = s.world
 	check(IslandMap.by_id(8).pos.y < -30 * 32 and w.swamp_centre.y < 0, "swamp marker, pools and scene moved north")
 	check(w.harvest_sites.size() > 650 and Cs.sum(w.outside_after) < Cs.sum(w.outside_before), "concentrated home farms and sparser outer world: %s sites" % [w.harvest_sites.size()])
-	check(IslandMap.rivers.size() == 2 and IslandMap.bridges.size() == 5 and w.ramps.size() >= 3, "two rivers with %s bridges and %s slopes" % [IslandMap.bridges.size(), w.ramps.size()])
+	check(IslandMap.rivers.size() == 2 and IslandMap.bridges.size() == 4 and w.ramps.size() >= 3, "two rivers with %s bridges and %s slopes" % [IslandMap.bridges.size(), w.ramps.size()])
 	for r in range(2):
 		var path = IslandMap.rivers[r]
-		check(IslandMap.bridges.filter(func(b): return b[0] == r).size() == (3 if r == 0 else 2), "river %s has its exploration bridges" % [r])
+		check(IslandMap.bridges.filter(func(b): return b[0] == r).size() == 2, "river %s has its exploration bridges" % [r])
 		check(IslandMap.depth(path[0]) < 0 and IslandMap.depth(path[-1]) < 0 and path[0].y < -60 * 32 and path[-1].y > 60 * 32, "river %s runs from the north coast to the south coast" % [r])
 		check(path.all(func(p): return p.x < -25 * 32) if r == 0 else path.all(func(p): return p.x > 25 * 32), "river %s keeps to its side of the island" % [r])
 	for _it1 in IslandMap.bridges:
@@ -72,11 +74,12 @@ func run() -> void:
 	for name in ["lm_tent_0", "lm_console_0", "lm_cart_0", "lm_warning_0", "lm_cargo_stack_0", "lm_waterpump_0"]:
 		check(w.lm_props.any(func(p): return p[1] == name) and load("res://art/landmarks/%s.png" % [name]) != null, name + " is shipped and placed")
 		check(not w.harvest_sites.any(func(p): return p.sprite == name), name + " cannot be farmed")
-	check(Main.low_health_strength(90, 100) == 0 and Main.low_health_strength(10, 100) > Main.low_health_strength(35, 100), "red border increases as health falls")
-	check(GameSim.ROAM_CHECK < 15 and GameSim.ROAM_MAX > 8 and GameSim.roam_chance(Vector2(0, 2200)) > 0.3, "daytime encounters are more frequent and bounded")
-	check(s.exploration_chests.size() == 20 and s.exploration_chests.filter(func(c): return c.landmark > 4).size() == 14, "20 chests, 14 at expedition landmarks and six scattered")
+	check(SurvivalFeedbackUi.low_health_strength(90, 100) == 0 and SurvivalFeedbackUi.low_health_strength(10, 100) > SurvivalFeedbackUi.low_health_strength(35, 100), "red border increases as health falls")
+	check(GameSim.ROAM_CHECK < 15 and GameSim.ROAM_MAX > 8 and SimRoamers.roam_chance(Vector2(0, 2200)) > 0.3, "daytime encounters are more frequent and bounded")
+	check(s.exploration_chests.size() == 20 and s.exploration_chests.filter(func(c): return c.landmark > 4).size() == 10, "20 chests, ten at expedition landmarks and ten scattered")
 	var p = s.players[1]
 	var q = s.players[2]
+	var dst_slot: int = 4
 	for c in Array(s.exploration_chests.filter(func(c): return c.component >= 0)).duplicate():
 		p.pos = c.pos
 		p.inter = true
@@ -86,14 +89,15 @@ func run() -> void:
 			var a = c.slots[i]
 			return c.slots[i] is Array and GameSim.COMPONENT_IDS.find(Cs.s(a[0])) >= 0
 		)[0]
-		# TODO(cs2gd): pattern variable A bound from a complex expression (check evaluation order)
-		s.move_slot(p, ["chest:" + str(c.id), slot, "inv", 0])
-	check(s.supplies_got() == 3 and not s.supplies_all_in(), "finding parts requires assembling the radio")
+		s.move_slot(p, ["chest:" + str(c.id), slot, "inv", dst_slot])
+		dst_slot += 1
+	check(s.supplies_got() == 3 and not s.supplies_all_in(), "finding parts requires bringing and assembling them at the radio")
 	s.dawn()
 	check(s.supplies_got() == 3, "radio parts persist through dawn")
-	p.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
-	s.try_build_radio(p, 3.1)
-	check(s.radio_built, "radio is assembled at the workbench")
+	p.pos = GameSim.RADIO_POS + Vector2(0, 24)
+	s.action(p.id, "radio_insert", -1)
+	s.try_build_radio(p, 5.1)
+	check(s.radio_built and s.radio_parts_placed.count(1) == 3, "radio is assembled at its own table after inserting three carried parts")
 	s.k = 5
 	s.night()
 	s.t = 0.0
@@ -114,21 +118,28 @@ func run() -> void:
 	p.pos = s.free_tower_spot(0)
 	q.pos = Vector2.ZERO
 	s.build_tower(p)
-	check(s.construction.size() == 1 and s.towers[0] == null and s.free_tower, "tower starts as a reserved dirt foundation")
+	check(s.construction.is_empty() and s.towers[0] == null, "tower requires materials even for the first tower")
+	s.set_count(p, "wood", 10)
+	s.set_count(p, "titanium", 5)
+	s.build_tower(p)
+	check(s.construction.size() == 1 and s.towers[0] == null, "tower starts as a reserved dirt foundation")
 	s.tick_tower_construction(p, 5.9)
 	check(s.towers[0] == null, "tower cannot fire before six seconds")
 	s.tick_tower_construction(p, 0.2)
-	check(s.towers[0] != null and not s.free_tower, "six seconds completes the free tower")
+	check(s.towers[0] != null and s.count(p, "wood") == 0 and s.count(p, "titanium") == 0, "six seconds completes the tower and consumes materials")
 	s.unlock = 2
+	s.k = 2 # The second tower requires day two, independently of weapon unlock tiers.
 	p.pos = s.free_tower_spot(2)
 	s.set_count(p, "wood", 20)
 	s.set_count(p, "titanium", 10)
 	s.build_tower(p)
+	check(s.construction.size() == 1, "day two permits reserving the second tower")
 	p.pos += Vector2(10, 0)
 	s.tick_tower_construction(p, 1)
 	check(s.construction.size() == 0 and s.count(p, "wood") == 20, "movement cancels construction without spending materials")
 	p.pos = s.free_tower_spot(2)
 	s.build_tower(p)
+	check(s.construction.size() == 1, "cancelled construction can be reserved again")
 	p.taken += 1
 	s.tick_tower_construction(p, 1)
 	check(s.construction.size() == 0 and s.count(p, "titanium") == 10, "damage cancels construction without spending titanium")

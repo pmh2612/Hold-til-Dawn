@@ -22,6 +22,12 @@ import threading
 import time
 from urllib.request import urlopen
 
+
+def check(condition, message="check failed"):
+    if not condition:
+        raise AssertionError(message)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "multiplayer-server/deploy"
 GODOT = os.environ.get("GODOT_BIN") or shutil.which("godot") or "/Applications/Godot.app/Contents/MacOS/Godot"
@@ -147,7 +153,7 @@ def clean_workers(work):
         deadline = time.monotonic() + 3
         while workers(work) and time.monotonic() < deadline:
             time.sleep(0.05)
-    assert not workers(work), "A test worker did not exit"
+    check(not workers(work), "A test worker did not exit")
     verify_ports()
 
 
@@ -170,7 +176,7 @@ def consistency(clients):
     tables = [client["snapshots"] for client in clients]
     start = max(table[0][0] for table in tables)
     finish = min(table[-1][0] for table in tables)
-    assert finish - start >= 1000
+    check(finish - start >= 1000)
     max_tiles, max_disagree_ms, disagree_since = 0, 0, None
     indices = [0] * len(tables)
     for now in range(math.ceil(start), math.floor(finish), 10):
@@ -280,7 +286,7 @@ def run(work, seconds, lossy):
                     relay.measure.clear()
                 elif now >= next_sample:
                     owned = workers(work)
-                    assert set(owned) == set(PORTS)
+                    check(set(owned) == set(PORTS))
                     cpu.append(resources(manager.pid, owned))
                     next_sample = now + 1
             for name in ("restart", "drain", "kill-worker", "reopen", "blackhole"):
@@ -291,12 +297,12 @@ def run(work, seconds, lossy):
                     manager.kill()
                     manager.wait(timeout=5)
                     manager = start()
-                    assert workers(work) == before
+                    check(workers(work) == before)
                     (work / "restarted").touch()
                 elif name == "drain":
                     subprocess.run([DEPLOY / "drain.sh", "on"], env=settings, check=True)
                     waiting = subprocess.run([DEPLOY / "drain.sh", "wait", "0"], env=settings, capture_output=True)
-                    assert waiting.returncode == 1
+                    check(waiting.returncode == 1)
                 elif name == "kill-worker":
                     port = int((work / name).read_text())
                     pid = workers(work)[port]
@@ -325,9 +331,9 @@ def run(work, seconds, lossy):
                 print(json.dumps(report(work, cpu, relay.counts, seconds), indent=2), flush=True)
             raise RuntimeError(f"Godot release clients did not pass (exit {client.poll()})")
         manager.terminate()
-        assert manager.wait(timeout=12) == 0
-        assert not workers(work)
-        assert not list(state.glob("worker-*.json"))
+        check(manager.wait(timeout=12) == 0)
+        check(not workers(work))
+        check(not list(state.glob("worker-*.json")))
         return report(work, cpu, relay.counts, seconds)
 
 
@@ -351,12 +357,12 @@ def main():
             print(json.dumps(dict(mode=mode, seconds=args.seconds, measurements=measurements), indent=2), flush=True)
             for port in PORTS:
                 room = measurements[port]
-                assert 59.5 <= room["ticks_per_s"] <= 60.5, f"UDP {port} missed the 60 Hz tick target"
-                assert 18 <= room["snapshots_per_s"] <= 22, f"UDP {port} missed the 20 Hz snapshot target"
-                assert room["reliable_action_ms"] and room["reliable_action_ms"]["n"] == 3, f"UDP {port} lost an action acknowledgement"
+                check(59.5 <= room["ticks_per_s"] <= 60.5, f"UDP {port} missed the 60 Hz tick target")
+                check(18 <= room["snapshots_per_s"] <= 22, f"UDP {port} missed the 20 Hz snapshot target")
+                check(room["reliable_action_ms"] and room["reliable_action_ms"]["n"] == 3, f"UDP {port} lost an action acknowledgement")
                 if mode == "clean":
-                    assert room["hp_door_disagreement_ms"] <= 200, f"UDP {port} missed the HP and door sync target"
-                    assert room["enemy_divergence_tiles"] < 0.5, f"UDP {port} missed the enemy position sync target"
+                    check(room["hp_door_disagreement_ms"] <= 200, f"UDP {port} missed the HP and door sync target")
+                    check(room["enemy_divergence_tiles"] < 0.5, f"UDP {port} missed the enemy position sync target")
     verify_ports()
 
 

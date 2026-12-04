@@ -1,7 +1,7 @@
 class_name Harvestables
 extends RefCounted
 # Every tree, loose rock and herb-like plant scattered over the island is a resource, never a decorative duplicate.
-# A landmark's own props (src/world/WorldLandmarks.cs) are not: they stay as scenery (WorldGeometry.cs).
+# A landmark's own props (src/world/world_landmarks.gd) are not: they stay as scenery (WorldGeometry.cs).
 
 static func type_of(sprite) -> int:
 	for prefix in ["pine_", "lm_palm_", "lm_mangrove_", "lm_log_", "lm_sticks_"]:
@@ -42,8 +42,6 @@ class Site:
 	var sprite
 	var type: int
 	var radius: float
-	# placed by hand in maps/island.tscn: the random outside-resource thinning must keep it
-	var manual: bool = false
 
 	func _init(p_pos = Vector2.ZERO, p_sprite = null, p_type = 0, p_radius = 0.0) -> void:
 		pos = p_pos

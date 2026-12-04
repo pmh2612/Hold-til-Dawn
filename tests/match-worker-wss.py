@@ -13,6 +13,12 @@ import subprocess
 import sys
 import tempfile
 
+
+def check(condition, message="check failed"):
+    if not condition:
+        raise AssertionError(message)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 LOBBY = """
 import { readFileSync } from 'node:fs';
@@ -95,10 +101,10 @@ def main(godot):
                         capture_output=True, text=True, timeout=10,
                     )
                     state = "OFFLINE" if expected else "ONLINE"
-                    assert outcome.returncode == expected and f"WSS directory state {state}" in outcome.stdout, (
-                        case, outcome.stdout, outcome.stderr)
+                    check(outcome.returncode == expected and f"WSS directory state {state}" in outcome.stdout, (
+                        case, outcome.stdout, outcome.stderr))
                     if expected:
-                        assert "TlsInitializationFailed" in outcome.stdout, (case, outcome.stdout, outcome.stderr)
+                        check("TlsInitializationFailed" in outcome.stdout, (case, outcome.stdout, outcome.stderr))
                     print(f"{case}: {state}", flush=True)
             finally:
                 with contextlib.suppress(ProcessLookupError):

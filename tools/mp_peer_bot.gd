@@ -15,8 +15,8 @@ func _ready() -> void:
 		elif a.begins_with("--peer-role="):
 			peer_role = a.substr(12).to_int()
 	super._ready()
-	if name_edit != null:
-		name_edit.text = peer_name
+	if front_end.name_edit != null:
+		front_end.name_edit.text = peer_name
 	if role_opt != null:
 		role_opt.selected = peer_role
 	_join()

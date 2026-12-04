@@ -22,7 +22,7 @@ class LoadWorker extends "res://main.gd":
 			sim.rng.seed = 9137
 			# the paced director releases one enemy per tick: seed the field directly for a steady load
 			while sim.enemies.size() < 60:
-				sim._spawn(sim.enemies.size() % 3, sim.active[0], 12.0 + sim.enemies.size() % 35, true)
+				sim.spawn(sim.enemies.size() % 3, sim.active[0], 12.0 + sim.enemies.size() % 35, true)
 		var before := Time.get_ticks_usec()
 		super._physics_process(dt)
 		var wall_ms := Time.get_unix_time_from_system() * 1000.0

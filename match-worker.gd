@@ -3,14 +3,16 @@ extends RefCounted
 
 const Protocol = preload("res://worker-control.gd")
 const PROTOCOL := 1
-const CONTENT := "island-2"
+const CONTENT := "island-7"
 const CLIENT_BUILD := CONTENT + "-client-1"
 const CAPACITY := 5
 const TRANSPORT_PEERS := 13
 const HANDSHAKE_MS := 5000
 const CHALLENGE_MS := 3000
+const MAX_UNADMITTED_PER_ADDRESS := 5
 const ACTIVE_IDLE_MS := 900
 const MAX_INPUT_SILENCE_MS := 12000
+const MAX_PAUSE_MS_PER_PEER := 20000
 const ENET_PING_MS := 200
 const ENET_TIMEOUT_MIN_MS := 1500
 const ENET_TIMEOUT_MAX_MS := 3000
@@ -19,13 +21,24 @@ const TICKET_MS := 30000
 const EMPTY_MS := 60000
 const VOTE_MS := 30000
 const COUNTDOWN_MS := 3000
+const WAITING_ACTIONS := ["ready", "role", "mode", "start", "add_bot", "remove_bot"]
+const PLAYING_ACTIONS := ["craft", "cancel_craft", "tower", "build", "bandage", "use_item",
+	"select", "move_item", "open_chest", "vote", "chat", "quick_chat", "radio_open", "radio_insert",
+	"radio_repair", "pickup", "drop_slot", "toggle_bow_ammo", "interact_tap", "use_healing_flask", "skip"]
+const TIMEOUT_ACTIONS := ["timeout_vote"]
+const RESULT_ACTIONS := [] # Managed results return the crew to the lobby on a timer.
+const ACTIONS_BY_STATE := {"waiting": WAITING_ACTIONS, "playing": PLAYING_ACTIONS,
+	"timeout": TIMEOUT_ACTIONS, "result": RESULT_ACTIONS}
 
 var sim: GameSim
 var control: Protocol
+var match_id := 0
 var creator_admitted := false
 var admitted := {} # peer -> identity
 var last_input := {}
 var input_acks := {}
+var pause_spent := {}
+var pause_checked_at := 0
 var reservations := {} # ticket -> reservation
 var requests := {} # request ID -> outcome retained until its original expiry
 var started_tickets := {} # tickets invalidated by Start, retained for their original lifetime
@@ -109,9 +122,12 @@ func _report() -> Dictionary:
 	if admitted.has(leader):
 		last_name = sim.players[leader].name
 	var bots := sim.players.values().filter(func(p): return p.bot).size()
-	return {"name": last_name, "state": state(), "mode": sim.mode, "humans": admitted.size(), "pending": reservations.size(),
+	var report := {"name": last_name, "state": state(), "mode": sim.mode, "humans": admitted.size(), "pending": reservations.size(),
 		"bots": bots, "capacity": CAPACITY, "available": CAPACITY - admitted.size() - reservations.size() - bots - vacancies.size(),
 		"creatorAdmitted": creator_admitted, "leader": leader, "pid": control.pid, "protocol": PROTOCOL, "content": CONTENT}
+	if report.state == "result":
+		report.seed = str(sim.seed_at_start)
+	return report
 
 
 func _send(kind: String, data: Dictionary, now: int) -> bool:
@@ -246,7 +262,8 @@ func _release(ticket: String, code: String, now: int) -> bool:
 	requests[reservations[ticket].request].code = code
 	reservations.erase(ticket)
 	if empty_paused_at >= 0 and reservations.is_empty():
-		empty_since += now - empty_paused_at
+		if empty_since >= 0:
+			empty_since += now - empty_paused_at
 		empty_paused_at = -1
 	return true
 
@@ -265,8 +282,46 @@ func _expire_tickets(now: int) -> void:
 			requests.erase(request)
 
 
-func connected(peer: int, now: int) -> void:
-	attempts[peer] = {"until": now + HANDSHAKE_MS}
+static func _attempt_expired(attempt: Dictionary, now: int) -> bool:
+	return now >= attempt.until or now >= attempt.get("ticket_until", attempt.until)
+
+
+static func _address_key(address: String) -> String:
+	if not address.contains(":"):
+		return address
+	var ip := address.get_slice("%", 0)
+	if ip.contains("."):
+		var ipv4_start := ip.rfind(":") + 1
+		var octets := ip.substr(ipv4_start).split(".")
+		if octets.size() != 4:
+			return ip
+		ip = ip.left(ipv4_start) + "%x:%x" % [
+			(octets[0].to_int() << 8) | octets[1].to_int(), (octets[2].to_int() << 8) | octets[3].to_int()]
+	var halves := ip.split("::", true, 1)
+	var groups := halves[0].split(":", false)
+	if halves.size() == 2:
+		var tail := halves[1].split(":", false)
+		for i in range(8 - groups.size() - tail.size()):
+			groups.append("0")
+		groups.append_array(tail)
+	if groups.size() != 8:
+		return ip
+	var words := Array(groups).map(func(group: String) -> int: return group.hex_to_int())
+	if words.slice(0, 6) == [0, 0, 0, 0, 0, 0xffff]:
+		return "%d.%d.%d.%d" % [words[6] >> 8, words[6] & 255, words[7] >> 8, words[7] & 255]
+	return "%x:%x:%x:%x" % words.slice(0, 4)
+
+
+func connected(peer: int, now: int, address: String = "") -> bool:
+	if admitted.has(peer) or attempts.has(peer):
+		return false
+	var address_key := _address_key(address)
+	if not address_key.is_empty():
+		var pending := attempts.values().filter(func(attempt): return attempt.address_key == address_key and not _attempt_expired(attempt, now)).size()
+		if pending >= MAX_UNADMITTED_PER_ADDRESS:
+			return false
+	attempts[peer] = {"until": now + HANDSHAKE_MS, "address_key": address_key}
+	return true
 
 
 func challenge(peer: int, protocol: int, content: String, ticket: String, nonce: String, now: int) -> Dictionary:
@@ -286,7 +341,7 @@ func challenge(peer: int, protocol: int, content: String, ticket: String, nonce:
 	var random := Protocol.random_hex(32)
 	if random.length() != 64:
 		return {"code": "unavailable"}
-	attempt.merge({"ticket": ticket, "nonce": nonce, "challenge": random}, true)
+	attempt.merge({"ticket": ticket, "ticket_until": reservations[ticket].until, "nonce": nonce, "challenge": random}, true)
 	attempt.until = mini(attempt.until, now + CHALLENGE_MS)
 	return {"code": "challenge", "challenge": random, "roomId": control.room_id, "generation": control.generation}
 
@@ -322,6 +377,7 @@ func admit(peer: int, proof: String, now: int) -> String:
 	admitted[peer] = reservation.identity
 	attempts.erase(peer)
 	empty_since = -1
+	empty_paused_at = -1
 	if reservation.creator:
 		creator_admitted = true
 		_send("creator_admitted", _report(), now)
@@ -330,10 +386,13 @@ func admit(peer: int, proof: String, now: int) -> String:
 
 func disconnected(peer: int, now: int) -> void:
 	attempts.erase(peer)
-	if not admitted.erase(peer):
+	if not admitted.has(peer):
 		return
+	_charge_pause(now)
+	admitted.erase(peer)
 	last_input.erase(peer)
 	input_acks.erase(peer)
+	pause_spent.erase(peer)
 	ready.erase(peer)
 	votes.erase(peer)
 	_report()
@@ -362,10 +421,73 @@ func disconnected(peer: int, now: int) -> void:
 	_report()
 
 
+static func _no_action_arg(arg: Variant) -> bool:
+	return arg == null or (arg is int and arg == 0)
+
+
+static func _valid_index(arg: Variant, count: int, first := 0) -> bool:
+	return arg is int and arg >= first and arg < count
+
+
+func _box_slots(box: String, inv_size: int) -> int:
+	match box:
+		"inv":
+			return inv_size
+		"sto":
+			return GameSim.STORAGE_SLOTS
+	if box.begins_with("chest:"):
+		var id := box.substr(6)
+		if id.is_valid_int() and _valid_index(id.to_int(), sim.exploration_chests.size()):
+			return GameSim.EXPLORATION_CHEST_SLOTS
+	return 0
+
+
+func _valid_playing_arg(peer: int, kind: String, arg: Variant) -> bool:
+	var inv_size: int = sim.players[peer].inv.size()
+	match kind:
+		"craft":
+			return _valid_index(arg, GameSim.RECIPES.size())
+		"select":
+			return _valid_index(arg, GameSim.HOTBAR)
+		"open_chest":
+			return _valid_index(arg, sim.exploration_chests.size())
+		"radio_insert":
+			return arg == null or _valid_index(arg, GameSim.COMPONENT_IDS.size(), -1)
+		"toggle_bow_ammo":
+			return arg == null or _valid_index(arg, inv_size, -1)
+		"drop_slot":
+			if arg is Array:
+				return arg.size() == 2 and _valid_index(arg[0], inv_size) and _valid_index(arg[1], SimInventory.STACK + 1, 1)
+			return _valid_index(arg, inv_size)
+		"move_item":
+			if not arg is Array or arg.size() != 4 or not arg[0] is String or not arg[2] is String:
+				return false
+			if arg[2] == "radio":
+				return arg[0] == "inv" and _valid_index(arg[1], inv_size) and _valid_index(arg[3], 1)
+			return _valid_index(arg[1], _box_slots(arg[0], inv_size)) and _valid_index(arg[3], _box_slots(arg[2], inv_size))
+		"build":
+			return arg is Array and arg.size() == 3 and arg[0] is String and arg[0] == "tower" \
+				and arg[1] is Vector2 and arg[1].is_finite() and arg[2] is bool
+		"use_item", "use_healing_flask":
+			return arg is Vector2 and arg.is_finite()
+		"chat":
+			return arg is String and not arg.is_empty() and arg.length() <= SimChat.MAX_LENGTH
+		"quick_chat":
+			return arg is String and SimChat.QUICK.any(func(entry): return entry[0] == arg)
+		"skip":
+			return OS.is_debug_build() and _no_action_arg(arg)
+		"cancel_craft", "tower", "bandage", "vote", "radio_open", "radio_repair", "pickup", "interact_tap":
+			return _no_action_arg(arg)
+	return false
+
+
 func action(peer: int, kind: String, arg: Variant, now := 0) -> void:
 	if not admitted.has(peer):
 		return
-	match state():
+	var room_state := state()
+	if kind not in ACTIONS_BY_STATE[room_state]:
+		return
+	match room_state:
 		"waiting":
 			match kind:
 				"ready":
@@ -383,14 +505,19 @@ func action(peer: int, kind: String, arg: Variant, now := 0) -> void:
 						sim.action(peer, kind, arg)
 						ready.clear()
 				"add_bot", "remove_bot":
-					if development and peer == sim.leader() and (kind == "remove_bot" or _report().available > 0):
+					if _no_action_arg(arg) and development and peer == sim.leader() and (kind == "remove_bot" or _report().available > 0):
 						sim.action(peer, kind, arg)
 				"start":
+					if not _no_action_arg(arg):
+						return
 					var normal_start := ready.size() == admitted.size() and admitted.size() >= 1
 					var development_start := development and ready.size() >= 1 and sim.players.values().any(func(p): return p.bot)
 					if peer == sim.leader() and (normal_start or development_start):
 						var error := sim.start_match()
 						if error.is_empty():
+							match_id += 1
+							pause_spent.clear()
+							pause_checked_at = now
 							for human in admitted:
 								last_input[human] = now
 							for ticket in reservations.keys():
@@ -400,42 +527,65 @@ func action(peer: int, kind: String, arg: Variant, now := 0) -> void:
 						else:
 							sim.say(error)
 		"playing":
-			if kind in ["craft", "cancel_craft", "tower", "build", "bandage", "flask", "use_item", "select",
-					"move_item", "open_chest", "give", "vote"]:
+			if _valid_playing_arg(peer, kind, arg):
 				sim.action(peer, kind, arg)
 		"timeout":
-			if kind == "timeout_vote" and arg is Array and arg.size() == 2 and timeout in ["continue", "bot"] \
-					and arg[0] == timeout and arg[1] is bool and now < deadline:
+			if arg is Array and arg.size() == 2 and timeout in ["continue", "bot"] \
+					and arg[0] is String and arg[0] == timeout and arg[1] is bool and now < deadline:
 				votes[peer] = arg[1]
 
 
 func receive_input(peer: int, sequence: int, now: int) -> bool:
 	if not admitted.has(peer) or sequence <= input_acks.get(peer, 0):
 		return false
+	_charge_pause(now)
 	last_input[peer] = now
 	input_acks[peer] = sequence
 	return true
+
+
+func _charge_pause(now: int) -> void:
+	if now <= pause_checked_at:
+		return
+	var since := pause_checked_at
+	pause_checked_at = now
+	if not timeout.is_empty() or sim.phase not in ["day", "dusk", "night"]:
+		return
+	# The clock stops charging at the point when the last live peer also went silent.
+	var all_silent_at := since
+	for peer in admitted:
+		all_silent_at = maxi(all_silent_at, last_input.get(peer, now) + ACTIVE_IDLE_MS)
+	var until := mini(now, all_silent_at)
+	for peer in admitted:
+		var silent_at: int = last_input.get(peer, now) + ACTIVE_IDLE_MS
+		var charged := until - maxi(since, silent_at)
+		if charged > 0:
+			pause_spent[peer] = mini(MAX_PAUSE_MS_PER_PEER, pause_spent.get(peer, 0) + charged)
 
 
 func update_game(dt: float, now: int) -> Array:
 	_expire_tickets(now)
 	var timed_out := []
 	for peer in attempts.keys():
-		if now >= attempts[peer].until:
+		if _attempt_expired(attempts[peer], now):
 			attempts.erase(peer)
 			timed_out.append(peer)
+	_charge_pause(now)
 	if timeout.is_empty():
-		var silent := sim.phase in ["day", "dusk", "night"] and admitted.keys().any(
-			func(peer): return now - last_input.get(peer, now) >= ACTIVE_IDLE_MS)
-		if silent:
-			connection_paused = true
-			sim.frozen = true
-			var stalled := admitted.keys().filter(
-				func(peer): return now - last_input.get(peer, now) >= MAX_INPUT_SILENCE_MS)
-			for peer in stalled:
-				disconnected(peer, now)
-				timed_out.append(peer)
-			return timed_out
+		if sim.phase in ["day", "dusk", "night"]:
+			var stalled := admitted.keys().filter(func(peer):
+				var silence_ms: int = now - last_input.get(peer, now)
+				return silence_ms >= MAX_INPUT_SILENCE_MS \
+					or (silence_ms >= ACTIVE_IDLE_MS and pause_spent.get(peer, 0) >= MAX_PAUSE_MS_PER_PEER))
+			if not stalled.is_empty():
+				for peer in stalled:
+					disconnected(peer, now)
+					timed_out.append(peer)
+				return timed_out
+			if admitted.keys().any(func(peer): return now - last_input.get(peer, now) >= ACTIVE_IDLE_MS):
+				connection_paused = true
+				sim.frozen = true
+				return timed_out
 		if connection_paused:
 			_resume()
 		var was_result: bool = sim.phase == "result"
@@ -467,7 +617,7 @@ func update_game(dt: float, now: int) -> Array:
 
 
 func _empty_window_elapsed(now: int) -> bool:
-	return empty_since >= 0 and empty_paused_at < 0 and now - empty_since >= EMPTY_MS
+	return admitted.is_empty() and empty_since >= 0 and empty_paused_at < 0 and now - empty_since >= EMPTY_MS
 
 
 func _resume() -> void:
@@ -499,7 +649,6 @@ func snapshot(now: int) -> Dictionary:
 		"timeout": "connection" if connection_paused else timeout, "remainingMs": maxi(0, deadline - now) if not timeout.is_empty() else 0, "vacancies": vacancies.values(),
 		"votes": votes.values().count(true), "votesCast": votes.size(), "inputAcks": input_acks,
 		"noEngineer": not sim.players.values().any(func(p): return p.role == 2 and not vacancies.has(p.id))}
-	data.seed = sim.seed_at_start
+	data.match_id = match_id
 	data.result = sim.result
-	data.storage = sim.storage
 	return data

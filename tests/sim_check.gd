@@ -29,8 +29,181 @@ func _ready() -> void:
 	run_checks()
 	# catch (Exception error) dropped
 
+func check_day_vote_feedback() -> void:
+	var s := GameSim.new()
+	s.add_player(1, "Eng", 2)
+	s.add_player(2, "Scout", 0)
+	s.add_player(3, "Healer", 1)
+	s.action(1, "start", 0)
+	var snap: Dictionary = s.snapshot()
+	self.check(snap.ps.size() == 3 and snap.need == 2 and snap.voters.is_empty(), "three humans need two votes and start with an empty voter list")
+	s.action(1, "vote", 0)
+	snap = s.snapshot()
+	self.check(snap.votes == 1 and snap.voters == [1], "one vote appears in both the aggregate and the voter list")
+	s.action(1, "vote", 0)
+	snap = s.snapshot()
+	self.check(snap.votes == 0 and snap.voters.is_empty(), "pressing vote again withdraws it")
+	s.action(1, "vote", 0)
+	s.action(2, "vote", 0)
+	s.t = GameSim.DAY_MAX - GameSim.DAY_MIN + 0.05
+	s.tick(0.025)
+	self.check(s.phase == "day" and s.snapshot().voters == [1, 2], "two early votes wait for the configured day minimum")
+	s.tick(0.05)
+	self.check(s.phase == "dusk", "two votes skip the rest of the day after the minimum")
+	s.dawn()
+	self.check(s.snapshot().voters.is_empty(), "dawn clears the voter list")
+	s.action(1, "vote", 0)
+	s.action(2, "vote", 0)
+	s.mark_vacant(2)
+	self.check(GameSim.snapshot_for(s.snapshot(), 3).voters == [1], "a vacant player is removed from the shared voter list")
+
+func check_vacancy_inventory() -> void:
+	var s := GameSim.new()
+	s.managed = true
+	s.add_player(1, "Eng", 2)
+	s.add_player(2, "Scout", 0)
+	s.add_player(3, "Healer", 1)
+	s.start_match(37)
+	var leaver: Dictionary = s.players[2]
+	for part_id in GameSim.COMPONENT_IDS:
+		s.set_count(leaver, part_id, 1)
+	s.set_count(leaver, "herb", 9)
+	s.mark_vacant(2)
+	s.resolve_vacancy(2, true, true)
+	for part_id in GameSim.COMPONENT_IDS:
+		var found: Array = s.drops.filter(func(d): return d.item == part_id)
+		self.check(found.size() == 1 and int(found[0].n) == 1 and found[0].player
+			and found[0].pos == leaver.pos and s.count(leaver, part_id) == 0,
+			"replacement drops %s once at departure" % part_id)
+	self.check(leaver.bot and leaver.replacement and s.count(leaver, "herb") == 9 and s.leader() == 1,
+		"replacement keeps ordinary inventory and cannot lead")
+	var removed: Dictionary = s.players[3]
+	s.set_count(removed, "wood", 4)
+	s.mark_vacant(3)
+	s.resolve_vacancy(3, false, true)
+	self.check(not s.players.has(3) and s.drops.any(func(d): return d.item == "wood" and int(d.n) == 4 and d.player and d.pos == removed.pos),
+		"removal drops inventory through the player pickup path")
+
+func check_replay_doors() -> void:
+	var orders: Array = []
+	var consumed_seeded_rng := true
+	var s := GameSim.new()
+	s.add_player(1, "Eng", 2)
+	for run_index in 2:
+		self.check(s.start_match(37) == "", "seeded replay starts")
+		var order: Array = [s.active.duplicate()]
+		for night_index in range(2, 4):
+			s.k = night_index
+			var before: int = s.rng.state
+			s.dawn()
+			consumed_seeded_rng = consumed_seeded_rng and s.rng.state != before
+			order.append(s.active.duplicate())
+		orders.append(order)
+	self.check(orders[0] == orders[1] and consumed_seeded_rng,
+		"seed 37 replays three door orders using only match RNG")
+
+func check_titanium_placement() -> void:
+	var s := GameSim.new()
+	s.n0 = 2
+	var invalid := 0
+	for seed_value in range(1, 41):
+		s.rng.seed = seed_value
+		SimWorld.gen_nodes(s)
+		var geometry: WorldGeometry = s.world
+		var generated: Array = s.nodes
+		var fixed: Array = generated.filter(func(n): return n.has("sprite") or int(n.type) != 3)
+		var occupied: Array = fixed.filter(func(n): return not n.get("ambient", false))
+		var primary_index := 0
+		for node in generated:
+			if int(node.type) != 3 or node.has("sprite"):
+				continue
+			var p: Vector2 = node.pos
+			var site := -1
+			if not node.get("ambient", false):
+				site = SimWorld.TITANIUM_SITES[primary_index % SimWorld.TITANIUM_SITES.size()]
+				primary_index += 1
+			var centre: Vector2 = geometry.lm_at.get(site, Vector2.ZERO)
+			s.nodes = occupied
+			geometry.rebuild(fixed, s.towers)
+			var accepted := SimWorld.titanium_spot_valid(s, p, site, centre)
+			s.nodes = generated
+			geometry.rebuild(generated, s.towers)
+			var standable := false
+			for direction in 8:
+				var stand := p + Vector2.from_angle(direction * TAU / 8.0) * 1.2 * GameSim.T
+				if IslandMap.on_land(stand, 0.3 * GameSim.T) and geometry.move_body_fast(stand, stand, 0.3 * GameSim.T, []) == stand and SimWorld.line_clear(s, stand, p, p):
+					standable = true
+					break
+			if not accepted or not standable:
+				print("Titanium seed %d site %d at %s: accepted=%s standable=%s" % [seed_value, site, p, accepted, standable])
+				invalid += 1
+			occupied.append(node)
+		if primary_index != 10 * GameSim.NODE_MUL:
+			print("Titanium seed %d: expected %d primary veins, got %d" % [seed_value, 10 * GameSim.NODE_MUL, primary_index])
+			invalid += 1
+	self.check(invalid == 0, "procedural titanium accepts only valid mineable sites for seeds 1 to 40")
+
+func check_replacement_rules() -> void:
+	var s := GameSim.new()
+	s.managed = true
+	s.add_player(1, "Eng", 2)
+	s.add_player(2, "Scout", 0)
+	s.add_player(3, "Healer", 1)
+	s.start_match(37)
+	var leaver: Dictionary = s.players[1]
+	for part_id in GameSim.COMPONENT_IDS:
+		s.set_count(leaver, part_id, 1)
+	s.set_count(leaver, "herb", 9)
+	s.mark_vacant(1)
+	s.resolve_vacancy(1, true, false)
+	self.check(leaver.bot and leaver.replacement and s.leader() == 2, "a replacement bot cannot lead the crew")
+	var kept := 0
+	for part_id in GameSim.COMPONENT_IDS:
+		kept += s.count(leaver, part_id)
+	self.check(kept == 0 and s.count(leaver, "herb") == 9, "a replacement hands radio parts to the crew without an inventory drop")
+	var r := GameSim.new()
+	r.add_player(1, "Eng", 2)
+	r.add_player(2, "Scout", 0)
+	r.add_player(3, "Healer", 1)
+	r.start_match(37)
+	var helper: Dictionary = r.players[1]
+	var dead: Dictionary = r.players[2]
+	var downed: Dictionary = r.players[3]
+	helper.bot = true
+	helper.inter = true
+	r.set_count(helper, "revive", 1)
+	dead.state = 2
+	downed.state = 1
+	dead.pos = helper.pos + Vector2(0.5 * GameSim.T, 0)
+	downed.pos = helper.pos + Vector2(-0.5 * GameSim.T, 0)
+	helper.revive_target = dead.id
+	var target = SimPlayers.revive_target_for(r, helper)
+	self.check(target != null and target.id == downed.id, "an ordinary bot switches to a downed teammate in reach")
+
 func run_checks() -> void:
 	var arguments = OS.get_cmdline_user_args()
+	if arguments.has("--replay-doors-only"):
+		check_replay_doors()
+		print("FAILED %d" % [fails] if fails else "ALL OK")
+		get_tree().quit(1 if fails else 0)
+		return
+	if arguments.has("--titanium-only"):
+		check_titanium_placement()
+		print("FAILED %d" % [fails] if fails else "ALL OK")
+		get_tree().quit(1 if fails else 0)
+		return
+	if arguments.has("--multiplayer-only"):
+		check_day_vote_feedback()
+		check_vacancy_inventory()
+		check_replacement_rules()
+		print("FAILED %d" % [fails] if fails else "ALL OK")
+		get_tree().quit(1 if fails else 0)
+		return
+	if arguments.has("--bosses-only"):
+		check_bosses()
+		print("FAILED %d" % [fails] if fails else "ALL OK")
+		get_tree().quit(1 if fails else 0)
+		return
 	if not arguments.has("--mechanics-only"):
 		check_progression()
 	if not arguments.has("--progression-only"):
@@ -38,11 +211,12 @@ func run_checks() -> void:
 	if not arguments.has("--progression-only"):
 		check_bots()
 	if not arguments.has("--progression-only"):
-		check_healing()
-	if not arguments.has("--progression-only"):
 		check_items()
-	if not arguments.has("--progression-only"):
+		check_titanium_placement()
+		check_replay_doors()
 		check_day_vote_feedback()
+		check_vacancy_inventory()
+		check_replacement_rules()
 	if not arguments.has("--progression-only"):
 		check_bosses()
 	print("FAILED %d" % [fails] if fails else "ALL OK")
@@ -67,11 +241,42 @@ func check_progression() -> void:
 		s.tick(1.0 / 60)
 	self.check(s.count(eng, "stone") == 0 and stone.amount == 5, "moving while holding E gathers nothing (MEC-08)")
 	eng.pos = stone.pos
-	self.run(s, 1.5)
-	self.check(eng.gather_acc > 0.4 and eng.gather_acc < 0.6 and s.snapshot().ps[1][21] == eng.gather_acc, "gather progress is in the snapshot")
 	eng.inter = false
+	s.action(1, "interact_tap", 0)
+	self.run(s, 1.5)
+	self.check(eng.gather_acc > 0.4 and eng.gather_acc < 0.6 and s.snapshot().ps[1][21] == eng.gather_acc, "tapping E gathers while standing still without holding E")
+	eng.pos = stone.pos + Vector2(6.0, 0)
 	self.run(s, 0.1)
-	self.check(eng.gather_acc == 0.0, "releasing E resets gather progress")
+	self.check(eng.gather_acc == 0.0 and not eng.gathering, "moving cancels standing-still gathering")
+	# Priority: locked chest with key > farm; otherwise near a resource node, farm takes priority.
+	if not s.exploration_chests.is_empty():
+		var ch = s.exploration_chests[0]
+		var prev_ch_pos: Vector2 = ch.pos
+		var prev_opened: bool = ch.opened
+		eng.pos = stone.pos + Vector2(0, 26.0)
+		ch.pos = eng.pos + Vector2(24.0, 0)
+		ch.opened = false
+		s.set_count(eng, "chest_key", 0)
+		s.action(1, "interact_tap", 0)
+		self.run(s, 0.5)
+		self.check(eng.gathering and eng.gather_acc > 0.1 and eng.unlock_chest < 0, "near locked chest without key and resource node, E farms resource")
+		eng.gathering = false
+		eng.gather_acc = 0.0
+		s.set_count(eng, "chest_key", 1)
+		eng.inter = true
+		self.run(s, 0.5)
+		self.check(eng.unlock_chest == ch.id and not eng.gathering and eng.gather_acc == 0.0, "near locked chest with key and resource node, E prioritizes opening chest")
+		eng.inter = false
+		SimSupplies.cancel_chest_unlock(s, eng)
+		s.set_count(eng, "chest_key", 0)
+		ch.opened = true
+		s.action(1, "interact_tap", 0)
+		self.run(s, 0.5)
+		self.check(eng.gathering and eng.open_chest < 0, "near already-opened chest and resource node, E prioritizes farming")
+		eng.gathering = false
+		eng.gather_acc = 0.0
+		ch.pos = prev_ch_pos
+		ch.opened = prev_opened
 	eng.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
 	s.set_count(eng, "wood", 1)
 	s.action(1, "craft", 0)
@@ -81,20 +286,18 @@ func check_progression() -> void:
 	self.check(s.count(eng, "arrow") == 5 and s.count(eng, "wood") == 0, "combat ammo crafted at workbench")
 	s.add_item(eng, "light_armour", 1)
 	self.check(eng.armour == 1 and s.count(eng, "light_armour") == 0, "looted armour is worn and takes no bag slot")
-	# every recipe must name a real item; combat ones are weapons or ammo (BAL-19, 18 recipes in 3 tabs)
-	self.check(GameSim.RECIPES.all(func(r): return GameSim.ITEMS.has(r[3]) or r[3] == "base"), "every recipe crafts a known item")
-	var combat = GameSim.RECIPES.filter(func(r): return GameSim.kind_of(r[3]) == "weapon" or GameSim.kind_of(r[3]) == "ammo")
-	self.check(combat.size() == 7 and GameSim.RECIPES.size() == 18, "7 combat recipes among the 18 craftable items")
+	# a3f6a63 added armour, healing, kits and chest keys to the workbench; base repairs restore the base, not an item
+	self.check(GameSim.RECIPES.all(func(r): return GameSim.ITEMS.has(r[3]) or r[3] == "base"), "every recipe makes a known item (or repairs the base)")
 	s.set_count(eng, "wood", 8)
 	s.set_count(eng, "stone", 12)
 	s.action(1, "craft", 1)
 	self.run(s, 3.1)
-	self.check(s.count(eng, "stone_spear") == 0, "stone spear locked before night 1")
+	self.check(s.count(eng, "stone_spear") == 1, "stone spear can be crafted on day one")
 	s.t = 0
 	self.run(s, 0.1)
 	self.check(s.phase == "dusk", "day -> dusk")
 	self.run(s, 16, "night")
-	self.check(s.phase == "night" and not GameSim.inside_base(eng.pos), "night starts, players moved outside")
+	self.check(s.phase == "night" and not SimWorld.inside_base(eng.pos), "night starts, players moved outside")
 	# An undefended base loses: isolate door/generator rules from the free automatic tower,
 	# which can now hold the deliberately sparse first-night waves on its own.
 	s.towers = [null, null, null]
@@ -110,7 +313,7 @@ func check_progression() -> void:
 	self.run(s, 16, "night")
 	s.action(1, "skip", 0)
 	self.run(s, 0.1)
-	self.check(s.k == 2 and s.phase == "day" and s.unlock == 1, "night 1 cleared, stone tier unlocked")
+	self.check(s.k == 2 and s.phase == "day" and s.unlock == 1, "night 1 cleared and progression advances")
 	s.action(1, "skip", 0)
 	self.run(s, 0.1)
 	self.run(s, 16, "night")
@@ -147,7 +350,7 @@ func check_mechanics() -> void:
 	e1.ent = true
 	self.run(s, 2.1)
 	e1.ent = false
-	self.check(e1.inside and GameSim.inside_base(e1.pos), "Engineer holds F 2 s at a closed door and gets inside")
+	self.check(e1.inside and SimWorld.inside_base(e1.pos), "Engineer holds F 2 s at a closed door and gets inside")
 	# walks over to the workbench by the north wall
 	e1.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
 	s.set_count(e1, "wood", 1)
@@ -157,26 +360,29 @@ func check_mechanics() -> void:
 	sc2.pos = GameSim.DOOR_POS[1] + GameSim.DOOR_DIR[1] * 32
 	sc2.ent = true
 	self.run(s, 2.1)
-	self.check(not sc2.inside and not GameSim.inside_base(sc2.pos), "Scout cannot enter at night")
+	self.check(not sc2.inside and not SimWorld.inside_base(sc2.pos), "Scout cannot enter at night")
 	# back to door A, just inside
 	e1.pos = GameSim.DOOR_POS[0] - GameSim.DOOR_DIR[0] * 1.2 * 32
 	e1.ent = true
 	self.run(s, 2.1)
 	e1.ent = false
-	self.check(not e1.inside and not GameSim.inside_base(e1.pos), "Engineer leaves the same way")
-	# Engineer repairs a door at night from outside (MEC-12, FML-08)
+	self.check(not e1.inside and not SimWorld.inside_base(e1.pos), "Engineer leaves the same way")
+	# Engineer repairs a door at night from outside using a crafted Repair kit (+100 HP per kit; wood cannot repair)
 	e1.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 24
 	s.doors[0] = 300.0
 	s.door_pause[0] = 0.0
-	s.set_count(e1, "wood", 0)
+	s.set_count(e1, "wood", 10)
+	s.set_count(e1, "repair_kit", 0)
 	e1.inter = true
 	self.run(s, 1.0)
-	self.check(s.doors[0] == 300.0, "no repair without wood")
-	s.set_count(e1, "wood", 10)
-	self.run(s, 2.0)
-	self.check(s.doors[0] > 328.0 and s.doors[0] < 332.0 and s.count(e1, "wood") == 7, "night repair: +15/s and 1 wood per 10 (%.1f, wood %d)" % [s.doors[0], s.count(e1, "wood")])
+	self.check(s.doors[0] == 300.0 and s.count(e1, "wood") == 10, "wood cannot repair doors without a repair kit")
+	s.set_count(e1, "repair_kit", 2)
+	e1.inter = true
+	self.run(s, 3.2)
+	self.check(s.doors[0] == 400.0 and s.count(e1, "repair_kit") == 1, "night repair kit: +100 HP and consumes 1 repair kit (%.1f, kits %d)" % [s.doors[0], s.count(e1, "repair_kit")])
 	s.door_pause[0] = 2.0
 	var before: float = float(s.doors[0])
+	e1.inter = true
 	self.run(s, 1.0)
 	self.check(s.doors[0] == before, "a hit on the door pauses repair for 2 s")
 	e1.inter = false
@@ -185,18 +391,21 @@ func check_mechanics() -> void:
 	var ep = Vector2(0, 30 * 32)
 	var goal: Vector2 = Vector2(GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 22)
 	for i in 2000:
-		ep += (GameSim.route(ep, goal, 16.0) - ep).normalized() * 3.0
-		ep = GameSim.push_out(ep, 16.0)
+		ep += (SimWorld.route(ep, goal, 16.0) - ep).normalized() * 3.0
+		ep = SimWorld.push_out(ep, 16.0)
 		if ep.distance_to(goal) < 4:
 			break
 	self.check(ep.distance_to(goal) < 4, "enemy spawned behind the base walks around to door A")
 	# Daytime roamers (MEC-26, FML-16)
 	# points straight south of the base: wall distance = y - HALF.y
 	var wall: float = float(GameSim.HALF.y)
-	self.check(GameSim.roam_chance(Vector2(0, wall + 9 * 32)) == 0.0, "no roamer chance inside 10 tiles")
-	self.check(absf(GameSim.roam_chance(Vector2(0, wall + 40 * 32)) - 0.65 * 30 / 35) < 0.001, "roamer chance scales toward 65% at 45 tiles")
-	self.check(absf(GameSim.roam_chance(Vector2(0, wall + 65 * 32)) - 0.65) < 0.001, "roamer chance capped at 65%")
+	self.check(SimRoamers.roam_chance(Vector2(0, wall + 9 * 32)) == 0.0, "no roamer chance inside 10 tiles")
+	self.check(absf(SimRoamers.roam_chance(Vector2(0, wall + 40 * 32)) - 0.65 * 30 / 35) < 0.001, "roamer chance scales toward 65% at 45 tiles")
+	self.check(absf(SimRoamers.roam_chance(Vector2(0, wall + 65 * 32)) - 0.65) < 0.001, "roamer chance capped at 65%")
 	s = self.new_match()
+	# Test ambient roaming separately from the intentional encounters at unopened chests.
+	for chest in s.exploration_chests:
+		chest.opened = true
 	var far = s.players[2]
 	var near = s.players[1]
 	far.pos = Vector2(0, wall + 55 * 32)
@@ -242,11 +451,30 @@ func check_mechanics() -> void:
 	self.check(absf(s.drops.size() - want) <= 0.1 * want, "Grunt drop rate %d%% +-10%% (%d / 10000)" % [want / 100, s.drops.size()])
 	self.check(s.drops.all(func(d): return d.item in ["wood", "stone", "herb"] and d.n >= 1 and d.n <= 2), "Grunt drops 1-2 wood/stone/herb")
 	s.drops.clear()
+	for ty in [0, 1, 2]:
+		for i in 500:
+			s.drop({"type": ty, "pos": Vector2.ZERO})
+	self.check(s.drops.size() > 0 and s.drops.all(func(d): return d.item in ["wood", "stone", "herb", "titanium"]), "all regular enemies only drop wood, stone, herb or titanium (never bandage)")
+	s.drops.clear()
 	s.drop({"type": GameSim.BOSS, "pos": Vector2(0, 30 * 32)})
+	self.check(s.drops.size() == 1 and s.drops[0].item == "titanium" and int(s.drops[0].n) == 15, "boss drops 15 titanium only and no bandage")
 	var pick = s.players[2]
 	pick.pos = Vector2(0, 30 * 32)
 	self.run(s, 0.1)
-	self.check(s.count(pick, "titanium") == 10, "boss drop collected by walking over it (+10 titanium)")
+	self.check(s.count(pick, "titanium") == 0, "boss drop is not auto-collected by walking over it")
+	s.action(2, "pickup", 0)
+	self.check(s.count(pick, "titanium") == 15, "pressing G collects boss drop (+15 titanium)")
+	s.drops.clear()
+	var saved_ph: String = s.phase
+	var saved_k: int = s.k
+	s.phase = "night"
+	s.k = 5
+	for ty in [0, 1, 2, GameSim.BOSS]:
+		for i in 200:
+			s.drop({"type": ty, "pos": Vector2.ZERO})
+	self.check(s.drops.is_empty(), "enemies and bosses drop nothing on night 5")
+	s.phase = saved_ph
+	s.k = saved_k
 	s.drops.clear()
 	s.add_drop(Vector2(0, 30 * 32 + 300), "wood", 2)
 	self.run(s, 31)
@@ -254,13 +482,14 @@ func check_mechanics() -> void:
 	s.add_drop(Vector2.ZERO, "wood", 2)
 	pick.pos = Vector2.ZERO
 	var w0 = s.count(pick, "wood")
-	self.run(s, 0.5)
-	self.check(s.count(pick, "wood") == w0, "drops cannot be collected from inside the base")
+	s.action(2, "pickup", 0)
+	self.run(s, 0.1)
+	self.check(s.count(pick, "wood") == w0, "enemy drops cannot be collected from inside the base")
 	# Walls: only doors let players in.
 	var walk = func(start, step, open):
 		var pos = start
 		for i in 200:
-			pos = GameSim.collide(pos + step, 12.8, open)
+			pos = SimWorld.collide(pos + step, 12.8, open)
 		return pos
 	self.check(walk.call(Vector2(0, GameSim.HALF.y + 40), Vector2(0, -2), [true, true, true]).y > GameSim.HALF.y, "bottom wall blocks (no door)")
 	self.check(walk.call(Vector2(0, -GameSim.HALF.y - 40), Vector2(0, 2), [true, true, true]).y > 0, "open door B (north) lets you in")
@@ -284,33 +513,24 @@ func check_mechanics() -> void:
 	for spawn_step in range(100):
 		s.elapsed = spawn_step * 0.5
 		s.tick_waves()
-	var in_band = func(e):
-		var rel: Vector2 = Vector2(e.pos - GameSim.DOOR_POS[e.door])
-		var dd: Vector2 = Vector2(GameSim.DOOR_DIR[e.door])
-		var fwd = rel.dot(dd) / 32.0
-		return fwd >= 24.99 and fwd <= 35.01 and absf(rel.dot(Vector2(-dd.y, dd.x))) <= 5.01 * 32
-	var south = func(e): return absf(e.pos.x) < GameSim.HALF.x and e.pos.y > GameSim.HALF.y
+	var in_ring = func(e):
+		var distance: float = Vector2(e.pos).distance_to(GameSim.DOOR_POS[e.door]) / GameSim.T
+		return distance >= 24.99 and distance <= 35.01
 	self.check(not s.enemies.is_empty(), "night wave spawns enemies")
-	if GameSim.SPAWN_ALL_SIDES:
-		self.check(s.enemies.all(func(e): return IslandMap.on_land(Vector2(e.pos)) and GameSim.wall_dist(e.pos) >= 8 * GameSim.T), "wave spawns stay on the island and outside the base")
-		self.check(s.enemies.any(func(e): return e.pos.x < -GameSim.HALF.x) and s.enemies.any(func(e): return e.pos.x > GameSim.HALF.x) and s.enemies.any(func(e): return e.pos.y < -GameSim.HALF.y) and s.enemies.any(func(e): return e.pos.y > GameSim.HALF.y), "night wave comes from west, east, north and south")
-		self.check(s.enemies.any(func(e): return GameSim.wall_dist(e.pos) < 20 * GameSim.T) and s.enemies.any(func(e): return GameSim.wall_dist(e.pos) > 45 * GameSim.T), "night wave spreads from near the base to the outer island")
-		self.check(s.enemies.all(func(e): return e.door == s.nearest_active_door(e.pos)), "each enemy heads for its nearest attacked door")
-	else:
-		self.check(s.enemies.all(in_band), "night spawns in a 10 x 10 tile band 25-35 tiles in front of each active door")
-		self.check(not s.enemies.any(south), "no night spawn south of the base")
+	self.check(s.enemies.all(in_ring), "night spawns stay in the 25-35 tile ring around their assigned door")
+	self.check(s.enemies.all(func(e): return IslandMap.on_land(e.pos) and not SimWorld.inside_base(e.pos)), "night ring spawns remain on land and outside the base")
 	s.nodes = kept_nodes
 	# island map (src/world/IslandMap.cs): most wood, stone and herbs round the three clusters in the safe zone,
 	# a few at outer landmarks; all titanium past it; every node on land, off the door corridors
-	self.check(s.nodes.all(func(n): return not GameSim.in_door_lane(n.pos) and IslandMap.on_land(Vector2(n.pos)) and (n.type < 3 or GameSim.wall_dist(n.pos) > 20 * 32)), "resource nodes on land, titanium beyond the safe zone, door corridors clear")
+	self.check(s.nodes.all(func(n): return not SimWorld.in_door_lane(n.pos) and IslandMap.on_land(Vector2(n.pos)) and (n.type < 3 or SimWorld.wall_dist(n.pos) > 20 * 32)), "resource nodes on land, titanium beyond the safe zone, door corridors clear")
 	var basic: int = 0
 	var in_safe: int = 0
 	for n in s.nodes:
 		if n.type < 3 and not n.get("ambient", false):
 			basic += 1
-			in_safe += 1 if GameSim.wall_dist(n.pos) <= 20 * 32 else 0
+			in_safe += 1 if SimWorld.wall_dist(n.pos) <= 20 * 32 else 0
 	self.check(in_safe >= 0.7 * basic, "most primary resource clusters remain in the safe zone")
-	# the landmarks (src/world/WorldLandmarks.cs): all 17 built, the pier walkable out over the sea, and
+	# the landmarks (src/world/world_landmarks.gd): all 17 built, the pier walkable out over the sea, and
 	# titanium still at every salvage site
 	var wld = s.world
 	self.check(wld.lm_at.keys().filter(func(id): return id != 1).size() == 17, "all 17 landmarks outside the outpost are built")
@@ -323,11 +543,11 @@ func check_mechanics() -> void:
 	self.check(every_site, "titanium nodes at all five salvage sites, round their structures")
 	s.k = 2
 	s.active = [1]
-	# a Juggernaut: the Broodmother is slower on purpose (BAL-39)
+	# a Juggernaut: the Chainwarden is slower on purpose (BAL-39)
 	s.boss_plan = [0, 1]
 	s.spawn_boss()
 	var b = s.boss()
-	self.check(b != null and b.pos.distance_to(GameSim.DOOR_POS[1] + GameSim.DOOR_DIR[1] * 60 * 32) < 1.0, "boss starts 60 tiles in front of its door")
+	self.check(b != null and absf(b.pos.distance_to(GameSim.DOOR_POS[1]) / 32 - 35.0) < 0.01, "boss starts 35 tiles around its door")
 	self.check(absf(b.spd - 2.16 * GameSim.T) < 0.01, "night-2 boss moves at a night-2 Grunt's speed, 2.16 tiles/s (BAL-39)")
 	var snap = s.snapshot()
 	self.check(snap.has("ps") and snap.ps.size() == 2, "snapshot has both players")
@@ -370,34 +590,47 @@ func check_mechanics() -> void:
 	s.world.rebuild(s.nodes, s.towers)
 	var te = s.players[1]
 	var ts = s.players[2]
+	s.set_count(te, "wood", 10)
+	s.set_count(te, "titanium", 5)
 	te.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 1.5 * 32
 	s.action(1, "tower", 0)
 	s.tick_tower_construction(s.players[1], 6.1)
-	self.check(s.towers[0] == null and s.free_tower, "no tower right at a door")
-	te.pos = GameSim.pad_pos(0)
+	self.check(s.towers[0] == null and s.count(te, "wood") == 10, "no tower right at a door")
+	te.pos = SimWorld.pad_pos(0)
 	s.action(1, "tower", 0)
 	s.tick_tower_construction(s.players[1], 6.1)
-	self.check(s.towers[0] == null and s.free_tower, "no tower on a landing pad")
-	self.check(GameSim.tower_spot_problem(Vector2.ZERO, null) != "" and GameSim.tower_spot_problem(s.free_tower_spot(1), s.world) == "", "towers go outside the base, anywhere off the pads")
+	self.check(s.towers[0] == null and s.count(te, "wood") == 10, "no tower on a landing pad")
+	self.check(SimTowers.tower_spot_problem(Vector2.ZERO, null) != "" and SimTowers.tower_spot_problem(s.free_tower_spot(1), s.world) == "", "towers go outside the base, anywhere off the pads")
 	ts.pos = s.free_tower_spot(0)
 	s.action(2, "tower", 0)
 	self.check(s.towers[0] == null, "only an Engineer builds towers")
 	ts.pos = Vector2.ZERO
 	te.pos = s.free_tower_spot(0)
+	s.set_count(te, "wood", 0)
+	s.set_count(te, "titanium", 0)
+	s.action(1, "tower", 0)
+	s.tick_tower_construction(s.players[1], 6.1)
+	self.check(s.towers[0] == null and s.construction.is_empty(), "Engineer cannot build a tower without required materials")
+	s.set_count(te, "wood", 10)
+	s.set_count(te, "titanium", 5)
 	s.action(1, "tower", 0)
 	s.tick_tower_construction(s.players[1], 6.1)
 	var tw = s.towers[0]
-	self.check(tw != null and tw.hp == 300.0 and not s.free_tower and s.count(te, "wood") == 0, "the free tower is placed beside door A's landing pad at no cost")
+	self.check(tw != null and tw.hp == 300.0 and s.count(te, "wood") == 0 and s.count(te, "titanium") == 0, "the first tower requires and spends 10 wood + 5 titanium")
 	te.pos = s.free_tower_spot(2)
 	s.set_count(te, "wood", 20)
 	s.set_count(te, "titanium", 10)
 	s.action(1, "tower", 0)
 	s.tick_tower_construction(s.players[1], 6.1)
-	self.check(s.towers[1] == null and s.count(te, "wood") == 20, "a second tower is locked until the first boss is killed")
-	s.unlock = 2
+	self.check(s.towers[1] == null and s.count(te, "wood") == 20, "day 1 caps the team at 1 tower")
+	s.k = 2
 	s.action(1, "tower", 0)
 	s.tick_tower_construction(s.players[1], 6.1)
-	self.check(s.towers[1] != null and s.count(te, "wood") == 10 and s.count(te, "titanium") == 5, "an unlocked tower costs 10 wood + 5 titanium")
+	self.check(s.towers[1] != null and s.count(te, "wood") == 10 and s.count(te, "titanium") == 5, "day 2 unlocks the second tower (10 wood + 5 titanium)")
+	s.action(1, "tower", 0)
+	s.tick_tower_construction(s.players[1], 6.1)
+	self.check(s.towers[2] == null and s.count(te, "wood") == 10, "day 2 caps the team at 2 towers")
+	s.k = 3
 	s.action(1, "tower", 0)
 	s.tick_tower_construction(s.players[1], 6.1)
 	self.check(s.towers[2] == null and s.count(te, "wood") == 10, "towers do not stack on one spot")
@@ -409,7 +642,7 @@ func check_mechanics() -> void:
 	te.pos = s.free_tower_spot(1) + Vector2(0, 3 * 32)
 	s.action(1, "tower", 0)
 	s.tick_tower_construction(s.players[1], 6.1)
-	self.check(s.towers[2] != null and s.count(te, "wood") == 20, "the team has at most %d towers" % [GameSim.MAX_TOWERS])
+	self.check(s.towers[2] != null and s.count(te, "wood") == 20, "day 3 unlocks the third tower and caps the team at %d towers" % [GameSim.MAX_TOWERS])
 	s.towers[1] = null
 	var tg = s.spawn(GameSim.GRUNT, 0, 0.0)
 	tg.pos = tw.pos + Vector2(0, 4 * 32)
@@ -446,12 +679,13 @@ func check_mechanics() -> void:
 	self.check(g2.state == 5 and tw.hp < 300.0 and s.doors[0] == GameSim.DOOR_HP, "at night an enemy entering the light attacks the tower before its door")
 	g2.cd = 99.0
 	te.pos = tw.pos + Vector2(0, 32)
-	s.set_count(te, "wood", 5)
-	te.inter = true
+	s.set_count(te, "repair_kit", 2)
 	var thp: float = float(tw.hp)
 	# a hit blocks repair for 2 s (FML-08)
-	self.run(s, 3.0)
-	self.check(tw.hp > thp, "the Engineer repairs a tower like a door")
+	self.run(s, 2.2)
+	te.inter = true
+	self.run(s, 3.2)
+	self.check(tw.hp > thp and s.count(te, "repair_kit") == 1, "the Engineer repairs a tower with a repair kit")
 	te.inter = false
 	g2.cd = 0.0
 	tw.hp = 5.0
@@ -463,8 +697,10 @@ func check_mechanics() -> void:
 	self.run(s, 1.0)
 	self.check(tw.hp == 0.0, "a destroyed tower cannot be repaired while an enemy is in its light")
 	s.enemies.clear()
-	s.set_count(te, "wood", 20)
-	self.run(s, 10.0)
+	s.set_count(te, "repair_kit", 2)
+	tw.pause = 0.0
+	te.inter = true
+	self.run(s, 3.5)
 	self.check(absf(tw.hp - 90.0) < 0.01, "a destroyed tower is repaired only to 30%% (%.1f)" % [tw.hp])
 	te.inter = false
 	var g3 = s.spawn(GameSim.SPITTER, 0, 0.0)
@@ -479,37 +715,7 @@ func check_mechanics() -> void:
 	self.run(s, 1.1, "dusk")
 	self.check(s.phase == "dusk", "the vote skips the day once 180 s have passed")
 	self.check(absf(s.t - 15.0) < 0.05, "dusk warning lasts 15 s (BAL-05)")
-	var d0: int = int(s.active[0])
-	var ft = s.towers[0]
-	self.check(ft != null and ft.pos.distance_to(GameSim.pad_pos(d0)) < 12 * 32 and ft.pos.distance_to(GameSim.pad_pos(d0)) > GameSim.PAD_R + GameSim.TOWER_R * 32 and not s.free_tower, "an unplaced free tower appears beside night 1's landing pad at dusk, not on it")
-
-func check_day_vote_feedback() -> void:
-	var s := GameSim.new()
-	s.add_player(1, "Eng", 2)
-	s.add_player(2, "Scout", 0)
-	s.add_player(3, "Healer", 1)
-	s.action(1, "start", 0)
-	var snap: Dictionary = s.snapshot()
-	self.check(snap.ps.size() == 3 and snap.need == 2 and snap.voters.is_empty(), "three humans need two votes and start with an empty voter list")
-	s.action(1, "vote", 0)
-	snap = s.snapshot()
-	self.check(snap.votes == 1 and snap.voters == [1], "one vote appears in both the aggregate and the voter list")
-	s.action(1, "vote", 0)
-	snap = s.snapshot()
-	self.check(snap.votes == 0 and snap.voters.is_empty(), "pressing vote again withdraws it")
-	s.action(1, "vote", 0)
-	s.action(2, "vote", 0)
-	s.t = GameSim.DAY_MAX - GameSim.DAY_MIN + 0.05
-	s.tick(0.025)
-	self.check(s.phase == "day" and s.snapshot().voters == [1, 2], "two early votes wait for the configured day minimum")
-	s.tick(0.05)
-	self.check(s.phase == "dusk", "two votes skip the rest of the day after the minimum")
-	s.dawn()
-	self.check(s.snapshot().voters.is_empty(), "dawn clears the voter list")
-	s.action(1, "vote", 0)
-	s.action(2, "vote", 0)
-	s.mark_vacant(2)
-	self.check(GameSim.snapshot_for(s.snapshot(), 3).voters == [1], "a vacant player is removed from the shared voter list")
+	self.check(s.towers.all(func(tw): return tw == null), "dusk never builds a tower automatically")
 
 # ---- tests/ai/SimCheck.Bosses.cs
 # Owner: Vu Duc Viet Anh. Boss archetype and threat checks (AGT-05..11, table 4.2, FML-05, FML-09).
@@ -529,7 +735,7 @@ func boss_match(kind: int) -> Variant:
 	s.spawn_boss()
 	var b = s.boss()
 	b.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * 12 * 32
-	b.slam_cd = 99.0
+	b.special_cd = 99.0
 	for p in s.players.values():
 		p.pos = Vector2(0, -15 * 32)
 	return s
@@ -564,52 +770,42 @@ func check_bosses() -> void:
 		s.enemies.clear()
 		s.spawn_boss()
 		hp.append(roundi(s.boss().maxhp))
-	self.check(hp == [3900, 4680, 3510, 3120, 4290, 3120, 2730], "boss HP per archetype at n = 4 matches table 4.2: " + Cs.s(hp))
-	# Juggernaut: line telegraph, dash, 35 damage and knockback, then a slam and a 2 s recovery
+	self.check(hp == [4500, 4860, 4140, 3780, 4500, 3780, 4140], "boss HP per archetype at n = 4 matches calibrated FML-02 table: " + Cs.s(hp))
+	# Juggernaut: line telegraph, dash, 35 damage and knockback, then pursuit during the shared interval
 	s = self.boss_match(GameSim.JUGGERNAUT)
 	var b = s.boss()
 	var v = s.players[2]
 	v.pos = b.pos + Vector2(0, 6 * 32)
 	b.sig_cd = 0.0
+	b.special_cd = 0.0
+	b.next_skill = "charge"
 	self.run(s, 0.1)
 	self.check(s.tele.any(func(tl): return tl.kind == "line") and b.act == "charge_wind", "Juggernaut shows a line telegraph before its charge")
 	self.check(v.hp == v.maxhp, "nothing is hit during the 1.0 s telegraph")
 	self.run(s, 2.0)
 	self.check(v.hp <= v.maxhp - 35, "the charge hits the player on the line for 35 (hp %d)" % [v.hp])
 	self.run(s, 1.5)
-	self.check(b.act == "recover", "after the dash it slams and then recovers for 2 s")
-	# Broodmother: 2 Grunts per summon, at most 4, gone with the boss, no drops
-	s = self.boss_match(GameSim.BROODMOTHER)
+	self.check(b.act != "recover", "after the dash it resumes hunting during the shared special interval")
+	# Chainwarden replaces the summoner with a hook and frontal stunning sweep.
+	s = self.boss_match(GameSim.CHAINWARDEN)
 	b = s.boss()
-	self.check(absf(b.spd - 0.75 * 2.16 * 32) < 0.01, "Broodmother moves at 0.75 x Grunt speed")
+	self.check(absf(b.spd - 0.75 * 2.16 * 32) < 0.01, "Chainwarden retains its slower movement speed")
 	b.spd = 0.0
-	b.sig_cd = 0.0
-	self.run(s, 1.1)
-	var summons = func(): return s.enemies.filter(func(e): return e.get("summon", false)).size()
-	self.check(summons.call() == 2, "Broodmother summons 2 Grunts after a 1.0 s glow")
-	b.sig_cd = 0.0
-	self.run(s, 1.1)
-	b.sig_cd = 0.0
-	self.run(s, 1.1)
-	self.check(summons.call() == 4, "never more than 4 summons alive")
-	var killer = s.players[1]
-	killer.pos = b.pos + Vector2(40, 0)
-	killer.aim = PI
-	b.hp = 1.0
-	s.hit(b, 10, killer)
-	s.drops.clear()
-	s.phase = "day"
-	s.tick_enemies(0.016)
-	self.check(summons.call() == 0 and s.drops.is_empty(), "summons vanish with the Broodmother and drop nothing")
-	# Bio-Cannon: a ring of 8 projectiles
+	b.special_cd = 0.0
+	s.players[2].pos = b.pos + Vector2(0, 3 * 32)
+	self.run(s, 0.1)
+	self.check(b.act in ["chain_fly", "chain_pull"], "Chainwarden opens with an immediate hook throw")
+	self.run(s, 1.5)
+	self.check(not s.enemies.any(func(e): return e.get("summon", false)), "Chainwarden never summons Grunts")
+	# Bio-Cannon: a ring of 16 acid orbs
 	s = self.boss_match(GameSim.BIO_CANNON)
 	b = s.boss()
 	s.players[2].pos = b.pos + Vector2(0, 6 * 32)
 	b.sig_cd = 0.0
-	self.run(s, 0.9)
-	self.check(s.proj.size() == 0, "Bio-Cannon respects the full one-second wind-up")
-	self.run(s, 0.25)  # allow two 20Hz decision steps around the one-second boundary
-	self.check(s.proj.size() == 8, "Bio-Cannon fires a ring of 8 projectiles (%d)" % [s.proj.size()])
+	self.run(s, 0.45)
+	self.check(s.proj.size() == 0, "Bio-Cannon respects its shortened wind-up")
+	self.run(s, 0.15)  # allow two 20Hz decision steps around the 0.5-second boundary
+	self.check(s.proj.size() == 16, "Bio-Cannon fires a ring of 16 projectiles (%d)" % [s.proj.size()])
 	# Burrower: cannot be hit underground, surfaces next to its target
 	s = self.boss_match(GameSim.BURROWER)
 	b = s.boss()
@@ -621,16 +817,15 @@ func check_bosses() -> void:
 	s.hit(b, 50, v)
 	self.check(b.act == "burrow" and b.hp == hp0, "a burrowed Burrower cannot be hit")
 	self.run(s, 4.0)
-	self.check(v.hp <= v.maxhp - 35 and b.pos.distance_to(v.pos) >= 1.4 * 32, "it surfaces at least 1.5 tiles away and hits a player who stays")
-	# Gatebreaker: one 120-point door blow after a 1.0 s wind-up
-	s = self.boss_match(GameSim.GATEBREAKER)
+	self.check(v.hp <= v.maxhp - 10 and b.pos.distance_to(v.pos) >= 1.4 * 32, "it surfaces at least 1.5 tiles away and hits a player who stays for 10 damage")
+	# Earthshaker (NOX-05): replaces old 120-dmg door blow with Shockwave Fissure and Tremor Ring
+	s = self.boss_match(GameSim.EARTHSHAKER)
 	b = s.boss()
 	b.pos = GameSim.DOOR_POS[0] + GameSim.DOOR_DIR[0] * (b.r + 6)
 	b.cd = 0.0
-	self.run(s, 0.5)
-	self.check(s.doors[0] == GameSim.DOOR_HP, "the door blow waits for its wind-up")
-	self.run(s, 0.7)
-	self.check(absf(s.doors[0] - (GameSim.DOOR_HP - 120.0)) < 0.01, "Gatebreaker deals 120 door damage in one blow (%.1f)" % [s.doors[0]])
+	b.sig_cd = INF
+	self.run(s, 0.2)
+	self.check(absf(s.doors[0] - (GameSim.DOOR_HP - 30.0)) < 0.01, "Earthshaker deals normal 30 door damage without the removed 120-point door blow (%.1f)" % [s.doors[0]])
 	# Phantom: cloaks, a hit reveals it
 	s = self.boss_match(GameSim.PHANTOM)
 	b = s.boss()
@@ -642,8 +837,8 @@ func check_bosses() -> void:
 	self.check(b.act == "cloak" and en[7] == "cloak", "Phantom turns invisible")
 	s.hit(b, 10, v)
 	self.check(b.act == "" and s.boss_look(b) == "shown", "a hit reveals the Phantom")
-	# Ironhide: 30% damage from the front, full from behind or while staggered
-	s = self.boss_match(GameSim.IRONHIDE)
+	# Voltspire (NOX-07): replaces old front-armour passive with active lightning/beam skills
+	s = self.boss_match(GameSim.VOLTSPIRE)
 	b = s.boss()
 	b.face = 0.0
 	v = s.players[2]
@@ -655,12 +850,7 @@ func check_bosses() -> void:
 	hp0 = float(b.hp)
 	s.hit(b, 100, v)
 	var back: float = hp0 - float(b.hp)
-	self.check(absf(front - 30) < 0.01 and absf(back - 100) < 0.01, "Ironhide takes 30%% from the front, full from behind (%.0f / %.0f)" % [front, back])
-	s.boss_act(b, "stagger", 3.0)
-	v.pos = b.pos + Vector2(40, 0)
-	hp0 = float(b.hp)
-	s.hit(b, 100, v)
-	self.check(absf(hp0 - float(b.hp) - 100) < 0.01, "a staggered Ironhide takes full damage from the front")
+	self.check(absf(front - 100) < 0.01 and absf(back - 100) < 0.01, "Voltspire takes full damage from both front and back (%.0f / %.0f)" % [front, back])
 	# FML-09: threat counts the last 5 s only; switching needs 20% more than the current target
 	s = self.new_match()
 	s.nodes.clear()
@@ -707,11 +897,11 @@ func check_bots() -> void:
 	s.next_wave = INF
 	self.run(s, 8)
 	var dn: int = int(s.active[0])
-	var at_post = s.players.values().filter(func(p): return p.bot and not GameSim.inside_base(p.pos) and p.pos.distance_to(GameSim.DOOR_POS[dn]) < 6 * 32)
+	var at_post = s.players.values().filter(func(p): return p.bot and not SimWorld.inside_base(p.pos) and p.pos.distance_to(GameSim.DOOR_POS[dn]) < 6 * 32)
 	self.check(at_post.any(func(p): return p.role == 1), "at night the Healer bot holds the attacked door")
 	# Both bots defend at night; objectives are collected only during the day.
 	self.run(s, 40)
-	at_post = s.players.values().filter(func(p): return p.bot and not GameSim.inside_base(p.pos) and p.pos.distance_to(GameSim.DOOR_POS[dn]) < 6 * 32)
+	at_post = s.players.values().filter(func(p): return p.bot and not SimWorld.inside_base(p.pos) and p.pos.distance_to(GameSim.DOOR_POS[dn]) < 6 * 32)
 	self.check(at_post.size() == 2, "both bots return to guard the door without a night fetch quest")
 	var hb = s.players.values().filter(func(p): return p.bot and p.role == 1)[0]
 	var sb = s.players.values().filter(func(p): return p.bot and p.role == 0)[0]
@@ -723,15 +913,15 @@ func check_bots() -> void:
 	self.check(gb.hp < ghp or not s.enemies.has(gb), "a bot fights an enemy near its post")
 	s.enemies.clear()
 	var me = s.players[1]
-	# Isolate this ability from flask charges spent during the denser daytime encounters.
-	hb.flasks = 3
+	# Healing now requires a carried consumable, including for bots.
+	s.set_count(hb, "healing_flask", 1)
 	hb.bot_cd = 0.0
 	hb.hp = hb.maxhp
 	sb.hp = sb.maxhp
 	me.pos = hb.pos + Vector2(32, 0)
 	me.hp = 20.0
 	self.run(s, 1.5)
-	self.check(me.hp >= 60.0 and hb.flasks < 3, "the Healer bot throws a flask at a hurt teammate")
+	self.check(me.hp >= 28.0 and s.count(hb, "healing_flask") == 0, "the Healer bot consumes a crafted flask to heal a hurt teammate over time")
 	me.state = 1
 	me.bleed = 60.0
 	me.pos = hb.pos + GameSim.DOOR_DIR[dn] * 5 * 32
@@ -739,60 +929,6 @@ func check_bots() -> void:
 	self.check(me.state == 0, "a bot walks over and revives a downed teammate")
 	s.remove_player(1)
 	self.check(s.players.is_empty() and s.phase == "lobby", "when the last person leaves the bots go too")
-
-# ---- tests/gameplay/SimCheck.Healing.cs
-# A cast spends a charge only when it raises the resolved target's HP, and the
-# existing range and aim rules pick that target.
-func check_healing() -> void:
-	var s = GameSim.new()
-	s.add_player(1, "Eng", 2)
-	s.add_player(2, "Healer", 1)
-	s.add_player(3, "Scout", 0)
-	s.action(1, "start", 0)
-	var he = s.players[2]
-	var sc = s.players[3]
-	var eng = s.players[1]
-	# every player spawns at the origin: keep the other two out of the 3-tile reach until a check needs them
-	eng.pos = Vector2(10 * GameSim.T, 0)
-	sc.pos = Vector2(-10 * GameSim.T, 0)
-	he.flasks = 3
-	he.hp = 20.0
-	s.flask(he, he.pos)
-	self.check(is_equal_approx(he.hp, 60.0) and he.flasks == 2, "an injured self-cast heals 40 and spends one charge")
-	sc.hp = 10.0
-	sc.pos = he.pos + Vector2(32, 0)
-	s.flask(he, sc.pos)
-	self.check(is_equal_approx(sc.hp, 50.0) and he.flasks == 1 and is_equal_approx(he.hp, 60.0), "an aimed ally heal reaches the ally and leaves the caster alone")
-	sc.hp = sc.maxhp
-	var before: int = int(he.flasks)
-	s.flask(he, sc.pos)
-	self.check(is_equal_approx(sc.hp, sc.maxhp) and he.flasks == before and he.note == "At full health", "a full-health aimed ally leaves the charge and reports it")
-	he.hp = 30.0
-	s.flask(he, sc.pos)
-	self.check(is_equal_approx(he.hp, 30.0) and he.flasks == before, "an aimed ally at full HP keeps the charge even when the caster is hurt")
-	sc.hp = sc.maxhp - 12.0
-	s.flask(he, sc.pos)
-	self.check(is_equal_approx(sc.hp, sc.maxhp) and he.flasks == before - 1, "the heal caps at the target's maximum and still spends one charge")
-	# an ally outside the 3-tile reach is ignored, so the full-health caster spends nothing
-	eng.hp = 5.0
-	he.hp = he.maxhp
-	he.flasks = 3
-	s.flask(he, eng.pos)
-	self.check(is_equal_approx(eng.hp, 5.0) and is_equal_approx(he.hp, he.maxhp) and he.flasks == 3, "an out-of-range aim never heals a distant ally and a full caster spends nothing")
-	he.flasks = 0
-	he.hp = 10.0
-	s.flask(he, he.pos)
-	self.check(is_equal_approx(he.hp, 10.0) and he.flasks == 0, "an empty Healer casts nothing")
-	he.flasks = 3
-	he.state = 1
-	he.hp = 0.0
-	s.flask(he, he.pos)
-	self.check(is_equal_approx(he.hp, 0.0) and he.flasks == 3, "a downed Healer casts nothing")
-	he.state = 0
-	eng.flasks = 3
-	eng.hp = 20.0
-	s.flask(eng, eng.pos)
-	self.check(is_equal_approx(eng.hp, 20.0) and eng.flasks == 3, "a non-Healer role casts no flask")
 
 # ---- tests/gameplay/SimCheck.Items.cs
 # Owner: Pham Minh Hieu. Inventory, crafting time, bow, walls and result screen checks, run by tests/SimCheck.tscn.
@@ -808,10 +944,10 @@ func check_items() -> void:
 	var sc = s.players[2]
 	var he = s.players[3]
 	self.check(eng.inv.size() == 8 and eng.inv[0][0] == "hammer" and eng.inv.filter(func(x): return x != null).size() == 1, "Engineer starts with only the hammer in 8 slots")
-	self.check(sc.inv[0][0] == "starter_bow" and he.inv.all(func(x): return x == null) and he.flasks == 3, "Scout starts with a starter bow; the Healer with empty hands and 3 flasks")
-	self.check(he.weapon == "fists" and GameSim.WEAPON_STATS["fists"][0] == 15.0, "an empty hand fights bare-handed with the basic weapon's numbers (BAL-08)")
+	self.check(sc.inv[0][0] == "starter_bow" and he.inv[0] == ["healing_flask", 5] and he.inv.filter(func(x): return x != null).size() == 1 and not he.has("flasks"), "Scout starts with a starter bow; Healer starts with 5 healing flasks in slot 1 and no legacy free charges")
+	self.check(he.weapon == "fists" and GameSim.WEAPON_STATS["fists"][0] == 11.0, "holding a non-weapon item fights bare-handed with the calibrated basic weapon numbers (BAL-08)")
 	s.set_count(eng, "wood", 45)
-	self.check(s.count(eng, "wood") == 45 and eng.inv[2][1] == 20 and s.room(eng, "wood") == 15 + 4 * 20, "stacks hold 20 units")
+	self.check(s.count(eng, "wood") == 45 and eng.inv[4][1] == 20 and eng.inv[5][1] == 20 and eng.inv[1] == null and s.room(eng, "wood") == 15 + 4 * 20, "stacks hold 20 units and raw resources fill inner bag before hotbar")
 	s.set_count(eng, "stone", 200)
 	self.check(s.count(eng, "stone") == 80 and s.room(eng, "herb") == 0, "a full inventory takes no more")
 	var herb = s.nodes.filter(func(n): return n.type == 2)[0]
@@ -826,13 +962,13 @@ func check_items() -> void:
 	eng.pos = GameSim.STORAGE_POS + Vector2(0, 24)
 	var wood_slot: int = eng.inv.map(func(x): return x[0] if x != null else "").find("wood")
 	s.action(1, "move_item", ["inv", wood_slot, "sto", 0])
-	self.check(s.count(eng, "wood") == 0 and GameSim.count_in(s.storage, "wood") == 20, "wood moved into base storage at the chest")
+	self.check(s.count(eng, "wood") == 0 and SimInventory.count_in(s.storage, "wood") == 20, "wood moved into base storage at the chest")
 	eng.pos = Vector2(0, 15 * 32)
 	s.action(1, "move_item", ["sto", 0, "inv", 5])
-	self.check(GameSim.count_in(s.storage, "wood") == 20, "storage cannot be reached from outside the base")
+	self.check(SimInventory.count_in(s.storage, "wood") == 20, "storage cannot be reached from outside the base")
 	eng.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
 	s.action(1, "move_item", ["sto", 0, "inv", 5])
-	self.check(GameSim.count_in(s.storage, "wood") == 20, "nor from elsewhere in the base (the workbench is not the chest)")
+	self.check(SimInventory.count_in(s.storage, "wood") == 20, "nor from elsewhere in the base (the workbench is not the chest)")
 	eng.pos = GameSim.STORAGE_POS + Vector2(0, 24)
 	s.action(1, "move_item", ["sto", 0, "inv", 5])
 	self.check(s.count(eng, "wood") == 20 and eng.inv[5][0] == "wood", "and taken back into a chosen slot")
@@ -840,27 +976,29 @@ func check_items() -> void:
 	self.check(eng.inv[0][0] == "wood" and eng.inv[5][0] == "hammer", "dragging onto a hotbar slot swaps the items")
 	s.action(1, "select", 1)
 	self.check(eng.sel == 1, "1-4 select the hotbar slot")
-	# G gives the selected stack to a teammate in reach, otherwise drops it
+	# Drag-out drops the stack; no direct give via G; teammates press G to pick up dropped items
 	s.action(1, "select", 0)
 	sc.pos = eng.pos + Vector2(32, 0)
 	he.pos = Vector2(0, -15 * 32)
-	s.action(1, "give", 0)
-	self.check(s.count(eng, "wood") == 0 and s.count(sc, "wood") == 20, "G gives the selected stack to the nearest teammate")
+	s.action(1, "drop_slot", 0)
+	self.check(s.count(eng, "wood") == 0 and s.count(sc, "wood") == 0 and s.drops.any(func(d): return d.item == "wood" and d.player), "dropping slot 0 drops wood on ground instead of directly giving it")
+	s.action(2, "pickup", 0)
+	self.check(s.count(sc, "wood") == 20, "teammate presses G to pick up dropped wood")
 	sc.pos = Vector2(0, -15 * 32)
 	eng.pos = Vector2(0, 15 * 32)
 	s.set_count(eng, "herb", 3)
 	var herb_slot: int = eng.inv.map(func(x): return x[0] if x != null else "").find("herb")
-	s.action(1, "move_item", ["inv", herb_slot, "inv", 3])
-	s.action(1, "select", 3)
-	s.action(1, "give", 0)
-	self.check(s.count(eng, "herb") == 0 and s.drops.any(func(d): return d.item == "herb" and d.player), "with nobody in reach G drops the stack")
+	s.action(1, "drop_slot", herb_slot)
+	self.check(s.count(eng, "herb") == 0 and s.drops.any(func(d): return d.item == "herb" and d.player), "dragging an inner-bag slot out drops the stack")
 	self.run(s, 40.0)
 	self.check(s.drops.size() == 1, "items dropped by players do not vanish")
 	eng.inter = true
 	self.run(s, 0.1)
 	eng.inter = false
-	self.check(s.count(eng, "herb") == 3 and s.drops.is_empty(), "E picks a dropped item back up")
-	s.set_count(eng, "wood", 1)
+	self.check(s.count(eng, "herb") == 0 and s.drops.size() == 1, "E no longer picks up dropped items")
+	s.action(1, "pickup", 0)
+	self.check(s.count(eng, "herb") == 3 and s.drops.is_empty(), "G picks a dropped item back up")
+	s.set_count(eng, "wood", 2)
 	# Crafting is a 3 s channel at the workbench; leaving cancels it (BAL-19)
 	eng.pos = GameSim.STORAGE_POS + Vector2(0, 24)
 	s.set_count(eng, "herb", 2)
@@ -870,22 +1008,22 @@ func check_items() -> void:
 	self.run(s, 1.0)
 	eng.pos = Vector2(0, 15 * 32)
 	self.run(s, 2.5)
-	self.check(s.count(eng, "arrow") == 0 and s.count(eng, "wood") == 1 and eng.craft_idx == -1, "leaving the workbench cancels a craft and keeps the materials")
-	# Bow and arrows (MEC-03, BAL-10, BAL-42)
-	s.unlock = 1
+	self.check(s.count(eng, "arrow") == 0 and s.count(eng, "wood") == 2 and eng.craft_idx == -1, "leaving the workbench cancels a craft and keeps the materials")
+	# Bow and arrows (MEC-03, BAL-10, BAL-42): craftable on Day 1 with wood + stone (no titanium)
+	s.unlock = 0
 	eng.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
-	s.set_count(eng, "wood", 8)
-	s.set_count(eng, "titanium", 2)
+	s.set_count(eng, "wood", 22)
+	s.set_count(eng, "stone", 12)
 	s.action(1, "craft", 2)
 	self.run(s, 3.1)
-	self.check(s.count(eng, "bow") == 1 and s.count(eng, "arrow") == 0 and s.count(eng, "wood") == 2, "Bow alone costs 6 wood + 2 titanium")
+	self.check(s.count(eng, "bow") == 1 and s.count(eng, "arrow") == 0 and s.count(eng, "wood") == 4 and s.count(eng, "stone") == 0, "Bow alone costs 18 wood + 12 stone on day 1 (no titanium)")
 	s.action(1, "craft", 0)
 	self.run(s, 3.1)
-	self.check(s.count(eng, "arrow") == 5 and s.count(eng, "wood") == 1, "5 arrows cost 1 wood separately")
+	self.check(s.count(eng, "arrow") == 5 and s.count(eng, "wood") == 2, "5 arrows cost 2 wood separately")
 	s.action(1, "craft", 0)
 	self.run(s, 3.1)
-	var the_bow = eng.inv.filter(func(x): return GameSim.is_bow(x))[0]
-	self.check(GameSim.loaded(the_bow) == 10 and not eng.inv.any(func(x): return x != null and x[0] == "arrow"), "the bow holds its arrows: all 10 loaded, no slot spent on arrows")
+	var the_bow = eng.inv.filter(func(x): return SimInventory.is_bow(x))[0]
+	self.check(SimInventory.loaded(the_bow) == 10 and not eng.inv.any(func(x): return x != null and x[0] == "arrow"), "the bow holds its arrows: all 10 loaded, no slot spent on arrows")
 	s.nodes.clear()
 	s.world.rebuild(s.nodes, s.towers)
 	eng.pos = Vector2(0, 15 * 32)
@@ -893,7 +1031,7 @@ func check_items() -> void:
 	s.action(1, "move_item", ["inv", bow_slot, "inv", 2])
 	s.action(1, "select", 2)
 	var target = s.spawn(GameSim.GRUNT, 0, 0.0)
-	target.pos = eng.pos + Vector2(7.5 * 32, 0)
+	target.pos = eng.pos + Vector2(8.0 * 32, 0)
 	target.spd = 0.0
 	target.state = 4
 	target.home = target.pos
@@ -904,35 +1042,55 @@ func check_items() -> void:
 	self.run(s, 0.05)
 	eng.atk = false
 	self.run(s, 1.0)
-	self.check(target.hp == 88.0 and s.count(eng, "arrow") == 9, "an arrow hits an enemy 7.5 tiles away for 12 and uses one arrow (hp %.1f)" % [target.hp])
-	target.pos = eng.pos + Vector2(9 * 32, 0)
+	self.check(target.hp == 76.0 and s.count(eng, "arrow") == 9, "an arrow hits an enemy 8 tiles away for 24 and uses one arrow (hp %.1f)" % [target.hp])
+	target.pos = eng.pos + Vector2(9.5 * 32, 0)
 	target.home = target.pos
 	target.wander = target.pos
 	eng.atk = true
 	self.run(s, 0.05)
 	eng.atk = false
 	self.run(s, 1.0)
-	self.check(target.hp == 88.0, "an arrow stops at its 8-tile range")
+	self.check(target.hp == 76.0, "an arrow stops at its 8.5-tile range")
 	s.set_count(eng, "arrow", 0)
 	eng.atk = true
 	self.run(s, 1.0)
 	eng.atk = false
 	self.check(s.arrows.is_empty(), "the crafted bow cannot fire without arrows")
-	# loose arrows dragged onto the bow load into it, up to 30; the rest stays in its slot
+	# loose arrows dragged onto the bow load unlimited arrows without a 30 cap
 	var q1: int = eng.inv.find(null)
 	eng.inv[q1] = ["arrow", 20]
 	var q2: int = eng.inv.find(null)
 	eng.inv[q2] = ["arrow", 20]
 	s.action(1, "move_item", ["inv", q1, "inv", 2])
 	s.action(1, "move_item", ["inv", q2, "inv", 2])
-	self.check(GameSim.loaded(eng.inv[2]) == 30 and eng.inv[q1] == null and int(eng.inv[q2][1]) == 10, "arrows dragged onto the bow load it up to 30, the rest stays in its slot")
-	# a dropped bow drops its arrows beside it; picked up again they go back in
-	s.action(1, "give", null)
-	self.check(s.count(eng, "bow") == 0 and s.count(eng, "arrow") == 10 and s.drops.any(func(d): return d.item == "arrow" and d.n == 30), "dropping the bow drops its 30 arrows with it")
-	s.pick_up(eng)
-	s.pick_up(eng)
-	var again = eng.inv.filter(func(x): return GameSim.is_bow(x))[0]
-	self.check(again != null and GameSim.loaded(again) == 30 and s.count(eng, "arrow") == 40, "picked up again, the bow is refilled from the bag first and the rest stays loose")
+	self.check(SimInventory.loaded(eng.inv[2]) == 40 and eng.inv[q1] == null and eng.inv[q2] == null, "arrows dragged onto the bow load unlimited normal arrows (40)")
+	# explosive arrows dragged onto the bow load unlimited alongside normal arrows and drop with the bow
+	var qe: int = eng.inv.find(null)
+	eng.inv[qe] = ["explosive_arrow", 12]
+	s.action(1, "move_item", ["inv", qe, "inv", 2])
+	eng.inv[qe] = ["explosive_arrow", 6]
+	s.action(1, "move_item", ["inv", qe, "inv", 2])
+	self.check(SimInventory.loaded_explosive(eng.inv[2]) == 18 and SimInventory.loaded(eng.inv[2]) == 40 and eng.inv[qe] == null, "explosive arrows dragged onto the bow load unlimited (18) without clearing normal arrows")
+	# partial drop quantity works on stackable items (e.g. 10 of 20 wood), while bow always drops whole with all arrows
+	var qw: int = eng.inv.find(null)
+	eng.inv[qw] = ["wood", 20]
+	s.drops.clear()
+	s.action(1, "drop_slot", [qw, 10])
+	self.check(eng.inv[qw] == ["wood", 10] and s.drops.any(func(d): return d.item == "wood" and int(d.n) == 10 and d.player), "dropping a partial quantity (10 of 20 wood) leaves 10 in bag and drops 10 on ground")
+	eng.inv[qw] = null
+	s.drops.clear()
+	# a dropped bow drops its normal and explosive arrows at clearly separated spots; G picks them back up
+	s.action(1, "drop_slot", [2, 1])
+	var bow_d = s.drops.filter(func(d): return d.item == "bow")
+	var arr_d = s.drops.filter(func(d): return d.item == "arrow" and d.n == 40)
+	var exp_d = s.drops.filter(func(d): return d.item == "explosive_arrow" and d.n == 18)
+	var separated: bool = bow_d.size() == 1 and arr_d.size() == 1 and exp_d.size() == 1 and Vector2(bow_d[0].pos).distance_to(Vector2(arr_d[0].pos)) >= 28.0 and Vector2(bow_d[0].pos).distance_to(Vector2(exp_d[0].pos)) >= 28.0 and Vector2(arr_d[0].pos).distance_to(Vector2(exp_d[0].pos)) >= 28.0
+	self.check(s.count(eng, "bow") == 0 and s.count(eng, "arrow") == 0 and separated, "dropping the bow separates bow, 40 normal arrows and 18 explosive arrows clearly on the ground")
+	s.action(1, "pickup", 0)
+	s.action(1, "pickup", 0)
+	s.action(1, "pickup", 0)
+	var again = eng.inv.filter(func(x): return SimInventory.is_bow(x))[0]
+	self.check(again != null and SimInventory.loaded(again) == 40 and s.count(eng, "arrow") == 40 and s.count(eng, "explosive_arrow") == 18, "picked up again with G, the bow refills all 40 normal arrows while explosive arrows stay ready to load")
 	s.set_count(eng, "arrow", 0)
 	sc.pos = target.pos - Vector2(7.5 * 32, 0)
 	s.action(2, "select", 0)
@@ -941,39 +1099,13 @@ func check_items() -> void:
 	self.run(s, 0.05)
 	sc.atk = false
 	self.run(s, 1.0)
-	self.check(target.hp == 76.0, "the Scout's starter bow needs no arrows and hits like the crafted bow (12 damage, 8 tiles; hp %.1f)" % [target.hp])
-	# Walls (MEC-11, BAL-27)
-	s.enemies.clear()
-	var door: Vector2 = Vector2(GameSim.DOOR_POS[0])
-	var dir: Vector2 = Vector2(GameSim.DOOR_DIR[0])
-	eng.pos = door + dir * 4 * 32
+	self.check(target.hp == 64.0, "the Scout's starter bow needs no arrows and hits for 12 damage across 8 tiles (hp %.1f)" % [target.hp])
+	# Wall construction was removed; malformed / old requests cannot spend resources.
 	s.set_count(eng, "wood", 10)
-	s.action(1, "build", ["wood", door + dir * 2 * 32, true])
-	self.check(s.built_walls.size() == 0 and s.count(eng, "wood") == 10, "no wall within 3 tiles of a door")
-	var spot: Vector2 = GameSim.snap_to_tile(door + dir * 6 * 32)
-	s.action(1, "build", ["wood", spot, true])
-	self.check(s.built_walls.size() == 1 and s.built_walls[0].hp == 200.0 and s.count(eng, "wood") == 5, "a wood wall costs 5 wood and has 200 HP")
 	s.set_count(eng, "stone", 5)
-	s.action(1, "build", ["stone", spot + Vector2(0, 4 * 32), true])
-	self.check(s.built_walls.size() == 2, "stone walls unlock after night 1")
-	s.action(2, "build", ["wood", spot + Vector2(0, -5 * 32), true])
-	self.check(s.built_walls.size() == 2, "only the Engineer builds")
-	s.world.rebuild(s.nodes, s.towers, s.built_walls)
-	self.check(s.world.resolve(spot, 10.0) != spot, "a wall blocks movement")
-	var wg = s.spawn(GameSim.GRUNT, 0, 0.0)
-	wg.pos = spot + dir * 32
-	# barely moving, so it stays pressed against the wall instead of walking around it
-	wg.spd = 0.001
-	s.phase = "night"
-	s.next_wave = INF
-	eng.pos = Vector2(0, -30 * 32)
-	sc.pos = Vector2(0, -30 * 32)
-	he.pos = Vector2(0, -30 * 32)
-	self.run(s, 3.5)
-	self.check(s.built_walls[0].hp < 200.0, "an enemy stuck at a wall attacks it")
-	s.built_walls[0].hp = 5.0
-	self.run(s, 2.5)
-	self.check(s.built_walls.size() == 1, "a wall at 0 HP is destroyed")
+	for kind in ["wood", "stone"]:
+		s.action(1, "build", [kind, eng.pos + Vector2(0, 192), true])
+	self.check(s.built_walls.is_empty() and s.count(eng, "wood") == 10 and s.count(eng, "stone") == 5, "wall construction is disabled for the Engineer")
 	# Revival kit: looted into the bag, carried to the dead teammate and used there (hold E)
 	s = self.new_match()
 	var dead = s.players[2]
@@ -982,8 +1114,8 @@ func check_items() -> void:
 	var fell: Vector2 = Vector2(dead.pos)
 	var crafter = s.players[1]
 	crafter.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
-	s.set_count(crafter, "herb", 4)
-	s.set_count(crafter, "titanium", 4)
+	s.set_count(crafter, "herb", 6)
+	s.set_count(crafter, "titanium", 6)
 	s.craft(crafter, 9)
 	self.run(s, 3.1)
 	self.check(dead.state == 2 and s.count(crafter, "revive") == 1, "a crafted Revival kit is carried and revives nobody by itself")

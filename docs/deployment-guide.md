@@ -82,14 +82,14 @@ GODOT_BIN="$(command -v godot)" npm test --prefix multiplayer-server
 python3 tests/hosted-client-integration.py
 python3 tests/match-worker-integration.py "$(command -v godot)"
 python3 tests/release-verification.py --mode clean
-godot --headless --path . -s tests/sim_check.gd
-godot --headless --path . -s tests/geometry_check.gd
+godot --headless --path . tests/SimCheck.tscn
+godot --headless --path . tests/GeometryCheck.tscn
 ```
 
 - `npm test` builds the service and runs its unit and integration tests. `GODOT_BIN` defaults to `/Applications/Godot.app/Contents/MacOS/Godot`, so set it on other systems.
 - [`hosted-client-integration.py`](../tests/hosted-client-integration.py) creates a separate local directory and tests the real client flow. `GODOT_BIN` can select the Godot executable.
 - [`release-verification.py`](../tests/release-verification.py) runs three rooms with fifteen headless client peers; `--mode lossy` adds impaired UDP, and no `--mode` runs both.
-- The last two are the rules and geometry checks from the README's [Dev](../README.md#dev) section.
+- The last two are the rules and geometry checks from the README's [Dev](../README.md#dev) section. GeometryCheck currently fails the demo1 baseline assertion “releasing interaction stops the activity animation.”
 
 ### Run the server in Docker locally
 
@@ -160,7 +160,7 @@ Optional local packaged smoke test, after building the service and importing the
 python3 tests/hosted-client-integration.py --release /absolute/output/<release-id>
 ```
 
-This uses the packaged service and worker PCK with the local Godot binary, not the bundled Linux executable.
+This uses the packaged service and worker PCK with the local Godot binary, not the bundled Linux executable. The local binary is a debug build, so `OS.is_debug_build()` is true and debug-only paths such as the `HTD_BOT_*` bot hooks stay enabled; the release export template is not tested by this command.
 
 ### 2. Provision the VM
 

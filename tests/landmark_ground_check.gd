@@ -5,6 +5,12 @@ extends Node
 func _ready() -> void:
 	# try (GDScript has no exceptions; the body runs unguarded)
 	var w = WorldGeometry.new()
+	if not check_landmark_labels(w):
+		get_tree().quit(1)
+		return
+	if "--labels-only" in OS.get_cmdline_user_args():
+		get_tree().quit()
+		return
 	check_expedition_sites(w)
 	check_compound_perimeters(w)
 	check_lookouts(w)
@@ -67,7 +73,7 @@ func _ready() -> void:
 			if not IslandMap.on_land(p) or IslandMap.in_river(p, IslandMap.RIVER_BANK + 3):
 				x += 4
 				continue
-			if WorldGeometry.soil_coverage(cave, p - w.soil_centre(cave)) != 1 or not cave_mask.can_paint(p, 3, true, false):
+			if WorldLandmarkDetails.soil_coverage(cave, p - w.soil_centre(cave)) != 1 or not cave_mask.can_paint(p, 3, true, false):
 				Cs.fail("Uncovered cave ground at %s" % [Cs.s(p)])
 				return
 			cave_cells += 1
@@ -146,7 +152,7 @@ func _ready() -> void:
 		Cs.fail("The east-to-west cave entrance or mining aisle is blocked at %s, goal %s" % [Cs.s(walker / 32), Cs.s(goal / 32)])
 		return
 	print("CAVE GROUND ALL OK: %s opaque rock cells; east-to-west access is clear" % [cave_cells])
-	if not cave.bare or WorldGeometry.soil_coverage(cave, Vector2.ZERO) != 1 or WorldGeometry.soil_coverage(cave, Vector2(0, 2 * 32)) != 1:
+	if not cave.bare or WorldLandmarkDetails.soil_coverage(cave, Vector2.ZERO) != 1 or WorldLandmarkDetails.soil_coverage(cave, Vector2(0, 2 * 32)) != 1:
 		Cs.fail("Cave mouth and forecourt must have opaque rock ground")
 		return
 	for soil in WorldGeometry.landmark_soils:
@@ -174,7 +180,6 @@ func _ready() -> void:
 	get_tree().quit()
 	# catch (Exception Error) dropped
 
-# The packaged minimap terrain must still be exactly what the current geometry paints (no runtime bake any more).
 static func check_map_texture(w) -> bool:
 	var baked: Image = IslandMapTexture.paint(w)
 	# Compare against the imported resource the packaged game draws, so a missing import is caught as well.
@@ -203,6 +208,38 @@ static func check_map_texture(w) -> bool:
 	print("MAP TEXTURE ALL OK: %s packaged pixels match a fresh bake of the current terrain" % [IslandMapTexture.SIZE * IslandMapTexture.SIZE])
 	return true
 
+static func check_landmark_labels(w: WorldGeometry) -> bool:
+	var expected = {1: Vector2.ZERO, 8: w.swamp_centre, 10: w.lm_at[10], 14: w.lm_at[14], 15: w.ponds[0].centre, 16: w.cave_centre, 18: w.garden_centre}
+	for id in [2, 3, 4]:
+		expected[id] = WorldHomeFarms.home_farm_centre(id - 2)
+	for id in [5, 7, 11]:
+		expected[id] = w.expedition_sites[id].centre
+	for id in [6, 9, 13]:
+		expected[id] = w.compounds[id].get_center()
+	for id in [12, 17]:
+		expected[id] = w.lookouts[id].centre
+	var reach: float = 8 * IslandMap.SCALE * 32
+	for location in IslandMap.landmarks:
+		var centre: Vector2 = w.landmark_centre(location.id)
+		if not centre.is_equal_approx(expected[location.id]):
+			Cs.fail("Landmark marker misses built scene centre: %s" % location.name)
+			return false
+		var here = w.near_landmark(centre, reach)
+		if (location.id == 1 and here != null) or (location.id != 1 and (here == null or here.id != location.id)):
+			Cs.fail("Wrong arrival name at the centre of %s" % location.name)
+			return false
+		print("LABEL CENTRE %02d %s: original offset %.2f tiles; scene anchor offset %.2f tiles" % [location.id, location.name, location.pos.distance_to(centre) / 32, w.lm_at[location.id].distance_to(centre) / 32])
+	for p in [w.cave_entrance, w.cave_centre - Vector2(8 * 32, 0)]:
+		var here = w.near_landmark(p, reach)
+		if here == null or here.id != 16:
+			Cs.fail("Cave entrance or deep interior shows the wrong arrival name")
+			return false
+	if w.near_landmark(Vector2(10000, 10000), reach) != null:
+		Cs.fail("A remote point incorrectly shows a landmark name")
+		return false
+	print("LANDMARK LABELS ALL OK: all 18 scene centres, arrival names, cave coverage and no distant label")
+	return true
+
 static func check_expedition_sites(w) -> void:
 	for id in [5, 7, 11]:
 		var site = w.expedition_sites[id]
@@ -218,7 +255,7 @@ static func check_expedition_sites(w) -> void:
 				if not IslandMap.on_land(p, 10) or IslandMap.in_river(p, IslandMap.RIVER_BANK + 8):
 					Cs.fail("Site %s footprint extends into water at %s" % [id, Cs.s(p / 32)])
 					return
-				if WorldGeometry.soil_coverage(soil, p - site.centre) < 0.99:
+				if WorldLandmarkDetails.soil_coverage(soil, p - site.centre) < 0.99:
 					Cs.fail("Site %s ground does not cover its complete footprint at %s" % [id, Cs.s(p / 32)])
 					return
 				x += 16
@@ -320,7 +357,7 @@ static func check_lookouts(w) -> void:
 				if (d / site.radii).length() > 1:
 					x += 8
 					continue
-				if not IslandMap.on_land(p, 12) or WorldGeometry.soil_coverage(soil, d) < 0.999:
+				if not IslandMap.on_land(p, 12) or WorldLandmarkDetails.soil_coverage(soil, d) < 0.999:
 					Cs.fail("Lookout %s has uncovered or wet ground at %s" % [id, Cs.s(p / 32)])
 					return
 				x += 8
@@ -328,7 +365,7 @@ static func check_lookouts(w) -> void:
 		for placement in w.lookout_placements.filter(func(p): return p[0] == id):
 			for side in [Vector2.ZERO, Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
 				var p: Vector2 = placement[1] + side * placement[2]
-				if not IslandMap.on_land(p, 10) or WorldGeometry.soil_coverage(soil, p - site.centre) < 0.999:
+				if not IslandMap.on_land(p, 10) or WorldLandmarkDetails.soil_coverage(soil, p - site.centre) < 0.999:
 					Cs.fail("Lookout %s fixture extends off its ground at %s" % [id, Cs.s(p / 32)])
 					return
 		for radius in [10.0, 35.0]:
@@ -358,7 +395,7 @@ static func check_lookouts(w) -> void:
 			return
 	for p in w.cape_scarp_face + w.cape_scarp_cap:
 		var soil = Cs.first_or_default(WorldGeometry.landmark_soils, func(s): return s.id == 17)
-		if not IslandMap.on_land(p, 8) or WorldGeometry.soil_coverage(soil, p - w.lm_at[17]) < 0.999:
+		if not IslandMap.on_land(p, 8) or WorldLandmarkDetails.soil_coverage(soil, p - w.lm_at[17]) < 0.999:
 			Cs.fail("The cape scarp is not covered by slate ground")
 			return
 	if len(Geometry2D.triangulate_polygon(w.cape_scarp_face)) == 0 or len(Geometry2D.triangulate_polygon(w.cape_scarp_cap)) == 0:
