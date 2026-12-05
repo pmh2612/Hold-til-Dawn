@@ -30,6 +30,8 @@ Bring each part to the separate radio table in the southeast of the outpost. Sta
 
 Defend the announced doors and reposition when the pressure shifts. If a gate falls, stop the enemies inside before they can finish the generator. As Engineer, carry a crafted Repair kit and tap **E** near a damaged door or tower from outside, or near the generator from inside. Stay in place for the three-second repair.
 
+Regular enemies wind up before a melee hit on you and before every spit, so step back to avoid the hit. Grunts come for anyone repairing, reviving or standing alone outside, while Spitters back away and aim ahead of a runner, so keep moving sideways and close the distance. Wreckers ignore players and go straight for a door or a tower, so kill them first to save the door.
+
 Stay out of the marked area when a boss telegraphs an attack. On nights 2 and 4, make sure somebody keeps dealing damage to the boss while the rest of the crew handles adds and breaches. Check the night progress bar for how much of the quota is left. Clearing a quota can end the night early.
 
 Use a bandage with **Q** when you have room to finish healing. Select a carried Healing flask and right-click the ground outside the outpost to throw it. The area heals standing, unpoisoned teammates within 1.8 tiles for five seconds, including the thrower if they stand in it. Hold **E** near a downed ally to revive them. The Healer takes 10 seconds and other roles take 20, so have someone cover the channel. To revive someone who has already died, carry a Revival kit to them and hold **E** for 3 seconds. Protect the last standing player so the team still has a chance to recover.
