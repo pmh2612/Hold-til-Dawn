@@ -13,7 +13,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 concurrency:
@@ -46,11 +46,21 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: multiplayer-server/.nvmrc
-      - name: Log in to GHCR and check tag
+      - name: Check release, git, and image tags
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
+          for endpoint in "releases/tags/$RELEASE_ID" "git/ref/tags/$RELEASE_ID"; do
+            if gh api "repos/$GH_REPO/$endpoint" --silent 2> "$RUNNER_TEMP/gh-error"; then
+              echo "::error::Release or git tag already exists: $RELEASE_ID"
+              exit 1
+            elif ! grep -q "HTTP 404" "$RUNNER_TEMP/gh-error"; then
+              cat "$RUNNER_TEMP/gh-error" >&2
+              exit 1
+            fi
+          done
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           token=$(curl -fsS -u "$GITHUB_ACTOR:$GH_TOKEN" 'https://ghcr.io/token?scope=repository:pmh2612/hold-til-dawn:pull' | jq -er .token)
           status=$(curl -sS -o "$RUNNER_TEMP/manifest-response" -w '%{http_code}' \
@@ -82,12 +92,21 @@ jobs:
           python3 tools/fetch-colyseus-sdk.py
           multiplayer-server/deploy/build-docker.sh "$IMAGE"
           PACKAGE_DESKTOP=1 multiplayer-server/deploy/package-release.sh "$RUNNER_TEMP/release" "$RELEASE_ID" "$GAME_HOSTNAME"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: desktop-clients-${{ inputs.release_id }}
-          path: |
-            ${{ runner.temp }}/release/clients/
-            ${{ runner.temp }}/release/RELEASE
-          if-no-files-found: error
       - name: Push image
         run: docker push "$IMAGE"
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          mac_zip="$RUNNER_TEMP/Hold-til-Dawn-$RELEASE_ID-macos-universal.zip"
+          windows_zip="$RUNNER_TEMP/Hold-til-Dawn-$RELEASE_ID-windows-x86_64.zip"
+          cp "$RUNNER_TEMP/release/clients/macOS/Hold-til-Dawn.zip" "$mac_zip"
+          (cd "$RUNNER_TEMP/release/clients/macOS" && zip -qr "$mac_zip" notices)
+          (cd "$RUNNER_TEMP/release/clients" && zip -qr "$windows_zip" Windows)
+          server_commit=$(git -C multiplayer-server rev-parse HEAD)
+          printf "Lobby: wss://%s\nImage: %s\nServer commit: %s\n" \
+            "$GAME_HOSTNAME" "$IMAGE" "$server_commit" > "$RUNNER_TEMP/release-notes"
+          gh release create "$RELEASE_ID" "$mac_zip" "$windows_zip" "$RUNNER_TEMP/release/RELEASE" \
+            --target "$GITHUB_SHA" --title "Hold 'til Dawn $RELEASE_ID" --notes-file "$RUNNER_TEMP/release-notes"
