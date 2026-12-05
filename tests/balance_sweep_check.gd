@@ -86,3 +86,56 @@ func run() -> void:
 	code = OS.execute("python3", [ProjectSettings.globalize_path("res://tools/balance_sweep_report.py"), path], output, true)
 	var reached_report: String = output[0]
 	check(code == 0 and reached_report.contains("over 1 runs, baseline") and not reached_report.contains("full cell n=0"), "the night reached gate counts a full match without bosses")
+
+	# A quiet first night is accepted: the night 1 pressure may be 0, and a night with crew 3 at 0
+	# has no defined crew ratio and is not judged. Each synthetic sweep writes the reference cells
+	# and the crew cells the gates read, and the file is removed after the report has read it.
+	var sample: Dictionary = synthetic_night(1, 3, 1, 0.0)
+	for key in BalanceSweep.NIGHT_KEYS:
+		check(sample.has(key), "the synthetic night line has the key %s" % key)
+	var quiet: Dictionary = gate_report([0.0, 5.0, 600.0, 700.0, 900.0], {})
+	check(quiet.code == 0, "the report script exits 0 on a synthetic sweep")
+	check(quiet.report.contains("| Rising pressure | PASS |"), "the rising gate passes when the medians rise from night 2 to night 5 with night 1 at 0")
+	check(quiet.report.contains("night 1 median pressure 0; night 2 median pressure 5; night 3 median pressure 600; night 4 median pressure 700; night 5 median pressure 900"), "the rising gate numbers part still prints all five medians")
+	check(quiet.report.contains("| Crew band | PASS |"), "the crew band gate passes with the other crews inside the band on the judged nights")
+	check(quiet.report.contains("night 1: crew 3 pressure 0, not judged"), "a night with crew 3 pressure 0 is printed as not judged")
+	check(not quiet.report.contains("night 1 crew "), "a night with crew 3 pressure 0 prints no per-crew parts")
+	var mid_dip: Dictionary = gate_report([0.0, 600.0, 500.0, 700.0, 900.0], {})
+	check(mid_dip.report.contains("| Rising pressure | FAIL |"), "the rising gate fails when the night 3 median is below the night 2 median")
+	var early_dip: Dictionary = gate_report([10.0, 5.0, 600.0, 700.0, 900.0], {})
+	check(early_dip.report.contains("| Rising pressure | FAIL |"), "the rising gate fails when the night 2 median is below the night 1 median")
+	var below_band: Dictionary = gate_report([0.0, 5.0, 600.0, 700.0, 900.0], {2: 0.4})
+	check(below_band.report.contains("| Crew band | FAIL |"), "the crew band gate fails when crew 2 on night 3 falls below half of crew 3")
+
+
+# One synthetic night line: every key of BalanceSweep.NIGHT_KEYS is present, so the report accepts it.
+func synthetic_night(seed: int, crew: int, night: int, pressure: float) -> Dictionary:
+	return {
+		"seed": seed, "mode": 1, "crew": crew, "night": night, "isolated": true, "no_boss": true,
+		"survived": true, "duration_s": 120.0, "generator_damage": 0.0, "door_damage": pressure * 2.0,
+		"pressure_per_min": pressure, "door_breaches": 0, "downs": 0, "deaths": 0, "first_contact_s": 30.0,
+		"max_contact_gap_s": 5.0, "idle_enemies": 0, "queued_enemies": 0, "regular_quota": 10,
+		"regular_spawned": 10, "births_per_30s": [10], "quota_cleared_s": 100.0,
+	}
+
+
+# Runs the report on one synthetic sweep and returns {"code": exit code, "report": output}. The
+# reference cells are crew 3, isolated nights 1 to 5 with bosses off and seeds 1 to 20, one pressure
+# per night; the crew cells are crews 1, 2 and 4 on isolated nights 1, 3 and 5 with bosses off, ten
+# seeds each (the report script's other-crew run count), their pressure scaled per crew.
+func gate_report(crew3_pressures: Array, crew_scale: Dictionary) -> Dictionary:
+	var path: String = ProjectSettings.globalize_path("res://.tmp/evidence/balance-sweep-gates.jsonl")
+	var file = FileAccess.open(path, FileAccess.WRITE)
+	for night in range(1, 6):
+		for seed in range(1, 21):
+			file.store_string("BALANCE_NIGHT " + JSON.stringify(synthetic_night(seed, 3, night, crew3_pressures[night - 1])) + "\n")
+	for night in [1, 3, 5]:
+		for crew in [1, 2, 4]:
+			var scale: float = crew_scale.get(crew, 1.0)
+			for seed in range(1, 11):
+				file.store_string("BALANCE_NIGHT " + JSON.stringify(synthetic_night(seed, crew, night, crew3_pressures[night - 1] * scale)) + "\n")
+	file.close()
+	var output: Array = []
+	var code: int = OS.execute("python3", [ProjectSettings.globalize_path("res://tools/balance_sweep_report.py"), path], output, true)
+	DirAccess.remove_absolute(path)
+	return {"code": code, "report": output[0]}

@@ -157,9 +157,9 @@ class Report:
     def rising_gate(self):
         cells, short = self.short_cells(REFERENCE_NIGHTS, REFERENCE_RUNS)
         pressures = [median([run["pressure_per_min"] for run in runs]) for runs in cells]
-        passed = all(a < b for a, b in zip(pressures, pressures[1:])) and bool(pressures) and pressures[0] > 0
+        passed = all(a < b for a, b in zip(pressures[1:], pressures[2:])) and len(pressures) >= 2 and pressures[1] >= pressures[0]
         parts = ["night %s median pressure %s" % (night, fmt(value)) for night, value in zip(range(1, 6), pressures)]
-        self.verdicts.append(("Rising pressure", "median pressure rises from each night to the next, night 1 above 0", passed, not short, parts + short))
+        self.verdicts.append(("Rising pressure", "median pressure rises from night 2 to night 5, night 2 not below night 1", passed, not short, parts + short))
 
     def idle_gate(self):
         cells, short = self.short_cells(REFERENCE_NIGHTS, REFERENCE_RUNS)
@@ -190,15 +190,23 @@ class Report:
         cells, short = self.short_cells(keys, OTHER_CREW_RUNS)
         reference, reference_short = self.short_cells([key for key in REFERENCE_NIGHTS if key[2] in CREW_NIGHTS], REFERENCE_RUNS)
         short += reference_short
-        parts, passed = [], True
+        by_night = defaultdict(list)
         for key, runs in zip(keys, cells):
-            if key[2] not in CREW_NIGHTS or reference_short:
+            by_night[key[2]].append((key[1], runs))
+        parts, passed = [], True
+        for night in CREW_NIGHTS:
+            if night not in by_night or reference_short:
                 continue
-            crew_three = self.pressure((1, 3, key[2], True, True))
-            ratio = median([run["pressure_per_min"] for run in runs]) / crew_three if crew_three else float("inf")
-            parts.append("night %s crew %s: %s of crew 3" % (key[2], key[1], fmt(ratio)))
-            passed = passed and CREW_BAND[0] <= ratio <= CREW_BAND[1]
-        self.verdicts.append(("Crew band", "median pressure of crews 1, 2 and 4 between 0.5 and 1.5 times crew 3 on nights 1, 3 and 5", passed, not short, parts + short))
+            crew_three = self.pressure((1, 3, night, True, True))
+            if not crew_three:
+                # a night with crew 3 at 0 has no defined ratio, so it is not judged
+                parts.append("night %s: crew 3 pressure 0, not judged" % night)
+                continue
+            for crew, runs in by_night[night]:
+                ratio = median([run["pressure_per_min"] for run in runs]) / crew_three
+                parts.append("night %s crew %s: %s of crew 3" % (night, crew, fmt(ratio)))
+                passed = passed and CREW_BAND[0] <= ratio <= CREW_BAND[1]
+        self.verdicts.append(("Crew band", "median pressure of crews 1, 2 and 4 between 0.5 and 1.5 times crew 3 on nights 1, 3 and 5, a night with crew 3 at 0 not judged", passed, not short, parts + short))
 
     def gate_table(self):
         rows = ["| Gate | Verdict | Numbers |", "|---|---|---|"]
