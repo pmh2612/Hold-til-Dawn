@@ -102,7 +102,7 @@ Use one source revision, the Godot 4.7.2 editor and matching export templates, a
 PACKAGE_DESKTOP=1 multiplayer-server/deploy/package-release.sh   /absolute/output/0.1.0 0.1.0 play.example.net   /absolute/templates/linux_release.x86_64 /absolute/node-v26.13.0-linux-x64
 ```
 
-With three arguments the script builds the service and worker PCK for local inspection. Omit `PACKAGE_DESKTOP=1` if the desktop export templates are unavailable. For a local smoke test of the packaged service and worker PCK, run `python3 tests/hosted-client-integration.py --release /absolute/output/0.1.0`. This smoke test runs the local debug Godot binary with debug-only paths enabled, so the release export template needs its own verification. Validate the Windows and macOS release exports on their target machines.
+With three arguments the script builds the service and worker PCK for local inspection. Omit `PACKAGE_DESKTOP=1` if the desktop export templates are unavailable. For a local smoke test of the packaged service and worker PCK, run `python3 tests/hosted-client-integration.py --release /absolute/output/0.1.0`. This smoke test runs the local debug Godot binary with debug-only paths enabled, so the release export template needs its own verification. Validate the Windows x86-64 and macOS universal release exports on their target machines.
 
 ### Provision the Singapore VM
 
