@@ -1,6 +1,9 @@
 ## Cuts from gathering to dusk at 3 seconds, then to night at 5 seconds.
 extends HandbookScenario
 
+# The night camera, relative to door A: the door fight on the left, the base interior on the right.
+const NIGHT_CAMERA := Vector2(46, -8)
+
 var node: Dictionary
 var initial_amount: int
 
@@ -25,17 +28,25 @@ func drive(t: float, _dt: float) -> void:
 		game.act("skip")
 	elif is_equal_approx(t, 5.0):
 		sim.night()
-		game.zoom_i = 0
+		game.zoom_i = 1
 		sim.next_wave = INF
 		sim.active = [0]
 		var door: Vector2 = GameSim.DOOR_POS[0]
-		sim.teleport(sim.players[1], door + Vector2(-30, 0))
-		sim.teleport(sim.players[2], door + Vector2(-45, 30))
+		sim.teleport(sim.players[1], door + Vector2(-25, -8))
+		sim.teleport(sim.players[2], door + Vector2(-30, 22))
 		var enemy: Dictionary = sim.spawn(GameSim.GRUNT, 0, 4, false)
-		enemy.pos = door + Vector2(-90, 10)
+		enemy.pos = door + Vector2(-60, 10)
 		var second: Dictionary = sim.spawn(GameSim.GRUNT, 0, 4, false)
-		second.pos = door + Vector2(-110, -35)
+		second.pos = door + Vector2(-70, -5)
 	var scout: Dictionary = sim.players[1]
 	var target: Vector2 = Vector2(node.pos) if t < 5.0 else GameSim.DOOR_POS[0] + Vector2(-150, 0)
 	send_input(1, (target - Vector2(scout.pos)).angle(), t < 3.0, t >= 5.0)
 	send_input(2, PI, false, t >= 5.0)
+	if t >= 5.0:
+		hold_camera(GameSim.DOOR_POS[0] + NIGHT_CAMERA)
+
+## Hold the camera on a fixed point, including on the frame after a staged teleport.
+func hold_camera(centre: Vector2) -> void:
+	game.camera_tp = game.local_tp
+	game.camera_focus = centre
+	game.cam.position = centre
