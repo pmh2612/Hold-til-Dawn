@@ -17,7 +17,7 @@ func check_tuning_defaults() -> void:
 	check(s.grunt_weight == PackedFloat64Array([1, 1, 1, 1, 1]), "grunt weight default")
 	check(s.spitter_weight == PackedFloat64Array([0, 1, 1, 1, 1]), "spitter weight default")
 	check(s.wrecker_weight == PackedFloat64Array([0, 0, 1, 1, 1]), "wrecker weight default")
-	check(s.stream_ramp == 3.0 and s.stream_min_spacing == 0.5 and s.en_route_floor == 1 and s.contact_radius_tiles == 8.0, "stream and contact defaults")
+	check(s.stream_ramp == 3.0 and s.stream_min_spacing == 0.5 and s.en_route_floor_by_crew == PackedInt32Array([1, 2, 2, 3, 3]) and s.contact_radius_tiles == 8.0, "stream and contact defaults")
 	check(s.topup_ring_min_tiles == 18.0 and s.topup_ring_max_tiles == 24.0, "top-up ring defaults")
 	check(s.melee_windup == 0.35 and s.spit_windup == 0.35 and s.spitter_structure_damage_mul == 0.5, "windup defaults")
 	check(s.grunt_hunt_sight_tiles == 6.0 and s.grunt_door_leash_tiles == 12.0 and s.max_hunters_per_player == 2 and s.grunt_reacquire_delay == 3.0, "grunt hunting defaults")

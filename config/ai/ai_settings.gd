@@ -63,8 +63,8 @@ static func get_current():
 # fewest seconds between two regular births
 @export var stream_min_spacing: float = 0.5
 
-# fewest living quota regulars that are not yet in contact while quota remains
-@export var en_route_floor: int = 1
+# fewest quota regulars not yet in contact, by crew size (1 to 5)
+@export var en_route_floor_by_crew: PackedInt32Array = PackedInt32Array([1, 2, 2, 3, 3])
 
 # distance from an attacked door or a standing player that counts as contact
 @export var contact_radius_tiles: float = 8.0

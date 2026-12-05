@@ -1470,13 +1470,13 @@ func _drain_wave(sim: GameSim) -> Vector2i:
 	sim.reset_night_spawns()
 	sim.plan_night_quota()
 	var quota: int = sim.regular_quota
-	var old_floor: int = SimNightSpawns.EN_ROUTE_FLOOR
-	SimNightSpawns.EN_ROUTE_FLOOR = 1
+	var old_floor: PackedInt32Array = SimNightSpawns.EN_ROUTE_FLOOR_BY_CREW
+	SimNightSpawns.EN_ROUTE_FLOOR_BY_CREW = PackedInt32Array([1, 1, 1, 1, 1])
 	sim.plan_night_wave()
 	for step in 1200:
 		sim.elapsed += 0.05
 		sim.tick_pending_night_spawn()
-	SimNightSpawns.EN_ROUTE_FLOOR = old_floor
+	SimNightSpawns.EN_ROUTE_FLOOR_BY_CREW = old_floor
 	return Vector2i(quota, SimNightSpawns.regular_spawned(sim))
 
 

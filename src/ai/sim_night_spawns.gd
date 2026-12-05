@@ -15,7 +15,7 @@ static var MAX_ACTIVE_DOORS = AiSettings.get_current().max_active_doors_by_crew
 static var TYPE_WEIGHTS = [AiSettings.get_current().grunt_weight, AiSettings.get_current().spitter_weight, AiSettings.get_current().wrecker_weight]
 static var STREAM_RAMP: float = AiSettings.get_current().stream_ramp
 static var MIN_SPACING: float = AiSettings.get_current().stream_min_spacing
-static var EN_ROUTE_FLOOR: int = AiSettings.get_current().en_route_floor
+static var EN_ROUTE_FLOOR_BY_CREW = AiSettings.get_current().en_route_floor_by_crew
 static var CONTACT_RADIUS: float = AiSettings.get_current().contact_radius_tiles * GameSim.T
 static var TOPUP_MIN: float = AiSettings.get_current().topup_ring_min_tiles * GameSim.T
 static var TOPUP_MAX: float = AiSettings.get_current().topup_ring_max_tiles * GameSim.T
@@ -117,7 +117,7 @@ static func tick_pending_night_spawn(sim: GameSim) -> void:
 	if sim.enemies.size() >= sim.night_enemy_limit or sim.active.is_empty(): return
 	var topup: bool = false
 	if now < float(sim.next_enemy_spawn_at):
-		topup = regular_spawned(sim) > 0 and en_route(sim) < EN_ROUTE_FLOOR
+		topup = regular_spawned(sim) > 0 and en_route(sim) < EN_ROUTE_FLOOR_BY_CREW[clampi(sim.players.size(), 1, 5) - 1]
 		if not topup: return
 	var boss_scale: float = 3.0 if sim.enemies.any(func(e): return int(e.type) == BOSS and float(e.hp) > 0) else 1.0
 	var start: float = float(sim.next_wave)
@@ -131,7 +131,7 @@ static func tick_pending_night_spawn(sim: GameSim) -> void:
 	var minimum: float = gap * boss_scale if boss_scale > 1.0 else MIN_SPACING
 	if now < float(sim.carry) + minimum: return
 	if now >= float(sim.next_enemy_spawn_at):
-		topup = regular_spawned(sim) > 0 and en_route(sim) < EN_ROUTE_FLOOR
+		topup = regular_spawned(sim) > 0 and en_route(sim) < EN_ROUTE_FLOOR_BY_CREW[clampi(sim.players.size(), 1, 5) - 1]
 	var kind: int = weighted_type(sim.night_index, sim.k, sim.rng.randf())
 	if kind < 0: return
 	var door: int = int(sim.active[sim.wave_spawn_ordinal % sim.active.size()])

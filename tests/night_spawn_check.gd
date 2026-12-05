@@ -82,7 +82,42 @@ func contact_gap(sim: GameSim, night: int) -> float:
 		if SimNightSpawns.regular_spawned(sim) >= sim.regular_quota and sim.enemies.is_empty(): break
 	return longest if last_contact >= 0 else INF
 
+func check_crew_topups() -> void:
+	var saved_floor: PackedInt32Array = SimNightSpawns.EN_ROUTE_FLOOR_BY_CREW
+	SimNightSpawns.EN_ROUTE_FLOOR_BY_CREW = PackedInt32Array([1, 2, 2, 3, 3])
+	for fixture in [[1, 1], [4, 1], [4, 3], [1, 0]]:
+		var test = GameSim.new()
+		for id in range(fixture[0]): test.add_player(id + 1, "Test", 0)
+		test.start_match()
+		prepare(test, 3)
+		test.active = [0]
+		for player in test.players.values(): player.pos = GameSim.DOOR_POS[0]
+		test.elapsed = test.night_first_wave_delay
+		test.tick_waves()
+		test.enemies.clear()
+		for i in range(fixture[1]):
+			var enemy = test.spawn(GameSim.GRUNT, 0, 30.0)
+			enemy.quota = true
+			enemy.pos = Vector2(GameSim.DOOR_POS[0]) + Vector2(40, 40) * GameSim.T
+		test.night_spawned = maxi(1, fixture[1])
+		test.next_enemy_spawn_at = test.elapsed + 100.0
+		if fixture[1] == 0: SimNightSpawns.EN_ROUTE_FLOOR_BY_CREW = PackedInt32Array([0, 2, 2, 3, 3])
+		check(SimNightSpawns.en_route(test) == fixture[1], "fixture keeps %d quota enemies en route" % fixture[1])
+		var before: int = test.night_spawned
+		test.elapsed += SimNightSpawns.MIN_SPACING + 0.05
+		test.tick_pending_night_spawn()
+		var born: int = test.night_spawned - before
+		if fixture[0] == 4 and fixture[1] == 1:
+			check(born == 1, "four players receive a top-up with one enemy en route")
+			if born == 1:
+				var distance: float = Vector2(test.enemies.back().pos).distance_to(GameSim.DOOR_POS[0])
+				check(distance >= SimNightSpawns.TOPUP_MIN - 0.01 and distance <= SimNightSpawns.TOPUP_MAX + 0.01, "crew top-up uses the top-up ring")
+		else:
+			check(born == 0, "crew %d with %d en route receives no top-up" % fixture)
+	SimNightSpawns.EN_ROUTE_FLOOR_BY_CREW = saved_floor
+
 func run() -> void:
+	check_crew_topups()
 	var sim = GameSim.new()
 	for i in range(1, 4):
 		sim.add_player(i, "Test", i - 1)
@@ -110,8 +145,8 @@ func run() -> void:
 		check(next < prior, "scheduled gaps shrink")
 	var original_weights = SimNightSpawns.TYPE_WEIGHTS
 	SimNightSpawns.TYPE_WEIGHTS = [PackedFloat64Array([1, 0, 0, 1, 1]), PackedFloat64Array([0, 1, 0, 1, 1]), PackedFloat64Array([0, 0, 1, 1, 1])]
-	var original_floor: int = SimNightSpawns.EN_ROUTE_FLOOR
-	SimNightSpawns.EN_ROUTE_FLOOR = 1
+	var original_floor: PackedInt32Array = SimNightSpawns.EN_ROUTE_FLOOR_BY_CREW
+	SimNightSpawns.EN_ROUTE_FLOOR_BY_CREW = PackedInt32Array([1, 1, 1, 1, 1])
 	for night in range(1, 6):
 		var events = arrivals(sim, night, true)
 		check(events != null and events.all(func(e): return int(GameSim.ENEMY[e[1]][4]) <= night), "enemy types respect unlock night")
@@ -122,7 +157,7 @@ func run() -> void:
 	var first_night = arrivals(sim, 1, true)
 	var replay = arrivals(sim, 1, true)
 	check(first_night == replay, "same seed produces the same paced arrivals")
-	SimNightSpawns.EN_ROUTE_FLOOR = original_floor
+	SimNightSpawns.EN_ROUTE_FLOOR_BY_CREW = original_floor
 	prepare(sim, 1)
 	sim.next_wave = INF
 	for step in range(500):
@@ -149,9 +184,9 @@ func run() -> void:
 	check(first_distance >= 24.99 and first_distance <= 35.01, "first birth uses the outer ring even when a top-up is due")
 	SimNightSpawns.TOPUP_MIN = old_ring_min
 	SimNightSpawns.TOPUP_MAX = old_ring_max
-	var old_floor: int = SimNightSpawns.EN_ROUTE_FLOOR
+	var old_floor: PackedInt32Array = SimNightSpawns.EN_ROUTE_FLOOR_BY_CREW
 	var old_ramp: float = SimNightSpawns.STREAM_RAMP
-	SimNightSpawns.EN_ROUTE_FLOOR = 0
+	SimNightSpawns.EN_ROUTE_FLOOR_BY_CREW = PackedInt32Array([0, 0, 0, 0, 0])
 	SimNightSpawns.STREAM_RAMP = 3.0
 	prepare(sim, 5)
 	sim.regular_quota = 100
@@ -201,7 +236,7 @@ func run() -> void:
 		sim.tick_waves()
 	var fastest: float = SimNightSpawns.birth_time(sim.regular_quota - 1, sim.regular_quota, 0, sim.wave_spawn_ends_at - sim.next_wave, SimNightSpawns.STREAM_RAMP) - SimNightSpawns.birth_time(sim.regular_quota - 2, sim.regular_quota, 0, sim.wave_spawn_ends_at - sim.next_wave, SimNightSpawns.STREAM_RAMP)
 	check(held_count > 0 and sim.night_spawned - before <= ceili(10.0 / maxf(fastest, SimNightSpawns.MIN_SPACING)) + 1, "cap stall does not release a burst")
-	SimNightSpawns.EN_ROUTE_FLOOR = old_floor
+	SimNightSpawns.EN_ROUTE_FLOOR_BY_CREW = old_floor
 	SimNightSpawns.STREAM_RAMP = old_ramp
 	prepare(sim, 2)
 	sim.boss_spawned = false
