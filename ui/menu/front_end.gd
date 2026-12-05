@@ -71,6 +71,7 @@ class DashedPanel extends PanelContainer:
 var audio_credits: AcceptDialog
 ## The one Controls panel, shared by the title screen and the pause screen; build_ui creates it.
 var controls_panel: ControlsPanel
+var how_to_play_panel: HowToPlayPanel
 static var ROLE_INFO = [["MOBILITY", "Fast movement & attacks"], ["SUPPORT", "5 Healing flasks & fast revives"], ["DEFENCE", "Towers & repairs"]]
 
 # constants shared with Main
@@ -445,7 +446,7 @@ func build_ui() -> void:
 	build_directory_ui()
 	var small_buttons := HBoxContainer.new()
 	menu.add_child(small_buttons)
-	for entry in [["CONTROLS", func(): controls_panel.open()], ["AUDIO CREDITS", show_audio_credits]]:
+	for entry in [["CONTROLS", func(): controls_panel.open()], ["HOW TO PLAY", func(): how_to_play_panel.open()], ["AUDIO CREDITS", show_audio_credits]]:
 		var small_btn = self.ui_button(entry[0])
 		small_btn.custom_minimum_size.y = 26
 		small_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -678,6 +679,9 @@ func build_ui() -> void:
 	controls_panel = load("res://ui/menu/controls_panel.tscn").instantiate()
 	root.add_child(controls_panel)
 	controls_panel.setup(main)
+	how_to_play_panel = load("res://ui/menu/how_to_play_panel.tscn").instantiate()
+	root.add_child(how_to_play_panel)
+	how_to_play_panel.setup(main)
 
 func theme() -> Variant:
 	var th = Theme.new()

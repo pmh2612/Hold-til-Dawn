@@ -38,7 +38,7 @@ Use a bandage with **Q** when you have room to finish healing. Select a carried 
 
 ## Controls at a glance
 
-Keys can be changed in Controls, on the title screen or the Esc pause screen. The controls help panel (H) always shows the current keys.
+Keys can be changed in Controls, on the title screen or the Esc pause screen. The controls help panel (H) always shows the current keys. **How to play**, on the title screen and the Esc pause screen, shows each rule with a short clip.
 
 | Action | Default control |
 | --- | --- |
