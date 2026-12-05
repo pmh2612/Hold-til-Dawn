@@ -555,19 +555,23 @@ static func night_spitter_breach_waypoint(sim: GameSim, e, dt: float) -> Vector2
 		e.spit_breach_wait = wait
 		if wait < 2.0:
 			return breach_waypoint(sim, e, Vector2.ZERO)
-	# Clear the old threshold before routing around the outpost to another door.
-	if depth < e.r + GameSim.WALL_OUT + 2.0:
-		return pos + outward * T
+	var visited: Array = e.get("spit_breach_visited", [])
+	if e.door not in visited:
+		visited.append(e.door)
+		e.spit_breach_visited = visited
 	var nearest: int = -1
 	var distance: float = INF
 	for door in sim.active:
-		if door != e.door:
+		if door != e.door and door not in visited:
 			var other_distance: float = pos.distance_squared_to(GameSim.DOOR_POS[door])
 			if other_distance < distance:
 				nearest = door
 				distance = other_distance
 	if nearest < 0:
 		return breach_waypoint(sim, e, Vector2.ZERO)
+	# Clear the old threshold before routing around the outpost to another door.
+	if depth < e.r + GameSim.WALL_OUT + 2.0:
+		return pos + outward * T
 	e.door = nearest
 	e.state = 0
 	e.spitter_moving = false
@@ -624,6 +628,8 @@ static func tick_night_spitter(sim: GameSim, e, dt: float) -> void:
 	e.spitter_moving = not arrived
 	if kind != "generator" or arrived:
 		e.erase("spit_breach_wait")
+	if arrived and kind in ["generator", "door"]:
+		e.erase("spit_breach_visited")
 	if arrived:
 		e.stuck_t = 0.0
 		if e.cd <= 0:

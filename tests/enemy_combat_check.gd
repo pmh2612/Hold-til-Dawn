@@ -128,6 +128,9 @@ func check_night_roles() -> void:
 	check_grunt_navigation_budget()
 	check_spitter_retreat_and_lead()
 	check_spitter_breach_crowds()
+	check_spitter_blocked_door_switching()
+	check_spitter_repaired_door_route()
+	check_spitter_breach_edge_timer()
 	check_roamer_roles()
 	check_crowded_breach()
 	check_breach_navigation_budget()
@@ -514,12 +517,17 @@ func check_spitter_breach_crowds() -> void:
 				continue
 			e.state = 3
 			e.spd = 70.0 if inside else 80.0
-			e.dmg = 8.0
+			e.dmg = 8.0 if e.type == GameSim.SPITTER or not inside else 0.0
 			e.quota = true
 			watch[e.id] = [e.pos, 0.0]
 		var last_swing: float = -INF
 		var longest_idle: float = 0.0
 		for i in (280 if blocked else 160):
+			var generator_tells: Dictionary = {}
+			var generator_hp: float = sim.base_hp
+			for e in sim.enemies:
+				if inside and e.type == GameSim.SPITTER:
+					generator_tells[e.id] = e.get("wind_kind", "") == "generator"
 			step(0.05)
 			if sim.enemies.any(func(e): return e.swing > 0.0):
 				last_swing = sim.clock
@@ -527,7 +535,9 @@ func check_spitter_breach_crowds() -> void:
 				if e.type == GameSim.BOSS:
 					continue
 				var window: Array = watch[e.id]
-				if e.swing > 0.0 or e.pos.distance_to(window[0]) > 0.25 * T:
+				var landed_generator: bool = inside and e.type == GameSim.SPITTER and generator_tells.get(e.id, false) and not e.has("wind_kind") and sim.base_hp < generator_hp
+				var active_swing: bool = e.swing > 0.0 and (not inside or e.type != GameSim.SPITTER)
+				if landed_generator or active_swing or e.pos.distance_to(window[0]) > 0.25 * T:
 					watch[e.id] = [e.pos, sim.clock]
 				else:
 					var queued: bool = e.type == GameSim.GRUNT and e.pos.distance_to(GameSim.DOOR_POS[door]) <= 3 * T and last_swing >= window[1]
@@ -537,6 +547,124 @@ func check_spitter_breach_crowds() -> void:
 		check(longest_idle < 5.0 - 0.000001 and attacked,
 			"Spitters stay active and attack a structure with %s (%.2f s longest idle)" % [scenario, longest_idle])
 	SimEnemies.SPITTER_STRUCTURE_DAMAGE_MUL = structure_mul
+	sim.active = active_before
+	sim.world.static_solids = static_solids
+	sim.world.rebuild([], sim.towers, [])
+
+func check_spitter_blocked_door_switching() -> void:
+	reset(GameSim.SPITTER)
+	sim.enemies.clear()
+	sim.players[1].state = 2
+	var active_before: Array = sim.active.duplicate()
+	var static_solids: Array = sim.world.static_solids
+	sim.active = [1, 2, 0]
+	var colliders: Array = []
+	for door in [1, 2]:
+		var outward: Vector2 = GameSim.DOOR_DIR[door]
+		var side: Vector2 = outward.orthogonal()
+		colliders.append([GameSim.DOOR_POS[door] - outward * 60.0 - side * 3.2, 35.2, true])
+	sim.world.static_solids = static_solids + colliders
+	sim.world.rebuild([], sim.towers, [])
+	var switches: Dictionary = {}
+	for door in [1, 2]:
+		sim.doors[door] = 0.0
+		sim.broken[door] = true
+		var outward: Vector2 = GameSim.DOOR_DIR[door]
+		var side: Vector2 = outward.orthogonal()
+		var e = SimEnemies.spawn_enemy(sim, GameSim.SPITTER, door, 0.0, false, GameSim.DOOR_POS[door] + outward * 38.0 + side * 38.5)
+		e.state = 3
+		e.spd = 80.0
+		e.dmg = 8.0
+		e.quota = true
+		switches[e.id] = [door, 0]
+		var boss = SimEnemies.spawn_enemy(sim, GameSim.GRUNT, door, 0.0, false, GameSim.DOOR_POS[door] - outward * 11.0 - side * 3.2)
+		SimBosses.setup_boss(sim, boss, GameSim.IRONHIDE)
+		boss.spd = 0.0
+		boss.dmg = 0.0
+		boss.sig_cd = INF
+		boss.special_cd = INF
+	for i in 1200:
+		step(0.05)
+		for e in sim.enemies:
+			if switches.has(e.id) and e.door != switches[e.id][0]:
+				switches[e.id][0] = e.door
+				switches[e.id][1] += 1
+	var most_switches: int = 0
+	var switch_counts: Array = []
+	for watched in switches.values():
+		most_switches = maxi(most_switches, int(watched[1]))
+		switch_counts.append(watched[1])
+	var door_damage: float = GameSim.DOOR_HP - sim.doors[0]
+	check(most_switches <= 2 and door_damage > 0.0,
+		"Spitters leave exhausted breached lanes and attack an intact door (%s switches, %.1f door damage)" % [str(switch_counts), door_damage])
+	sim.active = active_before
+	sim.world.static_solids = static_solids
+	sim.world.rebuild([], sim.towers, [])
+
+func check_spitter_repaired_door_route() -> void:
+	var first = reset(GameSim.SPITTER)
+	sim.players[1].state = 2
+	var active_before: Array = sim.active.duplicate()
+	sim.active = [1, 2]
+	sim.doors[1] = 0.0
+	sim.broken[1] = true
+	var outward: Vector2 = GameSim.DOOR_DIR[2]
+	var side: Vector2 = outward.orthogonal()
+	var watch: Dictionary = {}
+	for i in 2:
+		var e = first if i == 0 else SimEnemies.spawn_enemy(sim, GameSim.SPITTER, 2, 0.0, false)
+		e.pos = GameSim.DOOR_POS[2] + outward * (1.5 * T) + side * ((i * 2 - 1) * 0.4 * T)
+		e.state = 3
+		e.door = 2
+		e.spd = 80.0
+		e.dmg = 8.0
+		e.quota = true
+		watch[e.id] = [e.pos, 0.0]
+	var longest_idle: float = 0.0
+	for i in 1200:
+		step(0.05)
+		for e in sim.enemies:
+			var window: Array = watch[e.id]
+			if e.swing > 0.0 or e.pos.distance_to(window[0]) > 0.25 * T:
+				watch[e.id] = [e.pos, sim.clock]
+			else:
+				longest_idle = maxf(longest_idle, sim.clock - float(window[1]))
+	var generator_damage: float = GameSim.BASE_HP - sim.base_hp
+	check(generator_damage > 0.0 and longest_idle < 5.0 - 0.000001,
+		"Spitters reach the generator after their door is repaired (%.2f s longest idle, %.1f generator damage)" % [longest_idle, generator_damage])
+	sim.active = active_before
+
+func check_spitter_breach_edge_timer() -> void:
+	var e = reset(GameSim.SPITTER)
+	sim.players[1].state = 2
+	var active_before: Array = sim.active.duplicate()
+	var static_solids: Array = sim.world.static_solids
+	sim.active = [1, 2]
+	for door in [1, 2]:
+		sim.doors[door] = 0.0
+		sim.broken[door] = true
+	var outward: Vector2 = GameSim.DOOR_DIR[2]
+	var side: Vector2 = outward.orthogonal()
+	sim.world.static_solids = static_solids + [[GameSim.DOOR_POS[2] - outward * 108.0 - side * 3.2, 35.2, true]]
+	sim.world.rebuild([], sim.towers, [])
+	e.pos = GameSim.DOOR_POS[2] - outward * (e.r - 0.5)
+	e.door = 2
+	e.state = 3
+	e.spd = 80.0
+	e.dmg = 8.0
+	e.quota = true
+	var boss = SimEnemies.spawn_enemy(sim, GameSim.GRUNT, 2, 0.0, false, GameSim.DOOR_POS[2] - outward * 59.0 - side * 3.2)
+	SimBosses.setup_boss(sim, boss, GameSim.IRONHIDE)
+	boss.spd = 0.0
+	boss.dmg = 0.0
+	boss.sig_cd = INF
+	boss.special_cd = INF
+	var max_wait: float = 0.0
+	for i in 240:
+		step(0.05)
+		max_wait = maxf(max_wait, float(e.get("spit_breach_wait", 0.0)))
+	check(e.door != 2 and max_wait >= 2.0,
+		"Separation at a breach edge does not endlessly reset the Spitter's stall timer (%.2f s longest wait)" % max_wait)
 	sim.active = active_before
 	sim.world.static_solids = static_solids
 	sim.world.rebuild([], sim.towers, [])
