@@ -1,0 +1,104 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: Release ID and image tag
+        required: true
+        type: string
+      game_hostname:
+        description: Public game hostname
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ inputs.release_id }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_ID: ${{ inputs.release_id }}
+      GAME_HOSTNAME: ${{ inputs.game_hostname }}
+      IMAGE: ghcr.io/pmh2612/hold-til-dawn:${{ inputs.release_id }}
+    steps:
+      - name: Validate inputs
+        shell: bash
+        run: |
+          if [[ ! "$RELEASE_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || (( ${#RELEASE_ID} > 128 )); then
+            echo "::error::Release ID must start with a letter or digit, contain only letters, digits, dots, underscores or hyphens, and be at most 128 characters."
+            exit 1
+          fi
+          if [[ ! "$GAME_HOSTNAME" =~ ^([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$ ]]; then
+            echo "::error::Game hostname must be a public FQDN without a scheme or port."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: multiplayer-server/.nvmrc
+      - name: Log in to GHCR and check tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          token=$(curl -fsS -u "$GITHUB_ACTOR:$GH_TOKEN" 'https://ghcr.io/token?scope=repository:pmh2612/hold-til-dawn:pull' | jq -er .token)
+          status=$(curl -sS -o "$RUNNER_TEMP/manifest-response" -w '%{http_code}' \
+            -H "Authorization: Bearer $token" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+            "https://ghcr.io/v2/pmh2612/hold-til-dawn/manifests/$RELEASE_ID")
+          case "$status" in
+            404) ;;
+            200) echo "::error::Image tag already exists: $IMAGE"; exit 1 ;;
+            *) echo "::error::Could not verify image tag (HTTP $status)."; exit 1 ;;
+          esac
+      - name: Install verified Godot and export templates
+        shell: bash
+        run: |
+          base=https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "$base/Godot_v4.7.2-stable_linux.x86_64.zip"
+          curl -fsSLO "$base/Godot_v4.7.2-stable_export_templates.tpz"
+          echo '9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  Godot_v4.7.2-stable_linux.x86_64.zip' | sha512sum -c -
+          echo 'ca4d71c4d7b81dfc15d1a98baa07534aa95b03fdda78a0075b06672e1648d2e5f40980c9adc28d23e1b92e732ee7bf3461997aa804af74ec2fcd7a93ccb84079  Godot_v4.7.2-stable_export_templates.tpz' | sha512sum -c -
+          unzip -q Godot_v4.7.2-stable_linux.x86_64.zip
+          unzip -q Godot_v4.7.2-stable_export_templates.tpz
+          mkdir -p "$HOME/.local/share/godot/export_templates"
+          mv templates "$HOME/.local/share/godot/export_templates/4.7.2.stable"
+          echo "GODOT_BIN=$RUNNER_TEMP/Godot_v4.7.2-stable_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Prepare and build
+        run: |
+          python3 tools/prepare_multiplayer.py
+          python3 tools/fetch-colyseus-sdk.py
+          multiplayer-server/deploy/build-docker.sh "$IMAGE"
+          PACKAGE_DESKTOP=1 multiplayer-server/deploy/package-release.sh "$RUNNER_TEMP/release" "$RELEASE_ID" "$GAME_HOSTNAME"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-clients-${{ inputs.release_id }}
+          path: |
+            ${{ runner.temp }}/release/clients/
+            ${{ runner.temp }}/release/RELEASE
+          if-no-files-found: error
+      - name: Push image and record release
+        shell: bash
+        run: |
+          docker push "$IMAGE"
+          digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE")
+          {
+            echo "- Image: $IMAGE"
+            echo "- Pushed digest: $digest"
+            echo "- Game commit: $(git rev-parse HEAD)"
+            echo "- Server commit: $(git -C multiplayer-server rev-parse HEAD)"
+            echo "- Release ID: $RELEASE_ID"
+            echo "- Hostname: $GAME_HOSTNAME"
+          } >> "$GITHUB_STEP_SUMMARY"
