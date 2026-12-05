@@ -156,7 +156,7 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 			e.hp = 0.0
 			index += 1
 			continue
-		if night_regular and e.type == SPITTER and e.has("wind_kind") and e.wind_kind not in ["melee", "player"] and nearest_player(sim, e.pos, 8.0 * T, false) != null:
+		if night_regular and e.type == SPITTER and e.has("wind_kind") and e.wind_kind not in ["melee", "player"] and night_spitter_player(sim, e) != null:
 			e.erase("wind_kind")
 			e.swing = 0.0
 		if night_regular and e.has("wind_kind"):
@@ -508,7 +508,7 @@ static func tick_night_windup(sim: GameSim, e, dt: float) -> void:
 		var dmg: float = e.dmg * SPITTER_STRUCTURE_DAMAGE_MUL
 		if kind == "door" and sim.doors[e.door] > 0 and SimWorld.line_clear(sim, e.pos, GameSim.DOOR_POS[e.door] + GameSim.DOOR_DIR[e.door] * T):
 			damage_door(sim, e, dmg, false)
-		elif kind == "generator" and e.state == 3 and SimWorld.inside_base(e.pos) and e.pos.length() <= 5.5 * T and SimWorld.line_clear(sim, e.pos, Vector2.ZERO, Vector2(0, 0.3 * T - 6)):
+		elif kind == "generator" and can_spit_generator(sim, e):
 			damage_door(sim, e, dmg, false)
 		elif kind == "tower" and target in sim.towers and target.hp > 0 and SimTowers.tower_in_light(sim, e.pos) == target and SimWorld.line_clear(sim, e.pos, target.pos, target.pos):
 			damage_tower(sim, e, target, dmg, false)
@@ -526,14 +526,63 @@ static func observe_spit_target(sim: GameSim, e, p) -> Vector2:
 	e.spit_observed_at = sim.clock
 	return velocity
 
-static func tick_night_spitter(sim: GameSim, e, dt: float) -> void:
+static func can_spit_generator(sim: GameSim, e) -> bool:
+	return e.state == 3 and e.pos.length_squared() <= 5.5 * T * 5.5 * T and SimWorld.inside_base(e.pos) and SimWorld.line_clear(sim, e.pos, Vector2.ZERO, Vector2(0, 0.3 * T - 6))
+
+static func night_spitter_player(sim: GameSim, e) -> Variant:
 	var best = nearest_player(sim, e.pos, 8.0 * T, false)
+	# Keep a clear generator shot when pursuing a screened player would mean leaving the base.
+	if best != null and not SimWorld.inside_base(best.pos) and can_spit_generator(sim, e) and not SimWorld.line_clear(sim, e.pos, best.pos):
+		return nearest_player(sim, e.pos, 8.0 * T)
+	return best
+
+static func night_spitter_breach_waypoint(sim: GameSim, e, dt: float) -> Vector2:
+	var pos: Vector2 = e.pos
+	var offset: Vector2 = pos - GameSim.DOOR_POS[e.door]
+	var outward: Vector2 = GameSim.DOOR_DIR[e.door]
+	var depth: float = offset.dot(outward)
+	if sim.active.size() < 2 or sim.doors[e.door] > 0 or depth < -e.r or offset.length_squared() > 9 * T * T:
+		e.erase("spit_breach_wait")
+		return breach_waypoint(sim, e, Vector2.ZERO)
+	var wait: float = e.get("spit_breach_wait", 0.0)
+	if wait < 2.0:
+		# Include the crowd's separation pushes when measuring progress.
+		if pos.distance_squared_to(e.get("spit_breach_origin", Vector2.INF)) > 0.0625 * T * T:
+			e.spit_breach_origin = pos
+			wait = 0.0
+		else:
+			wait += dt
+		e.spit_breach_wait = wait
+		if wait < 2.0:
+			return breach_waypoint(sim, e, Vector2.ZERO)
+	# Clear the old threshold before routing around the outpost to another door.
+	if depth < e.r + GameSim.WALL_OUT + 2.0:
+		return pos + outward * T
+	var nearest: int = -1
+	var distance: float = INF
+	for door in sim.active:
+		if door != e.door:
+			var other_distance: float = pos.distance_squared_to(GameSim.DOOR_POS[door])
+			if other_distance < distance:
+				nearest = door
+				distance = other_distance
+	if nearest < 0:
+		return breach_waypoint(sim, e, Vector2.ZERO)
+	e.door = nearest
+	e.state = 0
+	e.spitter_moving = false
+	e.erase("spit_breach_wait")
+	e.erase("nav_way")
+	return pos
+
+static func tick_night_spitter(sim: GameSim, e, dt: float) -> void:
 	var in_base: bool = SimWorld.inside_base(e.pos, e.r + 2.0)
 	if e.state != 3 and sim.doors[e.door] <= 0:
 		e.state = 3
 	elif e.state == 3 and not SimPhases.any_breach(sim) and not SimWorld.inside_base(e.pos):
 		e.state = 0
 		e.door = nearest_active_door(sim, e.pos)
+	var best = night_spitter_player(sim, e)
 	var goal: Vector2
 	var kind: String = ""
 	var target = null
@@ -552,6 +601,7 @@ static func tick_night_spitter(sim: GameSim, e, dt: float) -> void:
 				e.pos = step_to
 				e.spitter_moving = false
 				e.stuck_t = 0.0
+				e.erase("spit_breach_wait")
 				e.retreat_front = front
 				return
 		kind = "player"
@@ -566,12 +616,14 @@ static func tick_night_spitter(sim: GameSim, e, dt: float) -> void:
 		elif e.state == 3:
 			goal = Vector2.ZERO
 			kind = "generator"
-			arrived = SimWorld.inside_base(e.pos) and e.pos.distance_to(goal) <= 5.5 * T and SimWorld.line_clear(sim, e.pos, goal, Vector2(0, 0.3 * T - 6))
+			arrived = can_spit_generator(sim, e)
 		else:
 			goal = Vector2(GameSim.DOOR_POS[e.door] + GameSim.DOOR_DIR[e.door] * T)
 			kind = "door"
 			arrived = e.pos.distance_to(goal) <= 5.5 * T and SimWorld.line_clear(sim, e.pos, goal)
 	e.spitter_moving = not arrived
+	if kind != "generator" or arrived:
+		e.erase("spit_breach_wait")
 	if arrived:
 		e.stuck_t = 0.0
 		if e.cd <= 0:
@@ -580,7 +632,11 @@ static func tick_night_spitter(sim: GameSim, e, dt: float) -> void:
 			start_night_windup(sim, e, kind, target, SPIT_WINDUP)
 		return
 	var use_base: bool = in_base or ((kind == "generator" or SimWorld.inside_base(goal, e.r + 2.0)) and SimPhases.any_breach(sim))
-	var way: Vector2 = base_waypoint(sim, e.pos, goal, float(e.r), int(e.door), float(e.get("stuck_t", 0.0))) if use_base else Vector2(enemy_waypoint(sim, e, goal))
+	var way: Vector2
+	if kind == "generator":
+		way = night_spitter_breach_waypoint(sim, e, dt)
+	else:
+		way = base_waypoint(sim, e.pos, goal, float(e.r), int(e.door), float(e.get("stuck_t", 0.0))) if use_base else Vector2(enemy_waypoint(sim, e, goal))
 	var step_v: Vector2 = way - e.pos
 	if step_v.length_squared() > 0.0001:
 		e.pos += step_v.limit_length(movement_speed(sim, e) * dt)

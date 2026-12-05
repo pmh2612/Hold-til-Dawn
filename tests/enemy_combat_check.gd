@@ -127,6 +127,7 @@ func check_night_roles() -> void:
 	check_grunt_structure_pressure()
 	check_grunt_navigation_budget()
 	check_spitter_retreat_and_lead()
+	check_spitter_breach_crowds()
 	check_roamer_roles()
 	check_crowded_breach()
 	check_breach_navigation_budget()
@@ -471,6 +472,74 @@ func spit_crossing_hit(distance: float, reverse: bool) -> bool:
 	if reverse:
 		check(told and fired, "A reversal at %.1f tiles dodges a real projectile" % distance)
 	return p.hp < 1000.0
+
+func check_spitter_breach_crowds() -> void:
+	var structure_mul: float = SimEnemies.SPITTER_STRUCTURE_DAMAGE_MUL
+	var active_before: Array = sim.active
+	var static_solids: Array = sim.world.static_solids
+	SimEnemies.SPITTER_STRUCTURE_DAMAGE_MUL = 0.5
+	for scenario in ["outer lip", "inside the base", "boss blocking the breach"]:
+		var inside: bool = scenario == "inside the base"
+		var blocked: bool = scenario == "boss blocking the breach"
+		var first = reset(GameSim.SPITTER)
+		var p = sim.players[1]
+		var door: int = 2 if inside or blocked else 1
+		sim.doors[door] = 0.0
+		sim.broken[door] = true
+		p.state = 0 if inside else 2
+		p.pos = Vector2(85, -220)
+		first.pos = Vector2(135, -17) if inside else Vector2(17, -147)
+		first.door = door
+		var second_pos: Vector2 = Vector2(103, 2) if inside else Vector2(-14, -156)
+		if blocked:
+			sim.active = [0, 2]
+			# A collider behind the boss keeps the crowd from pushing it through the threshold.
+			sim.world.static_solids = static_solids + [[Vector2(100, -3.2), 35.2, true]]
+			sim.world.rebuild([], sim.towers, [])
+			first.pos = Vector2(198, 38.5)
+			second_pos = Vector2(222, -13)
+			SimEnemies.spawn_enemy(sim, GameSim.SPITTER, door, 0.0, false, Vector2(223, 13))
+			var boss = SimEnemies.spawn_enemy(sim, GameSim.GRUNT, door, 0.0, false, Vector2(171, -3.2))
+			SimBosses.setup_boss(sim, boss, GameSim.IRONHIDE)
+			boss.spd = 0.0
+			boss.sig_cd = INF
+			boss.special_cd = INF
+		SimEnemies.spawn_enemy(sim, GameSim.SPITTER, door, 0.0, false, second_pos)
+		if inside:
+			for pos in [Vector2(139, 14), Vector2(63, -11), Vector2(67, -43)]:
+				SimEnemies.spawn_enemy(sim, GameSim.GRUNT, door, 0.0, false, pos)
+		var watch: Dictionary = {}
+		for e in sim.enemies:
+			if e.type == GameSim.BOSS:
+				continue
+			e.state = 3
+			e.spd = 70.0 if inside else 80.0
+			e.dmg = 8.0
+			e.quota = true
+			watch[e.id] = [e.pos, 0.0]
+		var last_swing: float = -INF
+		var longest_idle: float = 0.0
+		for i in (280 if blocked else 160):
+			step(0.05)
+			if sim.enemies.any(func(e): return e.swing > 0.0):
+				last_swing = sim.clock
+			for e in sim.enemies:
+				if e.type == GameSim.BOSS:
+					continue
+				var window: Array = watch[e.id]
+				if e.swing > 0.0 or e.pos.distance_to(window[0]) > 0.25 * T:
+					watch[e.id] = [e.pos, sim.clock]
+				else:
+					var queued: bool = e.type == GameSim.GRUNT and e.pos.distance_to(GameSim.DOOR_POS[door]) <= 3 * T and last_swing >= window[1]
+					if not queued:
+						longest_idle = maxf(longest_idle, sim.clock - float(window[1]))
+		var attacked: bool = sim.doors[0] < GameSim.DOOR_HP if blocked else sim.enemies.all(func(e): return SimWorld.inside_base(e.pos)) and sim.base_hp < GameSim.BASE_HP
+		check(longest_idle < 5.0 - 0.000001 and attacked,
+			"Spitters stay active and attack a structure with %s (%.2f s longest idle)" % [scenario, longest_idle])
+	SimEnemies.SPITTER_STRUCTURE_DAMAGE_MUL = structure_mul
+	sim.active = active_before
+	sim.world.static_solids = static_solids
+	sim.world.rebuild([], sim.towers, [])
 
 func check_roamer_roles() -> void:
 	for patrol in [false, true]:
