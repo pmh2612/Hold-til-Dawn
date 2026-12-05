@@ -65,6 +65,8 @@ func timeout_ui() -> void:
 	vote_panel.visible = not step.is_empty()
 	if not vote_panel.visible:
 		return
+	if main.front_end.how_to_play_panel != null:
+		main.front_end.how_to_play_panel.close()
 	var seconds: int = ceili(float(room.get("remainingMs", 0)) / 1000.0)
 	var names: String = ", ".join(PackedStringArray(room.get("vacancies", [])))
 	var choosing: bool = step in ["continue", "bot"]

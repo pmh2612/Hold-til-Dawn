@@ -12,11 +12,13 @@ func setup(host: Main) -> void:
 	main = host
 	HudLabels.style_title(%Title, main)
 	HudLabels.style_title(%ControlsButton, main)
+	HudLabels.style_title(%HowToPlayButton, main)
 	HudLabels.style_title(%Resume, main)
 	HudLabels.style_title(%Leave, main)
 	setup_audio()
 	setup_display()
 	%ControlsButton.pressed.connect(func(): main.front_end.controls_panel.open())
+	%HowToPlayButton.pressed.connect(func(): main.front_end.how_to_play_panel.open())
 	%Resume.pressed.connect(func(): main.pause_menu.paused = false)
 	%Leave.pressed.connect(func():
 		main.pause_menu.paused = false

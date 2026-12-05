@@ -951,6 +951,8 @@ func back_to_menu(why) -> void:
 	gameplay_hud.help_open = false
 	if front_end.controls_panel != null:
 		front_end.controls_panel.close()
+	if front_end.how_to_play_panel != null:
+		front_end.how_to_play_panel.close()
 	pause_menu.paused = false
 	inventory.drag_from = null
 	build_menu.close_build()
@@ -1283,6 +1285,8 @@ func _process(delta: float) -> void:
 		craft_open = false
 	inventory.keep_panels_in_reach(me_now)
 	if not ph in ["day", "dusk", "night"]:
+		if my_id != 0 and front_end.how_to_play_panel != null:
+			front_end.how_to_play_panel.close()
 		inventory.bag_open = false
 		pause_menu.paused = false
 		build_menu.close_build()

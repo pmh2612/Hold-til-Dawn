@@ -42,6 +42,16 @@ func press(code: int) -> void:
 	await get_tree().process_frame
 
 
+func find_button(node: Node, text: String) -> Button:
+	if node is Button and node.text == text:
+		return node
+	for child in node.get_children():
+		var found := find_button(child, text)
+		if found != null:
+			return found
+	return null
+
+
 func real_file_stamp() -> String:
 	return "%s:%d" % [FileAccess.file_exists(REAL_PATH), FileAccess.get_modified_time(REAL_PATH) if FileAccess.file_exists(REAL_PATH) else 0]
 
@@ -77,8 +87,20 @@ func _ready() -> void:
 	game = SpyMain.new()
 	game.sound.config_path = "user://how_to_play_panel_check_audio_tmp.cfg"
 	add_child(game)
-	game.set_process(false)
 	game.set_physics_process(false)
+	panel = game.front_end.how_to_play_panel
+	check(panel.clip_player().stream == null, "the shared panel starts without a clip")
+	var title_button := find_button(game.front_end.menu, "HOW TO PLAY")
+	check(title_button != null, "the title screen has a How to play button")
+	title_button.pressed.emit()
+	for i in 3:
+		await get_tree().process_frame
+	check(panel.is_open(), "the title screen opens the panel and it stays open")
+	await press(KEY_ESCAPE)
+	check(not panel.is_open(), "Esc closes the panel on the title screen")
+	if not shot_dir.is_empty():
+		await capture("title")
+	game.set_process(false)
 	game.start_local()
 	var s: GameSim = game.sim
 	s.add_player(2, "Scout", 0)
@@ -93,9 +115,37 @@ func _ready() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 
-	panel = load("res://ui/menu/how_to_play_panel.tscn").instantiate() as HowToPlayPanel
-	game.hud.get_parent().add_child(panel)
-	panel.setup(game)
+	game.pause_menu.paused = true
+	await get_tree().process_frame
+	var pause_button: Button = game.hud.get_node("PauseScreen/Box/HowToPlayButton")
+	check(pause_button.is_visible_in_tree(), "the pause screen shows a How to play button")
+	if not shot_dir.is_empty():
+		await capture("pause")
+	pause_button.pressed.emit()
+	check(panel.is_open() and game.pause_menu.paused, "the pause button opens the panel while paused")
+	panel.select("keys_and_chests")
+	check(panel.clip_player().stream != null and panel.clip_player().loop, "the keys and chests clip loads and loops")
+	check(panel.clip_player().is_playing(), "the keys and chests clip is playing")
+	await press(KEY_ESCAPE)
+	check(not panel.is_open() and game.pause_menu.paused, "Esc closes the panel and keeps the match paused")
+	await press(KEY_ESCAPE)
+	check(not game.pause_menu.paused, "a second Esc resumes the match")
+	game.pause_menu.paused = true
+	pause_button.pressed.emit()
+	s.end(false, "Test result")
+	game.on_snap(s.snapshot())
+	game._process(0.0)
+	check(not panel.is_open() and not game.pause_menu.paused, "ending the match closes the panel and pause screen")
+	panel.open()
+	game.back_to_menu("")
+	check(not panel.is_open(), "back to menu closes the panel")
+	game.start_local()
+	s = game.sim
+	s.add_player(2, "Scout", 0)
+	s.start_match()
+	game.my_id = 1
+	game.on_snap(s.snapshot())
+	panel.select(IDS[0])
 
 	var ids: Array = []
 	var populated := true
