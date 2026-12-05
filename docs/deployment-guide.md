@@ -264,7 +264,9 @@ One Compose stack runs the directory with its three workers in one container, ng
 
 ### 1. Build the image and matched clients
 
-On the build machine, check out the game revision to release with its submodule, fetch the SDK, then build the image and the desktop clients from that same revision:
+Run the **Release** workflow from the game repository Actions tab using **Run workflow**. Select the game revision, enter a unique `release_id` and the public `game_hostname`, and run it. The workflow pushes `ghcr.io/pmh2612/hold-til-dawn:<release_id>` to GHCR and uploads the matched macOS arm64 zip, Windows x86-64 executable and `RELEASE` manifest as an Actions artifact. Its job summary records the image digest and the game and server commits; use the recorded server commit on the host. The macOS build is unsigned or ad-hoc signed, as in a local build.
+
+As an alternative, on the build machine check out the game revision to release with its submodule, fetch the SDK, then build the image and desktop clients from that same revision:
 
 ```sh
 python3 tools/prepare_multiplayer.py
@@ -276,7 +278,7 @@ git -C multiplayer-server rev-parse HEAD
 
 The image holds the built directory, its production dependencies, the worker PCK and the official Godot 4.7.2 Linux x86-64 release template, whose SHA-512 is checked against Godot's published checksums. It is built for `linux/amd64`. The three-argument `package-release.sh` run is a `build-only` bundle; for Docker only its `clients/macOS/` and `clients/Windows/` exports are used, with `<game-hostname>` baked in as their WSS endpoint. Record the server commit printed by the last command; the host uses the same commit.
 
-Move the image to the host. The repo does not prescribe a registry; for example:
+For a local build, move the image to the host, for example:
 
 ```sh
 docker save hold-til-dawn:<release-id> | ssh <host> docker load
@@ -292,12 +294,14 @@ cd hold-til-dawn-server
 git checkout <server-commit>
 ```
 
-Create the gitignored `.env` with the public hostname and the release image, and the worker key:
+Create the gitignored `.env` with the public hostname and the release image, and the worker key. For a CI image, use `ghcr.io/pmh2612/hold-til-dawn:<release_id>` in place of the local image tag:
 
 ```sh
 printf 'GAME_HOST=%s\nHTD_IMAGE=%s\n' <game-hostname> hold-til-dawn:<release-id> > .env
 (umask 077; openssl rand -hex 32 > worker.key)
 ```
+
+For the CI path, run `docker compose --profile production pull` from the server checkout after setting `HTD_IMAGE`. If the GHCR package is private, first run `docker login ghcr.io` on the host with credentials permitted to read it. This pull replaces the local `docker save | ssh` transfer.
 
 Compose reads `.env` automatically and refuses to start if `GAME_HOST` or `HTD_IMAGE` is missing. Shell variables override `.env`, so unset any stale `GAME_HOST` or `HTD_IMAGE` in the operator shell. A one-shot root `init` container copies `worker.key` into a private volume owned by the unprivileged directory user with mode 0600 each time the stack starts; keep the host file private as well and never commit or distribute it.
 
@@ -415,4 +419,4 @@ Other debug flags from [Dev](../README.md#dev): `--server` starts the direct deb
 
 The exported-client, Linux/systemd, public TLS/DNS and Singapore VM release gates remain open. Drain and rollback, including a deliberately failed activation, have not yet been rehearsed on the target Linux host (see the README's [recovery, drain and rollback](../README.md#recovery-drain-and-rollback) section). Public-certificate WSS and exported-client validation remain release checks. See the README's [accepted risks and decisions for the three-room test](../README.md#accepted-risks-and-decisions-for-the-three-room-test).
 
-The Docker path has run only on macOS under `linux/amd64` emulation: the local profile with a real client, and the production profile with a self-signed certificate, the route checks and the drained release check. Public certificate issuance, DDNS updates, a Linux Docker host, and Docker upgrade and rollback have not been exercised.
+The CI workflow has not yet run on GitHub. The Docker path has run only on macOS under `linux/amd64` emulation: the local profile with a real client, and the production profile with a self-signed certificate, the route checks and the drained release check. Public certificate issuance, DDNS updates, a Linux Docker host, and Docker upgrade and rollback have not been exercised.
