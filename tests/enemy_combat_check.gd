@@ -1,5 +1,7 @@
 extends Node
 
+const T: float = GameSim.T
+
 var checks: int = 0
 var failed: bool = false
 var sim: GameSim
@@ -33,6 +35,7 @@ func _ready() -> void:
 	check_spitter_structure_details()
 	check_wrecker_ignores_player()
 	check_spitter()
+	check_night_roles()
 	check_safety()
 	check_wall_attacks_and_tower()
 	check_tower_wall()
@@ -50,6 +53,7 @@ func _ready() -> void:
 	check_chainwarden()
 	check_bio_cannon()
 	check_remaining_bosses()
+	check_breach_approach_route()
 	print(("ENEMY COMBAT FAILED" if failed else "ENEMY COMBAT ALL OK") + ": %d checks" % checks)
 	get_tree().quit(1 if failed else 0)
 
@@ -99,6 +103,479 @@ func step(seconds: float) -> Array:
 		if p.hp < hp:
 			impacts.append([sim.clock, hp - float(p.hp), sim.snapshot().en[0][9]])
 	return impacts
+
+func check_night_roles() -> void:
+	var sight: float = SimEnemies.GRUNT_HUNT_SIGHT
+	var leash: float = SimEnemies.GRUNT_DOOR_LEASH
+	var hunters: int = SimEnemies.MAX_HUNTERS_PER_PLAYER
+	var delay: float = SimEnemies.GRUNT_REACQUIRE_DELAY
+	var retreat: float = SimEnemies.SPITTER_RETREAT
+	var lead: float = SimEnemies.SPITTER_LEAD
+	var melee: float = SimEnemies.MELEE_WINDUP
+	var spit: float = SimEnemies.SPIT_WINDUP
+	SimEnemies.GRUNT_HUNT_SIGHT = 6 * T
+	SimEnemies.GRUNT_DOOR_LEASH = 12 * T
+	SimEnemies.MAX_HUNTERS_PER_PLAYER = 2
+	SimEnemies.GRUNT_REACQUIRE_DELAY = 2.0
+	SimEnemies.SPITTER_RETREAT = 2.5 * T
+	SimEnemies.SPITTER_LEAD = 0.6
+	SimEnemies.MELEE_WINDUP = 0.35
+	SimEnemies.SPIT_WINDUP = 0.35
+	check_grunt_choices()
+	check_grunt_leash_and_retaliation()
+	check_grunt_body_routes()
+	check_grunt_structure_pressure()
+	check_grunt_navigation_budget()
+	check_spitter_retreat_and_lead()
+	check_roamer_roles()
+	check_crowded_breach()
+	check_breach_navigation_budget()
+	SimEnemies.GRUNT_HUNT_SIGHT = sight
+	SimEnemies.GRUNT_DOOR_LEASH = leash
+	SimEnemies.MAX_HUNTERS_PER_PLAYER = hunters
+	SimEnemies.GRUNT_REACQUIRE_DELAY = delay
+	SimEnemies.SPITTER_RETREAT = retreat
+	SimEnemies.SPITTER_LEAD = lead
+	SimEnemies.MELEE_WINDUP = melee
+	SimEnemies.SPIT_WINDUP = spit
+
+func check_grunt_choices() -> void:
+	var door: Vector2 = GameSim.DOOR_POS[0]
+	var e = reset(GameSim.GRUNT)
+	e.pos = door + Vector2.LEFT * 4 * T
+	var p = sim.players[1]
+	p.pos = e.pos + Vector2.UP * 6.1 * T
+	step(0.25)
+	check(e.state == 0, "Unprovoked night Grunt ignores a player outside sight")
+	p.pos = e.pos + Vector2.UP * 3 * T
+	step(0.25)
+	check(e.state == 1 and e.target == p.id, "Unprovoked night Grunt hunts a visible player inside sight")
+	e.nodmg = 6.0
+	step(0.3)
+	check(e.state == 1, "A visible chosen target stays hunted without recent damage")
+	p.state = 1
+	step(0.05)
+	check(e.state == 0, "A chosen hunt ends immediately when its target goes down")
+
+	e = reset(GameSim.GRUNT)
+	e.pos = door + Vector2.LEFT * 4 * T + Vector2.UP * 2 * T
+	p.pos = e.pos + Vector2.DOWN * 2 * T
+	var second = SimEnemies.spawn_enemy(sim, GameSim.GRUNT, 0, 0, false, p.pos + Vector2.DOWN * 2 * T)
+	var first_choices: Array[int] = []
+	for i in 5:
+		step(0.05)
+		first_choices.append(int(e.state == 1) + int(second.state == 1))
+	check(1 in first_choices and first_choices.back() == 2, "Grunts with distinct ids scan on distinct ticks")
+
+	var ally = sim.players[2]
+	sim.phase = "lobby"
+	sim.add_player(3, "Isolated", 0)
+	sim.phase = "night"
+	var isolated = sim.players[3]
+	for priority in ["repair", "revive", "isolated", "nearest"]:
+		e = reset(GameSim.GRUNT)
+		e.pos = door + Vector2.LEFT * 4 * T
+		p.pos = e.pos + Vector2.UP * 2 * T
+		ally.state = 0
+		ally.inside = false
+		ally.pos = e.pos + Vector2.UP * 3 * T
+		ally.repair_kit_t = 0.25 if priority == "repair" else 0.0
+		ally.revive_p = 0.1 if priority == "revive" else 0.0
+		isolated.state = 0
+		isolated.inside = false
+		isolated.pos = e.pos + Vector2.DOWN * 5 * T
+		if priority == "nearest":
+			isolated.pos = e.pos + Vector2.DOWN * 1.5 * T
+		step(0.25)
+		var expected = ally if priority in ["repair", "revive"] else isolated
+		check(e.target == expected.id, "Grunt hunting respects %s priority" % priority)
+	sim.remove_character(3)
+
+	for retaliation in [false, true]:
+		e = reset(GameSim.GRUNT)
+		p.pos = door + Vector2.LEFT * 5 * T
+		e.pos = p.pos + Vector2.UP * 2.5 * T
+		if retaliation:
+			SimPlayers.hit(sim, e, 1.0, p)
+		for i in range(1, 5):
+			SimEnemies.spawn_enemy(sim, GameSim.GRUNT, 0, 0, false, p.pos + Vector2.from_angle(-PI / 2 + i * TAU / 5) * 2.5 * T)
+		step(0.25)
+		var chosen: int = sim.enemies.filter(func(g): return g.state == 1 and g.target == p.id and g.get("hunting", false)).size()
+		check(chosen == 2 - int(retaliation), "Five Grunts respect the per-player hunt cap with retaliation %s" % retaliation)
+
+func check_grunt_leash_and_retaliation() -> void:
+	var old_leash: float = SimEnemies.GRUNT_DOOR_LEASH
+	var old_delay: float = SimEnemies.GRUNT_REACQUIRE_DELAY
+	SimEnemies.GRUNT_DOOR_LEASH = 10 * T
+	SimEnemies.GRUNT_REACQUIRE_DELAY = 2.0
+	var door: Vector2 = GameSim.DOOR_POS[0]
+	var e = reset(GameSim.GRUNT)
+	var p = sim.players[1]
+	e.pos = door + Vector2.LEFT * 4 * T
+	e.spd = 2.5 * T
+	p.pos = e.pos + Vector2.LEFT * 2 * T
+	step(0.25)
+	var max_distance: float = 0.0
+	for i in 100:
+		p.pos += Vector2.LEFT * GameSim.SPEED * 0.05
+		step(0.05)
+		max_distance = maxf(max_distance, e.pos.distance_to(door))
+		if e.state != 1:
+			break
+	var turn: Vector2 = e.pos
+	check(max_distance <= SimEnemies.GRUNT_DOOR_LEASH + 0.01 and turn.distance_to(door) > SimEnemies.GRUNT_DOOR_LEASH - T and e.state == 0, "A chosen Grunt hunt turns back at its own door leash")
+	var resumed_early: bool = false
+	for i in 39:
+		p.pos = e.pos + Vector2.DOWN * 2 * T
+		step(0.05)
+		resumed_early = resumed_early or e.state == 1
+	check(not resumed_early and e.pos.distance_to(door) < turn.distance_to(door) - 3 * T, "Returning Grunt heads for its door and cannot hunt during the full re-acquire delay")
+	step(0.35)
+	check(e.state == 1, "Returning Grunt can start a new hunt once its re-acquire delay expires")
+
+	e = reset(GameSim.GRUNT)
+	e.pos = door + Vector2.LEFT * 4 * T
+	e.spd = 2.5 * T
+	p.pos = e.pos + Vector2.DOWN * 2 * T
+	step(0.25)
+	var ally = sim.players[2]
+	ally.state = 0
+	ally.inside = false
+	ally.pos = door + Vector2.LEFT * 14 * T
+	var hit_spot: Vector2 = e.pos
+	SimPlayers.hit(sim, e, 1.0, ally)
+	check(e.state == 1 and e.target == ally.id and e.anchor == hit_spot and not e.get("hunting", false), "A hit replaces a chosen hunt with retaliation anchored at the hit")
+	p.state = 2
+	e.spd = 2.25 * T
+	step(0.05)
+	check(e.has("nav_way") and Vector2(e.nav_goal).is_equal_approx(ally.pos), "A retaliating Grunt follows the ordinary waypoint route when it has a navigation turn")
+	step(2.95)
+	check(e.state == 1 and e.target == ally.id and e.pos.distance_to(door) > SimEnemies.GRUNT_DOOR_LEASH, "A Grunt retaliates past its door leash against a distant attacker")
+	ally.pos = hit_spot + Vector2.LEFT * 11.9 * T
+	e.spd = 1.8 * T
+	step(1.95)
+	check(e.state == 1 and e.nodmg < 5.0 and ally.pos.distance_to(hit_spot) < 12 * T, "Retaliation persists with an attacker inside its anchor just before five seconds")
+	step(0.15)
+	check(e.state != 1 and e.nodmg > 5.0 and e.pos.distance_to(hit_spot) < 12 * T, "Retaliation ends at the five-second damage timeout inside the anchor")
+	ally.pos = door + Vector2.LEFT * 19 * T
+	e.spd = 2.5 * T
+	step(7.0)
+	check(sim.doors[0] < GameSim.DOOR_HP, "A Grunt hit once on approach returns and attacks its door")
+
+	e = reset(GameSim.GRUNT)
+	e.pos = door + Vector2.LEFT * 4 * T
+	p.pos = e.pos + Vector2.DOWN * 4 * T
+	step(0.25)
+	sim.built_walls = [{"pos": e.pos + Vector2.DOWN * 2 * T, "vert": false}]
+	sim.world.rebuild([], sim.towers, sim.built_walls)
+	step(1.95)
+	check(e.state == 1 and not SimWorld.line_clear(sim, e.pos, p.pos), "A Grunt persists through a short loss of sight")
+	step(0.05)
+	check(e.state == 0, "A chosen hunt ends after two seconds without a clear line")
+
+	e = reset(GameSim.GRUNT)
+	e.pos = door + Vector2.LEFT * 4 * T
+	p.pos = e.pos + Vector2.DOWN * 2 * T
+	step(0.25)
+	var was_hunting: bool = e.state == 1
+	p.pos = Vector2.ZERO
+	p.inside = true
+	step(0.05)
+	check(was_hunting and e.state == 0 and e.hunt_after > sim.clock, "An active hunt ends when its target enters the unbreached base")
+	p.pos = e.pos + Vector2.DOWN * T
+	p.inside = false
+	step(0.05)
+	var told: bool = e.get("wind_kind", "") == "melee"
+	step(0.35)
+	check(told and e.state == 0 and e.hunt_after > sim.clock and p.hp < 1000.0, "A returning Grunt can tell and strike without resuming its hunt")
+	SimEnemies.GRUNT_DOOR_LEASH = old_leash
+	SimEnemies.GRUNT_REACQUIRE_DELAY = old_delay
+
+func check_grunt_body_routes() -> void:
+	var old_leash: float = SimEnemies.GRUNT_DOOR_LEASH
+	SimEnemies.GRUNT_DOOR_LEASH = 80 * T
+	var previous_solids: Array = sim.world.static_solids
+	for water in [false, true]:
+		var e = reset(GameSim.GRUNT)
+		var p = sim.players[1]
+		var mid: Vector2 = GameSim.DOOR_POS[0] + Vector2.LEFT * 5 * T
+		var half_width: float = 2 * T
+		sim.world.static_solids = [[mid + Vector2.UP * 25, 18.0, false], [mid + Vector2.DOWN * 25, 18.0, false]]
+		if water:
+			mid = Vector2(IslandMap.bridges[0][1]) + Vector2.DOWN * 4 * T
+			half_width = 2.9 * T
+			sim.world.static_solids = []
+		sim.world.rebuild([], sim.towers, [])
+		e.pos = mid + Vector2.LEFT * half_width
+		p.pos = mid + Vector2.RIGHT * half_width
+		e.spd = 2.5 * T
+		var clear: bool = SimWorld.line_clear(sim, e.pos, p.pos)
+		var fits: bool = sim.world.navigation_segment_clear(e.pos, p.pos, e.r, SimWorld.outside_navigation_walls, Vector2.INF)
+		check(clear and not fits and IslandMap.on_land(e.pos, e.r) and IslandMap.on_land(p.pos, e.r), "Grunt fixture separates sight from a walkable segment across %s" % ("water" if water else "a narrow gap"))
+		var hunting: bool = false
+		var reached_or_left: bool = false
+		var watch: Vector2 = e.pos
+		var since: float = 0.0
+		var longest: float = 0.0
+		for i in 400:
+			step(0.05)
+			hunting = hunting or e.state == 1
+			if hunting and (e.state != 1 or e.pos.distance_to(p.pos) <= e.r + 0.55 * T):
+				reached_or_left = true
+				break
+			if e.pos.distance_squared_to(watch) > pow(0.25 * T, 2):
+				watch = e.pos
+				since = sim.clock
+			longest = maxf(longest, sim.clock - since)
+		check(hunting and reached_or_left and e.has("nav_way") and longest < 2.0, "A hunting Grunt routes or gives up without stalling across %s (%.2f s)" % ["water" if water else "a narrow gap", longest])
+	sim.world.static_solids = previous_solids
+	sim.world.rebuild([], sim.towers, [])
+	SimEnemies.GRUNT_DOOR_LEASH = old_leash
+
+func check_grunt_structure_pressure() -> void:
+	var door: Vector2 = GameSim.DOOR_POS[0]
+	var losses: Array[float] = []
+	for circling in [false, true]:
+		reset(GameSim.GRUNT)
+		sim.enemies.clear()
+		var p = sim.players[1]
+		p.state = 0 if circling else 2
+		for i in 1200:
+			if i % 160 == 0 and i < 800:
+				var spawn_at: Vector2 = door + Vector2(-9, (i / 160 - 2) * 1.3) * T
+				SimEnemies.spawn_enemy(sim, GameSim.GRUNT, 0, 0, false, spawn_at)
+			if circling:
+				p.pos = door + Vector2.LEFT * 4.5 * T + Vector2.from_angle(i * 0.05 * GameSim.SPEED / (3 * T)) * 3 * T
+			step(0.05)
+		losses.append(GameSim.DOOR_HP - float(sim.doors[0]) + GameSim.BASE_HP - float(sim.base_hp))
+	check(losses[0] > 0.0 and losses[0] < GameSim.DOOR_HP + GameSim.BASE_HP and losses[1] >= 0.5 * losses[0], "Over 60 seconds Grunts deal at least half their undefended structure damage with a circling player (%s vs %s)" % [losses[1], losses[0]])
+
+func check_grunt_navigation_budget() -> void:
+	var old_cap: int = SimEnemies.MAX_HUNTERS_PER_PLAYER
+	var old_leash: float = SimEnemies.GRUNT_DOOR_LEASH
+	SimEnemies.MAX_HUNTERS_PER_PLAYER = 20
+	SimEnemies.GRUNT_DOOR_LEASH = 30 * T
+	var circle: Vector2 = field
+	var boss = reset(GameSim.BOSS, GameSim.IRONHIDE)
+	boss.pos = circle + Vector2.DOWN * 7 * T
+	var p = sim.players[1]
+	p.pos = circle + Vector2.RIGHT * 2.5 * T
+	var grunts: Array = []
+	var watches: Array = []
+	var hunt_steps: Array[int] = []
+	for i in 20:
+		var at: Vector2 = p.pos + Vector2.from_angle(i * TAU / 20) * 3.5 * T
+		var e = SimEnemies.spawn_enemy(sim, GameSim.GRUNT, 0, 0, false, at)
+		grunts.append(e)
+		watches.append([at, 0.0])
+		hunt_steps.append(0)
+	var max_updates: int = 0
+	var max_still: float = 0.0
+	var longest_boss_gap: float = 0.0
+	var boss_routed: float = 0.0
+	for i in 400:
+		p.pos = circle + Vector2.from_angle(i * 0.05 * GameSim.SPEED / (2.5 * T)) * 2.5 * T
+		var old_boss_nav: float = boss.get("nav_t", 0.0)
+		step(0.05)
+		max_updates = maxi(max_updates, sim.enemy_navigation_updates_this_tick)
+		if float(boss.nav_t) > old_boss_nav - 0.049:
+			boss_routed = sim.clock
+		longest_boss_gap = maxf(longest_boss_gap, sim.clock - boss_routed)
+		for j in grunts.size():
+			var e = grunts[j]
+			if e.state == 1 and e.target == p.id:
+				hunt_steps[j] += 1
+			if e.pos.distance_squared_to(watches[j][0]) > pow(0.25 * T, 2):
+				watches[j] = [e.pos, sim.clock]
+			max_still = maxf(max_still, sim.clock - float(watches[j][1]))
+	check(hunt_steps.min() >= 395, "Twenty Grunts hunt the moving player after their first staggered scan")
+	check(max_updates <= 2 and max_still < 2.0, "Twenty hunting Grunts keep moving within the two-calculation limit (%.2f s longest stillness)" % max_still)
+	check(boss_routed > 0.0 and longest_boss_gap <= 0.5, "The boss routes at least every half second among twenty hunters (%.2f s longest gap)" % longest_boss_gap)
+	SimEnemies.MAX_HUNTERS_PER_PLAYER = old_cap
+	SimEnemies.GRUNT_DOOR_LEASH = old_leash
+
+func check_spitter_retreat_and_lead() -> void:
+	var old_retreat: float = SimEnemies.SPITTER_RETREAT
+	var old_lead: float = SimEnemies.SPITTER_LEAD
+	SimEnemies.SPITTER_RETREAT = 2.5 * T
+	var e = reset(GameSim.SPITTER)
+	var p = sim.players[1]
+	var front: Vector2 = GameSim.DOOR_POS[0] + Vector2.LEFT * 4 * T
+	e.pos = front + Vector2.LEFT * 7 * T
+	e.spd = 2.5 * T
+	var farthest: float = 0.0
+	var retreats: bool = false
+	var walkable: bool = true
+	for i in 30:
+		p.pos = e.pos + Vector2.RIGHT * 1.5 * T
+		var old: Vector2 = e.pos
+		step(0.05)
+		retreats = retreats or e.pos.x < old.x
+		farthest = maxf(farthest, e.pos.distance_to(front))
+		walkable = walkable and IslandMap.on_land(e.pos, e.r)
+	check(retreats and walkable and farthest <= 8 * T and farthest > 7.5 * T, "Night Spitter backs away on walkable ground without leaving its eight-tile retreat range")
+	check(not sim.proj.is_empty(), "Night Spitter shoots at close range when its retreat would go beyond the limit")
+
+	e = reset(GameSim.SPITTER)
+	e.pos = front
+	e.spd = 2.5 * T
+	var player_start: Vector2 = e.pos + Vector2.RIGHT * 1.5 * T
+	var initial_distance: float = e.pos.distance_to(player_start)
+	for i in 300:
+		p.pos = e.pos + Vector2.RIGHT * 1.5 * T
+		step(0.05)
+	check(sim.proj.size() >= 8 and e.pos.distance_to(player_start) > initial_distance, "A followed Spitter retreats and fires at least eight times in 15 seconds (%d projectiles)" % sim.proj.size())
+
+	var led_hits: int = 0
+	var direct_hits: int = 0
+	var reversed_hits: int = 0
+	for dist in [3.0, 3.5, 4.0]:
+		SimEnemies.SPITTER_LEAD = 0.0
+		direct_hits += int(spit_crossing_hit(dist, false))
+		SimEnemies.SPITTER_LEAD = 0.6
+		led_hits += int(spit_crossing_hit(dist, false))
+		reversed_hits += int(spit_crossing_hit(dist, true))
+	check(led_hits > direct_hits, "Leading a running player improves hits across the Spitter's view (%s vs %s)" % [led_hits, direct_hits])
+	check(reversed_hits == 0, "A runner who reverses after the tell avoids the led spit")
+	e = reset(GameSim.SPITTER)
+	p.pos = e.pos + Vector2(-3, -0.25) * T
+	step(0.05)
+	var told_on_first: bool = e.get("wind_kind", "") == "player"
+	for i in 7:
+		p.pos.y -= GameSim.SPEED * 0.05
+		step(0.05)
+	var direct: Vector2 = e.pos.direction_to(p.pos)
+	check(told_on_first and sim.proj.size() == 1 and sim.proj[0].vel.normalized().is_equal_approx(direct), "A tell on the first observation fires without lead even when the target moves during it")
+	SimEnemies.SPITTER_RETREAT = old_retreat
+	SimEnemies.SPITTER_LEAD = old_lead
+
+func spit_crossing_hit(distance: float, reverse: bool) -> bool:
+	var e = reset(GameSim.SPITTER)
+	var p = sim.players[1]
+	e.cd = 0.15
+	p.pos = e.pos + Vector2(-distance, -2.5) * T
+	var speed: float = GameSim.SPEED
+	var told: bool = false
+	var fired: bool = false
+	for i in 32:
+		p.pos.y += speed * 0.05
+		step(0.05)
+		if not told and e.get("wind_kind", "") == "player":
+			told = true
+			if reverse:
+				speed = -speed
+		fired = fired or not sim.proj.is_empty()
+		SimEnemies.tick_proj(sim, 0.05)
+		if p.hp < 1000.0 or told and not e.has("wind_kind") and sim.proj.is_empty():
+			break
+	if reverse:
+		check(told and fired, "A reversal at %.1f tiles dodges a real projectile" % distance)
+	return p.hp < 1000.0
+
+func check_roamer_roles() -> void:
+	for patrol in [false, true]:
+		var e = reset(GameSim.GRUNT)
+		sim.phase = "day"
+		var p = sim.players[1]
+		e.home = e.pos
+		e.state = 4
+		if patrol:
+			e.chest_patrol = 99
+		p.pos = e.pos + Vector2.DOWN * 3 * T
+		step(0.05)
+		check(e.state == 1 and not e.get("hunting", false), "Daytime Grunt with patrol flag %s retains its roamer chase" % patrol)
+		p.pos = e.pos + Vector2.DOWN * 6 * T
+		step(5.05)
+		check(e.state == 4, "Daytime Grunt with patrol flag %s goes home after five seconds without a hit" % patrol)
+	for patrol in [false, true]:
+		var e = reset(GameSim.SPITTER)
+		e.home = e.pos
+		e.state = 4
+		e.spd = 2.5 * T
+		if patrol:
+			e.chest_patrol = 99
+		var p = sim.players[1]
+		p.pos = e.pos + Vector2.DOWN * 1.5 * T
+		var old: Vector2 = e.pos
+		step(0.05)
+		check(e.pos.is_equal_approx(old) and sim.proj.size() == 1 and sim.proj[0].vel.x == 0.0, "Daytime Spitter with patrol flag %s shoots straight away without retreating or leading" % patrol)
+	sim.phase = "night"
+
+func check_crowded_breach() -> void:
+	reset(GameSim.GRUNT)
+	sim.enemies.clear()
+	sim.players[1].state = 2
+	sim.doors[1] = 0.0
+	sim.broken[1] = true
+	var door: Vector2 = GameSim.DOOR_POS[1]
+	var watches: Array = []
+	for i in 8:
+		var at: Vector2 = door + Vector2((i % 4 - 1.5) * 1.3, -2.0 - 1.3 * (i / 4)) * T
+		if i < 2:
+			at = door + Vector2((2 * i - 1) * 0.38, -1.36) * T
+		SimEnemies.spawn_enemy(sim, GameSim.WRECKER if i < 2 or i % 2 == 0 else GameSim.GRUNT, 1, 0, false, at)
+		watches.append([at, 0.0])
+	var max_still: float = 0.0
+	var overlap: Dictionary = {}
+	var longest_overlap: float = 0.0
+	for i in 400:
+		step(0.05)
+		for j in sim.enemies.size():
+			var e = sim.enemies[j]
+			if e.get("swing", 0.0) > 0.0 or e.pos.distance_squared_to(watches[j][0]) > pow(0.25 * T, 2):
+				watches[j] = [e.pos, sim.clock]
+			max_still = maxf(max_still, sim.clock - float(watches[j][1]))
+			for k in range(j + 1, sim.enemies.size()):
+				var other = sim.enemies[k]
+				var pair: Vector2i = Vector2i(e.id, other.id)
+				if e.pos.distance_to(other.pos) < (e.r + other.r) * 0.5:
+					overlap[pair] = float(overlap.get(pair, 0.0)) + 0.05
+					longest_overlap = maxf(longest_overlap, overlap[pair])
+				else:
+					overlap.erase(pair)
+	check(sim.enemies.size() == 8 and sim.enemies.all(func(e): return SimWorld.inside_base(e.pos)), "Eight Grunts and Wreckers enter their crowded breached door within twenty seconds")
+	check(max_still < 5.0, "No regular in the breached-door crowd stays still for five seconds without attacking (%.2f s)" % max_still)
+	check(longest_overlap <= 1.0 + 0.00001, "Breaching enemies do not overlap by more than half their combined radii for over one second (%.2f s)" % longest_overlap)
+
+func check_breach_navigation_budget() -> void:
+	var boss = reset(GameSim.BOSS, GameSim.IRONHIDE)
+	boss.pos = field + Vector2.DOWN * 7 * T
+	var p = sim.players[1]
+	sim.doors[1] = 0.0
+	sim.broken[1] = true
+	var door: Vector2 = GameSim.DOOR_POS[1]
+	for i in 12:
+		var at: Vector2 = door + Vector2((i % 4 - 1.5) * 1.5, -15.0 - 1.5 * (i / 4)) * T
+		SimEnemies.spawn_enemy(sim, GameSim.WRECKER, 1, 0, false, at)
+	var routed: float = 0.0
+	var longest_gap: float = 0.0
+	var max_updates: int = 0
+	for i in 80:
+		p.pos = field + Vector2.from_angle(i * 0.05 * GameSim.SPEED / (2.5 * T)) * 2.5 * T
+		var old_nav: float = boss.get("nav_t", 0.0)
+		step(0.05)
+		if float(boss.nav_t) > old_nav - 0.049:
+			routed = sim.clock
+		longest_gap = maxf(longest_gap, sim.clock - routed)
+		max_updates = maxi(max_updates, sim.enemy_navigation_updates_this_tick)
+	check(routed > 0.0 and longest_gap <= 0.5 and max_updates <= 2, "The boss routes every half second within budget while twelve Wreckers approach a breach (%.2f s)" % longest_gap)
+
+func check_breach_approach_route() -> void:
+	var seeded: GameSim = GameSim.new()
+	seeded.add_player(1, "Defender", 2)
+	seeded.start_match(1)
+	seeded.players[1].state = 2
+	seeded.k = 5
+	seeded.phase = "night"
+	seeded.doors[2] = 0.0
+	var at: Vector2 = Vector2(351.7503, -1023.539)
+	var e = SimEnemies.spawn_enemy(seeded, GameSim.WRECKER, 2, 0, false, at)
+	for i in 600:
+		seeded.clock += 0.05
+		seeded.tick_enemies(0.05)
+		if seeded.base_hp < GameSim.BASE_HP:
+			break
+	check(SimWorld.inside_base(e.pos) and seeded.base_hp < GameSim.BASE_HP, "Wrecker passes close-spaced approach waypoints and attacks through the eastern breach")
 
 func check_wall_attacks_and_tower() -> void:
 	for kind in [GameSim.JUGGERNAUT, GameSim.PHANTOM]:

@@ -541,8 +541,11 @@ static func hit(sim: GameSim, e, dmg, p) -> void:
 	SimBosses.boss_on_hit(sim, e)
 	# Grunts retaliate by damage threat; bosses choose the nearest player in their own AI.
 	if e.type == GRUNT and (e.state <= 1 or e.state == 4):
+		var was_hunting: bool = sim.phase == "night" and not e.has("home") and e.get("hunting", false)
 		e.hits.append([sim.clock, p.id, dmg])
-		if e.state == 0 or e.state == 4:
+		if e.state == 0 or e.state == 4 or was_hunting:
+			if was_hunting:
+				e.erase("hunting")
 			e.state = 1
 			e.anchor = e.pos
 			e.target = p.id

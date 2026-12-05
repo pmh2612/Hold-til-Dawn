@@ -7,10 +7,17 @@ static var ENEMY_SPEED_MUL: float = AiSettings.get_current().enemy_speed
 static var MELEE_WINDUP: float = AiSettings.get_current().melee_windup
 static var SPIT_WINDUP: float = AiSettings.get_current().spit_windup
 static var SPITTER_STRUCTURE_DAMAGE_MUL: float = AiSettings.get_current().spitter_structure_damage_mul
+static var GRUNT_HUNT_SIGHT: float = AiSettings.get_current().grunt_hunt_sight_tiles * T
+static var GRUNT_DOOR_LEASH: float = AiSettings.get_current().grunt_door_leash_tiles * T
+static var MAX_HUNTERS_PER_PLAYER: int = AiSettings.get_current().max_hunters_per_player
+static var GRUNT_REACQUIRE_DELAY: float = AiSettings.get_current().grunt_reacquire_delay
+static var SPITTER_RETREAT: float = AiSettings.get_current().spitter_retreat_tiles * T
+static var SPITTER_LEAD: float = AiSettings.get_current().spitter_lead
 const ENEMY_NAVIGATION_LIMIT: int = 2
 const ROAM_SIGHT = 4.0 * T
 const GRUNT_ATTACK_INTERVAL: float = 1.0
 const SPITTER_ATTACK_INTERVAL: float = 1.25
+const SPIT_SPEED: float = 8 * T
 const WRECKER_ATTACK_INTERVAL: float = 1.25
 
 # constants shared with GameSim
@@ -101,9 +108,14 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 	# a copy: a Broodmother's summons join the list during the loop
 	var frame_dt: float = float(dt)
 	var batch = sim.enemy_batch
+	var night: bool = sim.phase == "night"
+	var players: Array = sim.players.values() if night else []
+	var hunters: Dictionary = {}
 	batch.clear()
 	for enemy in sim.enemies:
 		batch.append(enemy)
+		if night and enemy.type == GRUNT and enemy.state == 1 and enemy.hp > 0 and not enemy.has("home"):
+			hunters[enemy.target] = int(hunters.get(enemy.target, 0)) + 1
 	var start: int = 0 if batch.size() == 0 else sim.enemy_think_cursor % batch.size()
 	sim.enemy_think_cursor = start + 1
 	var index: int = 0
@@ -126,7 +138,7 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 				e.hp = 0.0
 				index += 1
 				continue
-		var night_regular: bool = sim.phase == "night" and e.type != BOSS and not e.has("home")
+		var night_regular: bool = night and e.type != BOSS and not e.has("home")
 		if night_regular and (e.get("stun_until", 0.0) > sim.clock or e.get("root_until", 0.0) > sim.clock) and e.has("wind_kind"):
 			e.erase("wind_kind")
 			e.swing = 0.0
@@ -139,6 +151,8 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 			continue
 		# a Broodmother's summons vanish with it (BAL-43)
 		if e.get("summon", false) and not sim.enemies.any(func(x): return x.id == e.owner and x.hp > 0):
+			if night_regular and e.type == GRUNT and e.state == 1:
+				hunters[e.target] -= 1
 			e.hp = 0.0
 			index += 1
 			continue
@@ -154,6 +168,8 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 			e.pos = SimWorld.move_actor(sim, old_pos, e.pos, e.r)
 			if night_regular:
 				tick_night_spitter_blocked(sim, e, old_pos, dt)
+				if e.state == 3 and e.get("spitter_moving", false):
+					mark_breach_crossing(sim, e, old_pos)
 			index += 1
 			continue
 		if e.state == 4:
@@ -167,10 +183,46 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 			e.target = seen.id
 			e.anchor = e.pos
 			e.nodmg = 0.0
-		var target_p = null
+			if night_regular and e.type == GRUNT:
+				hunters[e.target] = int(hunters.get(e.target, 0)) + 1
+		var night_grunt: bool = night_regular and e.type == GRUNT
+		var hunting: bool = night_grunt and e.state == 1 and e.get("hunting", false)
+		var hunt_clear: bool = false
+		var target_p = sim.players.get(e.target) if hunting else null
+		if hunting:
+			var on_leash: bool = e.pos.distance_squared_to(GameSim.DOOR_POS[e.door]) < GRUNT_DOOR_LEASH * GRUNT_DOOR_LEASH - 0.1
+			var reachable: bool = target_p != null and target_p.state == 0 and (not target_p.inside or SimPhases.any_breach(sim))
+			if on_leash and reachable:
+				hunt_clear = SimWorld.line_clear(sim, e.pos, target_p.pos)
+				e.hunt_blind = 0.0 if hunt_clear else float(e.get("hunt_blind", 0.0)) + dt
+			if not on_leash or not reachable or e.hunt_blind >= 2.0 - 0.000001 or (hunt_clear and e.get("stuck_t", 0.0) >= 1.75):
+				hunters[e.target] -= 1
+				e.state = 0
+				e.target = 0
+				e.erase("hunting")
+				e.hunt_after = sim.clock + GRUNT_REACQUIRE_DELAY
+				hunting = false
+				target_p = null
 		e.calm = e.get("calm", 0.0) - dt
-		if e.state == 1:
+		var returning: bool = night_grunt and sim.clock < e.get("hunt_after", 0.0)
+		if night_grunt and (e.state == 0 or e.state == 2) and not returning:
+			var scan_left: float = float(e.get("hunt_scan", 0.05 * (1 + int(e.id) % 5))) - dt
+			if scan_left <= 0.000001:
+				target_p = choose_grunt_hunt(sim, e, players, hunters)
+				scan_left = maxf(0.0, scan_left + 0.25)
+				if target_p != null:
+					e.state = 1
+					e.target = target_p.id
+					e.hunting = true
+					e.hunt_blind = 0.0
+					e.stuck_t = 0.0
+					hunters[e.target] = int(hunters.get(e.target, 0)) + 1
+					hunting = true
+					hunt_clear = true
+			e.hunt_scan = scan_left
+		if e.state == 1 and not hunting:
 			# FML-09: re-evaluate the top threat every 0.25 s
+			var previous_target = e.target
 			e.retarget_t = e.get("retarget_t", 0.0) - dt
 			if e.retarget_t <= 0:
 				e.retarget_t = 0.25
@@ -184,9 +236,15 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 				if e.state == 4:
 					index += 1
 					continue
+			if night_grunt and (e.state != 1 or e.target != previous_target):
+				hunters[previous_target] -= 1
+				if e.state == 1:
+					hunters[e.target] = int(hunters.get(e.target, 0)) + 1
 		# Regular enemies strike players in reach even while marching to a door or guarding a tower.
 		var close_player = null if night_regular and e.type == WRECKER else nearest_player(sim, e.pos, e.r + 0.55 * T)
 		if close_player != null:
+			if hunting:
+				e.stuck_t = 0.0
 			if e.cd <= 0:
 				if night_regular and e.type == GRUNT:
 					start_night_windup(sim, e, "melee", close_player.id, MELEE_WINDUP)
@@ -225,7 +283,7 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 		var breach_now: bool = SimPhases.any_breach(sim)
 		if e.state == 1:
 			goal = target_p.pos
-			arrived = e.pos.distance_to(goal) <= e.r + 0.4 * T and SimWorld.line_clear(sim, e.pos, goal)
+			arrived = e.pos.distance_to(goal) <= e.r + 0.4 * T and (hunt_clear if hunting else SimWorld.line_clear(sim, e.pos, goal))
 		elif e.state == 3:
 			# through any broken door to the generator
 			goal = Vector2.ZERO
@@ -234,19 +292,84 @@ static func tick_enemy_bodies(sim: GameSim, dt) -> void:
 		var use_base_nav: bool = in_base_now or ((goal_in_base or e.state == 3) and breach_now)
 		var outside: bool = not use_base_nav
 		if not arrived:
-			var way: Vector2 = base_waypoint(sim, e.pos, goal, float(e.r), int(e.door), float(e.get("stuck_t", 0.0))) if use_base_nav else Vector2(enemy_waypoint(sim, e, goal, true))
+			var way: Vector2 = goal
+			if hunting:
+				var walls: Array = SimWorld.outside_navigation_walls if outside else SimWorld.wall_rects(SimWorld.door_mask(sim))
+				if not hunt_clear or e.get("stuck_t", 0.0) >= 0.35 or not sim.world.navigation_segment_clear(e.pos, goal, e.r, walls, Vector2.INF):
+					way = enemy_waypoint(sim, e, goal, outside)
+			elif night_regular and e.state == 3:
+				way = breach_waypoint(sim, e, goal)
+			else:
+				way = base_waypoint(sim, e.pos, goal, float(e.r), int(e.door), float(e.get("stuck_t", 0.0))) if use_base_nav else Vector2(enemy_waypoint(sim, e, goal, true))
 			var step_vec: Vector2 = way - e.pos
 			if step_vec.length_squared() > 0.0001:
-				e.pos += step_vec.normalized() * minf(SimEnemies.movement_speed(sim, e) * dt, maxf(step_vec.length(), minf(SimEnemies.movement_speed(sim, e) * dt, e.pos.distance_to(goal))))
+				var speed_step: float = movement_speed(sim, e) * dt
+				if night_regular and e.state == 3:
+					e.pos += step_vec.limit_length(speed_step)
+				else:
+					e.pos += step_vec.normalized() * minf(speed_step, maxf(step_vec.length(), minf(speed_step, e.pos.distance_to(goal))))
+			if hunting:
+				e.pos = door_pos + Vector2(e.pos - door_pos).limit_length(GRUNT_DOOR_LEASH)
 		elif e.cd <= 0:
 			enemy_attack(sim, e, target_p)
 		e.pos = SimWorld.move_actor(sim, old_pos, e.pos, e.r)
 		if outside and not SimWorld.inside_base(e.pos, e.r + 2.0):
 			e.pos = SimWorld.push_out(e.pos, e.r)
+		if night_regular and e.state == 3 and not arrived:
+			mark_breach_crossing(sim, e, old_pos)
 		tick_blocked(sim, e, old_pos, arrived, dt)
 		index += 1
 	sim.enemies = sim.enemies.filter(func(e): return e.hp > 0)
 	separate(sim)
+
+static func choose_grunt_hunt(sim: GameSim, e, players: Array, hunters: Dictionary) -> Variant:
+	var door: Vector2 = GameSim.DOOR_POS[e.door]
+	var leash_squared: float = GRUNT_DOOR_LEASH * GRUNT_DOOR_LEASH
+	if e.pos.distance_squared_to(door) >= leash_squared:
+		return null
+	var best = null
+	var best_rank: int = -1
+	var best_distance: float = INF
+	var breached: bool = SimPhases.any_breach(sim)
+	for p in players:
+		if p.state != 0 or (p.inside and not breached) or p.pos.distance_squared_to(door) > leash_squared or int(hunters.get(p.id, 0)) >= MAX_HUNTERS_PER_PLAYER:
+			continue
+		var distance: float = e.pos.distance_squared_to(p.pos)
+		if distance > GRUNT_HUNT_SIGHT * GRUNT_HUNT_SIGHT:
+			continue
+		var rank: int = 2 if p.get("repair_kit_t", 0.0) > 0.0 or p.get("revive_p", 0.0) > 0.0 else 1
+		if rank == 1:
+			for ally in players:
+				if ally.id != p.id and ally.state == 0 and p.pos.distance_squared_to(ally.pos) <= 16 * T * T:
+					rank = 0
+					break
+		if rank < best_rank or (rank == best_rank and distance >= best_distance):
+			continue
+		if SimWorld.line_clear(sim, e.pos, p.pos):
+			best = p
+			best_rank = rank
+			best_distance = distance
+	return best
+
+static func breach_waypoint(sim: GameSim, e, goal: Vector2) -> Vector2:
+	var door: Vector2 = GameSim.DOOR_POS[e.door]
+	var outward: Vector2 = GameSim.DOOR_DIR[e.door]
+	if sim.doors[e.door] <= 0 and not SimWorld.inside_base(e.pos, -2.0):
+		if in_breach_lane(e.pos - door, outward, e.r):
+			return door - outward * (e.r + 0.9 * T)
+		if e.pos.distance_squared_to(door) > 9 * T * T:
+			# Hold an approach waypoint long enough to pass it before asking the grid again.
+			return enemy_waypoint(sim, e, door + outward * (e.r + 0.75 * T))
+	return base_waypoint(sim, e.pos, goal, e.r, e.door, float(e.get("stuck_t", 0.0)))
+
+static func in_breach_lane(offset: Vector2, outward: Vector2, radius: float) -> bool:
+	var depth: float = offset.dot(outward)
+	return depth >= -radius and depth <= radius + 0.85 * T and absf(offset.dot(outward.orthogonal())) <= GameSim.DOOR_GAP
+
+static func mark_breach_crossing(sim: GameSim, e, old_pos: Vector2) -> void:
+	var outward: Vector2 = GameSim.DOOR_DIR[e.door]
+	if sim.doors[e.door] <= 0 and in_breach_lane(old_pos - GameSim.DOOR_POS[e.door], outward, e.r) and Vector2(e.pos - old_pos).dot(outward) < 0.0:
+		e.breach_outward = outward
 
 static func enemy_attack(sim: GameSim, e, p) -> void:
 	var boss_: bool = e.type == BOSS
@@ -348,6 +471,9 @@ static func start_night_windup(sim: GameSim, e, kind: String, target, duration: 
 	e.swing = maxf(float(e.swing), duration + 0.15)
 
 static func tick_night_windup(sim: GameSim, e, dt: float) -> void:
+	var spit_target = sim.players.get(e.wind_target) if e.wind_kind == "player" else null
+	if spit_target != null:
+		observe_spit_target(sim, e, spit_target)
 	e.wind_left -= dt
 	if e.wind_left > 0.00001:
 		return
@@ -363,9 +489,19 @@ static func tick_night_windup(sim: GameSim, e, dt: float) -> void:
 			SimPlayers.hurt(sim, p, e.dmg)
 		e.cd = maxf(0.0, GRUNT_ATTACK_INTERVAL - MELEE_WINDUP) if valid else GRUNT_ATTACK_INTERVAL * 0.5
 	elif kind == "player":
-		var p = sim.players.get(target)
+		var p = spit_target
 		if p != null and p.state == 0 and (not p.inside or SimPhases.any_breach(sim)) and e.pos.distance_to(p.pos) <= 5.5 * T and SimWorld.line_clear(sim, e.pos, p.pos):
-			sim.proj.append({"pos": e.pos, "vel": (p.pos - e.pos).normalized() * 8 * T, "dmg": e.dmg, "ttl": 1.0})
+			var velocity: Vector2 = e.get("spit_tell_velocity", Vector2.INF)
+			var aim: Vector2 = p.pos - e.pos
+			if velocity.is_finite():
+				var flight_time: float = aim.length() / SPIT_SPEED
+				var speed_margin: float = SPIT_SPEED * SPIT_SPEED - velocity.length_squared()
+				if speed_margin > 0.0:
+					# Solve for when the projectile and the moving target would meet at full lead.
+					var along: float = aim.dot(velocity)
+					flight_time = (along + sqrt(along * along + speed_margin * aim.length_squared())) / speed_margin
+				aim += velocity * minf(flight_time, 1.0) * SPITTER_LEAD
+			sim.proj.append({"pos": e.pos, "vel": aim.normalized() * SPIT_SPEED, "dmg": e.dmg, "ttl": 1.0})
 		e.cd = maxf(0.0, SPITTER_ATTACK_INTERVAL - SPIT_WINDUP)
 	else:
 		# shortcut: structure spits land immediately; add projectile target metadata to show travel.
@@ -380,6 +516,16 @@ static func tick_night_windup(sim: GameSim, e, dt: float) -> void:
 			SimWalls.damage_wall(sim, e, target, dmg)
 		e.cd = maxf(0.0, SPITTER_ATTACK_INTERVAL - SPIT_WINDUP)
 
+static func observe_spit_target(sim: GameSim, e, p) -> Vector2:
+	var velocity: Vector2 = Vector2.INF
+	var since_last: float = sim.clock - float(e.get("spit_observed_at", -INF))
+	if e.get("spit_observed_target", -1) == p.id and since_last > 0.0 and since_last <= 0.1:
+		velocity = (p.pos - e.spit_observed_pos) / since_last
+	e.spit_observed_target = p.id
+	e.spit_observed_pos = p.pos
+	e.spit_observed_at = sim.clock
+	return velocity
+
 static func tick_night_spitter(sim: GameSim, e, dt: float) -> void:
 	var best = nearest_player(sim, e.pos, 8.0 * T, false)
 	var in_base: bool = SimWorld.inside_base(e.pos, e.r + 2.0)
@@ -392,9 +538,22 @@ static func tick_night_spitter(sim: GameSim, e, dt: float) -> void:
 	var kind: String = ""
 	var target = null
 	var arrived: bool = false
+	var velocity: Vector2 = Vector2.INF
 	if best != null:
+		velocity = observe_spit_target(sim, e, best)
 		goal = best.pos
-		arrived = e.pos.distance_to(goal) <= 5.5 * T and SimWorld.line_clear(sim, e.pos, goal)
+		var distance: float = e.pos.distance_to(goal)
+		arrived = distance <= 5.5 * T and SimWorld.line_clear(sim, e.pos, goal)
+		if distance < SPITTER_RETREAT and (e.cd > 0 or not arrived):
+			var front: Vector2 = GameSim.DOOR_POS[e.door] + GameSim.DOOR_DIR[e.door] * 4 * T
+			var rear: Vector2 = e.pos + Vector2(goal).direction_to(e.pos) * movement_speed(sim, e) * dt
+			var step_to: Vector2 = SimWorld.move_actor(sim, e.pos, rear, e.r)
+			if step_to.distance_squared_to(front) <= 64 * T * T and step_to.distance_squared_to(goal) > distance * distance + 0.01:
+				e.pos = step_to
+				e.spitter_moving = false
+				e.stuck_t = 0.0
+				e.retreat_front = front
+				return
 		kind = "player"
 		target = best.id
 	else:
@@ -416,13 +575,15 @@ static func tick_night_spitter(sim: GameSim, e, dt: float) -> void:
 	if arrived:
 		e.stuck_t = 0.0
 		if e.cd <= 0:
+			if kind == "player":
+				e.spit_tell_velocity = velocity
 			start_night_windup(sim, e, kind, target, SPIT_WINDUP)
 		return
 	var use_base: bool = in_base or ((kind == "generator" or SimWorld.inside_base(goal, e.r + 2.0)) and SimPhases.any_breach(sim))
 	var way: Vector2 = base_waypoint(sim, e.pos, goal, float(e.r), int(e.door), float(e.get("stuck_t", 0.0))) if use_base else Vector2(enemy_waypoint(sim, e, goal))
 	var step_v: Vector2 = way - e.pos
 	if step_v.length_squared() > 0.0001:
-		e.pos += step_v.normalized() * SimEnemies.movement_speed(sim, e) * dt
+		e.pos += step_v.limit_length(movement_speed(sim, e) * dt)
 	if not use_base:
 		e.pos = SimWorld.push_out(e.pos, e.r)
 
@@ -591,7 +752,20 @@ static func separate(sim: GameSim) -> void:
 	# Resolve scenery once per body after all pair corrections, not once per pair.
 	for i in range(n):
 		var e = sim.enemies[i]
-		e.pos = SimWorld.move_actor(sim, sim.sep_pos[i], sim.sep_pos[i], sim.sep_r[i], SimBosses.ignores_scenery(e))
+		var separated: Vector2 = sim.sep_pos[i]
+		if e.has("breach_outward"):
+			# Preserve sideways spacing and forwards pushes as bodies move through the gap.
+			var outward: Vector2 = e.breach_outward
+			separated -= outward * maxf(0.0, (separated - e.pos).dot(outward))
+			e.erase("breach_outward")
+		if e.has("retreat_front"):
+			if separated.distance_squared_to(e.retreat_front) > 64 * T * T:
+				separated = e.pos
+			e.erase("retreat_front")
+		if sim.phase == "night" and e.get("hunting", false) and not e.has("home"):
+			var door: Vector2 = GameSim.DOOR_POS[e.door]
+			separated = door + (separated - door).limit_length(GRUNT_DOOR_LEASH)
+		e.pos = SimWorld.move_actor(sim, separated, separated, sim.sep_r[i], SimBosses.ignores_scenery(e))
 
 static func spawn_pos(sim: GameSim, door, dist_tiles, any_side) -> Variant:
 	return spawn_position(sim, int(door), float(dist_tiles), any_side)
@@ -614,8 +788,27 @@ static func night_spawn_position(sim: GameSim, door: int, type: int, min_distanc
 		if sim.players.values().any(func(p): return p.state == 0 and Vector2(p.pos).distance_squared_to(at) < pow(1.5 * T, 2)): continue
 		if off_camera and sim.players.values().any(func(p): return p.state == 0 and absf(p.pos.x - at.x) < SimRoamers.VIEW_HALF.x + 2 * T and absf(p.pos.y - at.y) < SimRoamers.VIEW_HALF.y + 2 * T): continue
 		if sim.enemies.any(func(e): return e.hp > 0 and Vector2(e.pos).distance_squared_to(at) < pow(float(e.r) + radius + 4.0, 2)): continue
+		if type != BOSS and not night_spawn_reachable(sim.world, at, centre + GameSim.DOOR_DIR[door] * 4 * T, radius): continue
 		return at
 	return Vector2.INF
+
+static func night_spawn_reachable(world: WorldGeometry, at: Vector2, front: Vector2, radius: float) -> bool:
+	var walls: Array = SimWorld.outside_navigation_walls
+	if world.navigation_segment_clear(at, front, radius, walls, Vector2.INF):
+		return true
+	var grid: AStarGrid2D = world.get_navigation_grid(radius, walls).grid
+	var start: Vector2i = world.open_cell_fast(grid, at)
+	var finish: Vector2i = world.open_cell_fast(grid, front)
+	# A fitting body can still be trapped on the wrong side of the nearest grid point.
+	if not world.navigation_segment_clear(at, Vector2(start) * T, radius, walls, Vector2.INF):
+		return false
+	var path: PackedVector2Array = grid.get_point_path(start, finish)
+	if path.is_empty():
+		return false
+	for i in range(1, path.size()):
+		if not world.navigation_segment_clear(path[i - 1], path[i], radius, walls, Vector2.INF):
+			return false
+	return true
 
 # Slow movement only; attack cooldowns and special timers still run in real time.
 static func movement_speed(sim: GameSim, e) -> float:

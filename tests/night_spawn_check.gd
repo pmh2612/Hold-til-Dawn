@@ -422,4 +422,44 @@ func run() -> void:
 	world.static_solids = []
 	world.rebuild(sim.nodes, sim.towers)
 	check(world.waypoint_fast(Vector2(400, 0), Vector2(650, 0), 16.0, walls) == Vector2(650, 0), "removing a blocker invalidates the old navigation route")
+	check_spawn_reachability()
 	print(("NIGHT SPAWN FAILED" if failed else "NIGHT SPAWN ALL OK") + ": %s checks" % [checks])
+
+func check_spawn_reachability() -> void:
+	var sim: GameSim = GameSim.new()
+	sim.add_player(1, "Defender", 2)
+	sim.start_match(2)
+	prepare(sim, 5)
+	var boss_position: Vector2 = SimEnemies.night_spawn_position(sim, 1, GameSim.BOSS)
+	check(boss_position.is_equal_approx(Vector2(824.25311279, 646.29199219)) and sim.rng.state == 7483708920899584422, "a fixed-seed boss birth uses its previous position and RNG state")
+	sim.players[1].state = 2
+	var saved_solids: Array = sim.world.static_solids
+	for off_camera in [false, true]:
+		var radius: float = SimNightSpawns.TOPUP_MIN if off_camera else SimEnemies.NIGHT_SPAWN_MIN
+		sim.rng.seed = 42
+		var original: Vector2 = SimEnemies.night_spawn_position(sim, 1, GameSim.SPITTER, radius, radius, off_camera)
+		check(original.is_finite(), "the open fixture has a regular spawn position")
+		if not original.is_finite():
+			continue
+		var pocket: Array = []
+		for i in 8:
+			pocket.append([original + Vector2.from_angle(i * TAU / 8) * 42.0, 12.0, false])
+		sim.world.static_solids = saved_solids + pocket
+		sim.world.rebuild(sim.nodes, sim.towers)
+		sim.rng.seed = 42
+		var birth: Vector2 = SimEnemies.night_spawn_position(sim, 1, GameSim.SPITTER, radius, radius, off_camera)
+		check(birth.is_finite() and birth.distance_to(original) > 42.0, "the spawn ring skips a sealed pocket that fits a Spitter")
+		if birth.is_finite():
+			var e = SimEnemies.spawn_enemy(sim, GameSim.SPITTER, 1, 0, false, birth)
+			for i in 600:
+				sim.clock += 0.05
+				sim.tick_enemies(0.05)
+				if sim.doors[1] < GameSim.DOOR_HP:
+					break
+			check(e.pos.distance_to(GameSim.DOOR_POS[1]) < 7 * GameSim.T and sim.doors[1] < GameSim.DOOR_HP, "the alternate birth reaches and damages its assigned door")
+			sim.enemies.clear()
+			sim.doors[1] = GameSim.DOOR_HP
+		sim.world.static_solids = saved_solids
+		sim.world.rebuild(sim.nodes, sim.towers)
+		sim.rng.seed = 42
+		check(SimEnemies.night_spawn_position(sim, 1, GameSim.SPITTER, radius, radius, off_camera) == original, "opening the pocket restores the original spawn candidate")
