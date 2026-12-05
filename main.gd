@@ -1270,7 +1270,8 @@ func _process(delta: float) -> void:
 		self._move(minf(dt, 0.05))
 	var ph = snap.get("ph", "")
 	var in_game = ph in ["day", "dusk", "night", "result"]
-	menu_panel.visible = ph == ""
+	menu_panel.visible = ph == "" and not directory_open
+	front_end.browser_panel.visible = ph == "" and directory_open
 	lobby_panel.visible = ph == "lobby"
 	banner.visible = phase_banner_visible(ph)
 	front.visible = not in_game

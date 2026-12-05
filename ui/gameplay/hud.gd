@@ -101,7 +101,11 @@ func draw_overlay(c, ph) -> void:
 		var size = int(p.size * (1.0 + 0.5 * clampf((k - 0.8) * 5.0, 0, 1)))
 		var col: Color = p.col
 		col.a = clampf(k * 2.0, 0, 1)
-		main.text(c, sp - Vector2(30, 0), p.text, size, col, 1, 60)
+		var width: float = popup_text_width(main.font_ui, p.text, size)
+		main.text(c, sp - Vector2(width * 0.5, 0), p.text, size, col, 1, width)
+
+static func popup_text_width(font: Font, text: String, size: int) -> float:
+	return maxf(60.0, font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x)
 
 static func rescue_countdown_active(snapshot: Dictionary) -> bool:
 	return snapshot.get("ph", "") == "night" and int(snapshot.get("k", 0)) == 5 and float(snapshot.get("ext", -1.0)) >= 0

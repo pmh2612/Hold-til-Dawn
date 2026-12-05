@@ -203,7 +203,7 @@ func _run() -> void:
 	carol.front_end.create_btn.pressed.emit()
 	await _wait_for("five-human crew", func(): return alice.snap.ps.size() == 5)
 	await _wait_for("full room published", func(): return not guest.directory.rooms[room].joinable)
-	assert(guest.front_end.room_rows.any(func(row): return row.id == room and row.join.disabled and row.info.text.ends_with("Full")))
+	assert(guest.front_end.room_rows.any(func(row): return row.id == room and row.join.disabled and row.info.text == "FULL"))
 	guest._request_room(room)
 	assert(guest.connection == Client.Connection.DIRECTORY and guest.assignments == 0)
 	guest.directory.rooms[room].joinable = true
@@ -247,7 +247,7 @@ func _run() -> void:
 		return crew.all(func(client): return client.snap.room.ready.is_empty() and client.snap.ps[bob.my_id][1] == 1)
 	)
 	alice._lobby_ui()
-	assert(alice.front_end.start_btn.disabled and alice.front_end.lobby_hint.text.contains("Ready"))
+	assert(alice.front_end.start_btn.disabled and alice.front_end.ready_check.text.contains("Ready"))
 	for client in crew:
 		client.front_end.ready_btn.pressed.emit()
 	await _wait_for("all humans readied again", func(): return alice.snap.room.ready.size() == 3)

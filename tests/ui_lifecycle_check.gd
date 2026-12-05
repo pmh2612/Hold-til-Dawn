@@ -71,6 +71,10 @@ func run() -> void:
 		game.sim.start_match()
 		await process_frame
 		check(game.sim.phase == "day", "cycle %d: solo match starts" % cycle)
+		if cycle == 0:
+			var label := "+1 titanium"
+			var required: float = game.font_ui.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 21).x
+			check(HudUi.popup_text_width(game.font_ui, label, 21) >= required, "resource popup fits the full titanium label without clipping")
 		game.gameplay_hud.help_open = true
 		game.minimap.map_big = true
 		game.inventory.drop_prompt_open = true

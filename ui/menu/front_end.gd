@@ -16,10 +16,8 @@ var mode_opt = OptionButton.new()
 var start_btn = Button.new()
 var bot_row = HBoxContainer.new()
 var roster = []
-var lobby_hint = Label.new()
 # build_ui creates and parents this label; allocating here would leave an orphan when it is replaced.
 var lobby_count: Label
-var role_cards = []
 var bot_buttons = []
 var portraits = {}
 var play_btn: Button
@@ -30,6 +28,45 @@ var refresh_btn := Button.new()
 var cancel_btn := Button.new()
 var room_rows: Array = []
 var ready_btn := Button.new()
+var browser_panel := PanelContainer.new()
+var browser_name := LineEdit.new()
+var browser_notice := Label.new()
+var connection_label := Label.new()
+var room_list := VBoxContainer.new()
+var pickers: Array = []
+
+var lobby_title: Label
+var room_kind: Label
+var ready_count: Label
+var lobby_role_heading := Label.new()
+var lobby_role_detail := Label.new()
+var lobby_checklist := VBoxContainer.new()
+var engineer_check := Label.new()
+var ready_check := Label.new()
+var access_check := Label.new()
+var waiting_label := Label.new()
+var waiting_panel: PanelContainer
+var mode_note: Label
+var mode_buttons: Array = []
+var shown_mode := -1
+var shown_mode_enabled := true
+var ready_is_primary := false
+
+class DashedPanel extends PanelContainer:
+	var dashed := false
+	var dash_color := Color("2C4050")
+
+	func _draw() -> void:
+		if not dashed:
+			return
+		var w := size.x
+		var h := size.y
+		for x in range(0, int(w), 8):
+			draw_line(Vector2(x, 0), Vector2(minf(x + 5, w), 0), dash_color)
+			draw_line(Vector2(x, h - 1), Vector2(minf(x + 5, w), h - 1), dash_color)
+		for y in range(0, int(h), 8):
+			draw_line(Vector2(0, y), Vector2(0, minf(y + 5, h)), dash_color)
+			draw_line(Vector2(w - 1, y), Vector2(w - 1, minf(y + 5, h)), dash_color)
 
 var audio_credits: AcceptDialog
 ## The one Controls panel, shared by the title screen and the pause screen; build_ui creates it.
@@ -51,17 +88,18 @@ func directory_ui() -> void:
 	var online: bool = main.directory.state == Main.LobbyClient.State.ONLINE
 	var offline: bool = main.directory.state in [Main.LobbyClient.State.CLOSED, Main.LobbyClient.State.OFFLINE, Main.LobbyClient.State.DEGRADED]
 	var idle: bool = main.connection == Main.Connection.DIRECTORY
-	play_btn.visible = not main.directory_open
+	play_btn.visible = true
 	# Play Solo stays on the title screen in every main.directory state, so an offline server never blocks a crew
 	if solo_btn:
 		solo_btn.visible = not main.solo
-	directory_controls.visible = main.directory_open
-	create_btn.visible = online
+	directory_controls.visible = true
+	create_btn.visible = true
 	create_btn.disabled = not idle or not main.directory.create_available
 	refresh_btn.visible = online or offline
 	refresh_btn.disabled = not idle
 	refresh_btn.text = "Refresh" if online else "Retry"
 	cancel_btn.visible = main.directory_open and main.connection <= Main.Connection.ADMITTED
+	cancel_btn.text = "<  BACK" if idle else "CANCEL JOIN"
 	var detail := main.notice
 	if main.directory_open and idle:
 		if offline:
@@ -75,19 +113,36 @@ func directory_ui() -> void:
 		elif online and main.directory.rooms.is_empty() and main.notice.is_empty():
 			detail = "No rooms available."
 	main.status.text = detail
-	var ids: Array = main.directory.rooms.keys()
+	browser_notice.text = detail
+	connection_label.text = "●  Server online  ·  %d rooms" % main.directory.rooms.size() if online else ("●  Connecting…" if not offline else "●  Server offline")
+	connection_label.add_theme_color_override("font_color", Color("7FD6A8") if online else Color("F2B544"))
+	var ids: Array = []
+	if online:
+		for joinable in [true, false]:
+			for id in main.directory.rooms:
+				if main.directory.rooms[id].joinable == joinable:
+					ids.append(id)
+	while room_rows.size() < ids.size():
+		add_room_row()
 	for i in room_rows.size():
 		var row: Dictionary = room_rows[i]
-		row.panel.visible = online and i < ids.size()
+		row.panel.visible = i < ids.size()
 		row.id = ids[i] if row.panel.visible else ""
 		if row.panel.visible:
 			var room: Dictionary = main.directory.rooms[row.id]
-			var state := str({"waiting": "Waiting", "playing": "Running", "timeout": "Paused",
-				"result": "Results", "recovering": "Recovering"}.get(room.state))
+			var state := str({"waiting": "WAITING", "playing": "RUNNING", "timeout": "PAUSED", "result": "RESULTS", "recovering": "RECOVERING"}.get(room.state, room.state)).to_upper()
 			if room.state == "waiting" and room.available == 0:
-				state = "Full"
+				state = "FULL"
 			row.heading.text = room.name
-			row.info.text = "%d/5  ·  %s  ·  %s" % [room.humans, GameSim.MODES[room.mode], state]
+			row.crew.text = "%d/5" % room.humans
+			for pip in row.pips.size():
+				row.pips[pip].color = (GOLD if room.joinable else Color("8499AC")) if pip < room.humans else Color("334955")
+			row.difficulty.text = GameSim.MODES[room.mode]
+			row.info.text = state
+			var state_color = Color("7FD6A8") if state == "WAITING" else Color("F2B544") if state in ["RUNNING", "PAUSED", "RECOVERING"] else Color("A8B7C4")
+			row.info.add_theme_color_override("font_color", state_color)
+			row.chip.add_theme_stylebox_override("panel", self.ui_style(Color("101B25"), state_color.darkened(0.45), 1, 3))
+			row.panel.add_theme_stylebox_override("panel", self.ui_style(Color("152330") if room.joinable else Color("101B25"), Color("2C4050") if room.joinable else Color("263541"), 1, 5))
 			row.join.disabled = not idle or not room.joinable
 
 func lobby_ui() -> void:
@@ -104,122 +159,203 @@ func lobby_ui() -> void:
 	for i in roster.size():
 		var row = roster[i]
 		var occupied: bool = i < ids.size() and main.snap.ps.has(ids[i])
+		var id: int = int(ids[i]) if occupied else 0
+		var bot: bool = occupied and (id < 0 or id in bots)
+		var own: bool = occupied and id == main.my_id
 		row.solo_role.visible = main.solo and i > 0
-		row.badge.visible = not row.solo_role.visible
 		if row.solo_role.visible:
-			row.solo_role.select(int(main.snap.ps[ids[i]][1]) + 1 if occupied else 0)
+			row.solo_role.select(int(main.snap.ps[id][1]) + 1 if occupied else 0)
 		row.icon.visible = occupied
+		row.slot_number.visible = not occupied
+		row.slot_number.text = "%02d" % [i + 1]
+		row.state.visible = occupied and not main.solo
+		row.leader.visible = occupied and id == main.snap.leader
+		row.you.visible = own
+		row.card.dashed = not occupied
 		if occupied:
-			var id: int = int(ids[i])
 			var p = main.snap.ps[id]
-			var bot: bool = id < 0 or id in bots
 			eng = eng or p[1] == 2
-			row.name.text = Cs.s(p[0]) + ("  / YOU" if id == main.my_id else "")
-			# A managed room reports readiness; a direct room names the local player, remote humans and AI.
-			# Both a negative bot id and a managed bot identifier mean an AI teammate.
-			var readiness: String = "Ready" if id in ready_peers else "Not ready"
-			var who: String = "AI teammate" if bot else (readiness if managed else ("You" if id == main.my_id else "Crew"))
-			row.meta.text = Cs.s(GameSim.ROLES[p[1]]) + "  ·  " + who
-			row.badge.text = "LEADER" if id == main.snap.leader else ("BOT" if bot else ("READY" if id in ready_peers else "CREW"))
-			row.badge.add_theme_color_override("font_color", Main.ROLE_COL[p[1]])
+			row.name.text = Cs.s(p[0])
+			row.meta.text = Cs.s(GameSim.ROLES[p[1]])
+			row.badge.text = "BOT" if bot else (("✓ READY" if id in ready_peers else "NOT READY") if managed else "CREW")
 			row.icon.texture = self.portrait(p[1])
 			row.name.modulate = Color.WHITE
+			row.face.add_theme_stylebox_override("panel", self.ui_style(Color("101B25"), Main.ROLE_COL[p[1]], 1, 1))
 		else:
 			row.name.text = "Open crew slot"
-			row.name.modulate = Color("64788A")
+			row.name.modulate = Color("8499AC")
 			row.meta.text = "Add a bot to fill this slot" if can_manage_bots else "Waiting for a crewmate"
-			row.badge.text = "%02d" % [i + 1]
-			row.badge.add_theme_color_override("font_color", Color("435768"))
+			row.badge.text = ""
+			row.face.add_theme_stylebox_override("panel", self.ui_style(Color.TRANSPARENT, Color("2C4050"), 1, 1))
+		row.card.add_theme_stylebox_override("panel", self.ui_style(Color("2A2118") if own else (Color("152330") if occupied else Color.TRANSPARENT), Color("F2B544") if own else (Color("2C4050") if occupied else Color.TRANSPARENT), 1, 6))
+		row.card.queue_redraw()
+		var ready: bool = occupied and managed and id in ready_peers and not bot
+		var waiting: bool = occupied and managed and not ready and not bot
+		row.state.add_theme_stylebox_override("panel", self.ui_style(Color("7FD6A8") if ready else Color("101B25") if bot else Color.TRANSPARENT, Color("7FD6A8") if ready else Color("8499AC") if bot else Color("F2B544") if waiting else Color("435768"), 1, 2))
+		row.badge.add_theme_color_override("font_color", Color("0D1823") if ready else Color("A8B7C4") if bot or not managed else Color("F2B544"))
+	lobby_title.text = str(room.get("name", "CREW")) if managed and not str(room.get("name", "")).is_empty() else "CREW"
+	room_kind.text = "Crew room" if managed else ""
 	lobby_count.text = "%d / 5 CREW" % [main.snap.ps.size()]
+	ready_count.text = "%d OF %d READY" % [ready_peers.size(), humans]
+	ready_count.visible = managed
 	lobby_text.text = main.snap.get("msg", "")
-	start_btn.text = "START EXPEDITION  >" if leader else "WAITING FOR LEADER"
+	start_btn.text = "START EXPEDITION  >"
 	var reason := ""
-	# a development room with a bot may start from one Ready human
+	var ready_reason := ""
+	# A development room with a bot may start from one Ready human.
 	var dev_start := development and not bots.is_empty() and not ready_peers.is_empty()
 	if dev_start:
-		start_btn.text = "DEVELOPMENT START  >" if leader else "WAITING FOR LEADER"
+		start_btn.text = "DEVELOPMENT START  >"
+	if managed and ready_peers.size() != humans and not dev_start:
+		var waiting: int = humans - ready_peers.size()
+		ready_reason = "1 player still needs to mark Ready." if waiting == 1 else "%d players still need to mark Ready." % waiting
 	if not eng:
 		reason = "An Engineer is required to start."
-	elif managed and ready_peers.size() != humans and not dev_start:
-		var waiting: int = humans - ready_peers.size()
-		reason = "1 player still needs to mark Ready." if waiting == 1 else "%d players still need to mark Ready." % waiting
+	elif not ready_reason.is_empty():
+		reason = ready_reason
+	start_btn.visible = leader
 	start_btn.disabled = not leader or not reason.is_empty()
-	lobby_hint.text = reason if not reason.is_empty() else "Ready"
-	lobby_hint.modulate = Color("F2B544") if not reason.is_empty() else Color("89A498")
-	if not main.snap.ps.has(main.my_id):
-		lobby_hint.text = "Lobby full or match running. Rejoin later."
+	engineer_check.text = "✓  Engineer in the crew" if eng else "○  An Engineer is required to start."
+	engineer_check.add_theme_color_override("font_color", Color("7FD6A8") if eng else Color("F2B544"))
+	ready_check.visible = managed
+	var everyone_ready: bool = ready_reason.is_empty()
+	ready_check.text = ("✓  Development start is available" if dev_start else "✓  Every human is marked Ready") if everyone_ready else "○  " + ready_reason
+	ready_check.add_theme_color_override("font_color", Color("7FD6A8") if everyone_ready else Color("F2B544"))
+	access_check.visible = not main.snap.ps.has(main.my_id)
+	access_check.text = "Lobby full or match running. Rejoin later."
 	lobby_role.disabled = not main.snap.ps.has(main.my_id)
 	if main.snap.ps.has(main.my_id) and not lobby_role.has_focus():
 		lobby_role.selected = main.snap.ps[main.my_id][1]
+	var selected_role: int = lobby_role.selected
+	lobby_role_heading.text = ROLE_INFO[selected_role][0]
+	lobby_role_heading.add_theme_color_override("font_color", Main.ROLE_COL[selected_role])
+	lobby_role_detail.text = "·  " + ROLE_INFO[selected_role][1]
 	mode_opt.disabled = not leader
+	mode_note.visible = not leader
+	mode_opt.selected = main.snap.mode
+	self.update_mode_segments()
 	ready_btn.visible = managed
 	ready_btn.disabled = not main.snap.ps.has(main.my_id)
-	ready_btn.text = "Mark not ready" if main.my_id in ready_peers else "Mark ready"
+	var self_ready: bool = main.my_id in ready_peers
+	ready_btn.text = ("Mark not ready" if self_ready else "Mark ready") if leader else ("Mark not ready" if self_ready else "MARK READY")
+	self.set_ready_primary(managed and not leader and not self_ready)
+	waiting_panel.visible = not leader
 	bot_row.visible = can_manage_bots and not main.solo
 	if bot_buttons.size() == 2:
 		bot_buttons[0].disabled = ids.size() >= 5
 		bot_buttons[1].disabled = not ids.any(func(id): return id < 0 or id in bots)
-	if not mode_opt.has_focus():
-		mode_opt.selected = main.snap.mode
-	self.update_role_cards()
+	self.update_role_pickers()
+	for picker in pickers:
+		if picker.option == lobby_role:
+			for button in picker.buttons:
+				button.disabled = lobby_role.disabled
+
+func add_room_row() -> void:
+	var panel := PanelContainer.new()
+	room_list.add_child(panel)
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 8)
+	panel.add_child(line)
+	var heading = self.ui_label("", 12)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	line.add_child(heading)
+	var crew_box := HBoxContainer.new()
+	crew_box.custom_minimum_size.x = 82
+	crew_box.add_theme_constant_override("separation", 2)
+	crew_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	line.add_child(crew_box)
+	var pips := []
+	for i in 5:
+		var pip := ColorRect.new()
+		pip.custom_minimum_size = Vector2(5, 8)
+		pip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		crew_box.add_child(pip)
+		pips.append(pip)
+	var crew = self.ui_label("", 10, Color("A8B7C4"))
+	crew_box.add_child(crew)
+	var difficulty = self.ui_label("", 11, Color("A8B7C4"))
+	difficulty.custom_minimum_size.x = 65
+	line.add_child(difficulty)
+	var chip := PanelContainer.new()
+	chip.custom_minimum_size.x = 75
+	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.add_child(chip)
+	var info = self.ui_label("", 10, Color("A8B7C4"))
+	chip.add_child(info)
+	var join = self.ui_button("Join")
+	join.custom_minimum_size = Vector2(54, 28)
+	line.add_child(join)
+	var row = {"id": "", "panel": panel, "heading": heading, "crew": crew, "pips": pips, "difficulty": difficulty, "info": info, "chip": chip, "join": join}
+	join.pressed.connect(func():
+		if not row.id.is_empty(): main._request_room(row.id)
+	)
+	room_rows.append(row)
 
 func build_directory_ui() -> void:
-	directory_controls.add_theme_constant_override("separation", 6)
-	directory_controls.hide()
-	menu.add_child(directory_controls)
-	for i in 3:
-		var panel = PanelContainer.new()
-		panel.add_theme_stylebox_override("panel", self.ui_style(Color("152330"), Color("2C4050"), 1, 5))
-		panel.hide()
-		directory_controls.add_child(panel)
-		var line = HBoxContainer.new()
-		panel.add_child(line)
-		var labels = VBoxContainer.new()
-		labels.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		line.add_child(labels)
-		var heading = Label.new()
-		heading.add_theme_font_size_override("font_size", 15)
-		heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		var info = Label.new()
-		info.add_theme_font_size_override("font_size", 11)
-		info.add_theme_color_override("font_color", Color("A8B7C4"))
-		labels.add_child(heading)
-		labels.add_child(info)
-		var join = self.ui_button("Join")
-		line.add_child(join)
-		var row = {"id": "", "panel": panel, "heading": heading, "info": info, "join": join}
-		join.pressed.connect(func():
-			var room_id: String = row.id
-			if not room_id.is_empty():
-				main._request_room(room_id)
-		)
-		room_rows.append(row)
-	var actions = HBoxContainer.new()
-	directory_controls.add_child(actions)
-	create_btn.text = "Create room"
-	create_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	create_btn.custom_minimum_size.y = 32
-	create_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	self.style_primary(create_btn)
-	create_btn.pressed.connect(func():
-		var signal_args = []
-		main._request_room()
-	)
-	actions.add_child(create_btn)
+	browser_panel.add_theme_stylebox_override("panel", self.ui_style(Color("0D1823"), Color("3C505A"), 1, 16))
+	main.front.add_child(browser_panel)
+	browser_panel.add_child(directory_controls)
+	directory_controls.add_theme_constant_override("separation", 8)
+	var header := HBoxContainer.new()
+	directory_controls.add_child(header)
+	var title = self.ui_label("ROOMS", 30, Color.WHITE, true)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
 	refresh_btn.text = "Refresh"
-	refresh_btn.custom_minimum_size.y = 32
-	refresh_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	refresh_btn.pressed.connect(func():
-		if main.directory.state != Main.LobbyClient.State.ONLINE:
-			main._open_directory()
+		if main.directory.state != Main.LobbyClient.State.ONLINE: main._open_directory()
 		else:
 			main._set_notice("")
 			main.directory.refresh()
 	)
-	actions.add_child(refresh_btn)
-	cancel_btn.text = "Cancel"
-	cancel_btn.custom_minimum_size.y = 32
-	cancel_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	header.add_child(refresh_btn)
+	create_btn.text = "Create room  >"
+	self.style_primary(create_btn)
+	create_btn.pressed.connect(func(): main._request_room())
+	header.add_child(create_btn)
+	directory_controls.add_child(HSeparator.new())
+	var columns := HBoxContainer.new()
+	columns.add_theme_constant_override("separation", 20)
+	directory_controls.add_child(columns)
+	var left := VBoxContainer.new()
+	left.custom_minimum_size.x = 232
+	left.add_theme_constant_override("separation", 5)
+	columns.add_child(left)
+	left.add_child(self.ui_label("CALLSIGN", 10, Color("8499AC")))
+	browser_name.max_length = 16
+	browser_name.text = name_edit.text
+	name_edit.text_changed.connect(func(value): browser_name.text = value)
+	browser_name.text_changed.connect(func(value): name_edit.text = value)
+	left.add_child(browser_name)
+	left.add_child(self.ui_label("JOIN AS", 10, Color("8499AC")))
+	left.add_child(create_role_picker(main.role_opt, false))
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	columns.add_child(right)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 300
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	right.add_child(scroll)
+	room_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	room_list.add_theme_constant_override("separation", 5)
+	scroll.add_child(room_list)
+	var labels_panel := PanelContainer.new()
+	labels_panel.add_theme_stylebox_override("panel", self.ui_style(Color.TRANSPARENT, Color.TRANSPARENT, 1, 5))
+	room_list.add_child(labels_panel)
+	var labels := HBoxContainer.new()
+	labels.add_theme_constant_override("separation", 8)
+	labels_panel.add_child(labels)
+	for item in [["ROOM", 0], ["CREW", 82], ["DIFFICULTY", 65], ["STATE", 75], ["", 54]]:
+		var label = self.ui_label(item[0], 10, Color("8499AC"))
+		label.custom_minimum_size.x = item[1]
+		if item[1] == 0: label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		labels.add_child(label)
+	directory_controls.add_child(HSeparator.new())
+	var footer := HBoxContainer.new()
+	directory_controls.add_child(footer)
+	cancel_btn.text = "<  BACK"
 	cancel_btn.pressed.connect(func():
 		if main.connection == Main.Connection.DIRECTORY:
 			main.directory_open = false
@@ -228,8 +364,18 @@ func build_directory_ui() -> void:
 		else:
 			main._back_to_menu("Join cancelled")
 	)
-	actions.add_child(cancel_btn)
-	directory_controls.hide()
+	footer.add_child(cancel_btn)
+	browser_notice.add_theme_font_size_override("font_size", 11)
+	browser_notice.add_theme_color_override("font_color", Color("F2B544"))
+	browser_notice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	browser_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	footer.add_child(browser_notice)
+	connection_label.add_theme_font_size_override("font_size", 11)
+	connection_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	connection_label.size = Vector2(308, 20)
+	main.front.add_child(connection_label)
+	browser_panel.hide()
+
 
 func build_ui() -> void:
 	# variable fonts: a semi-bold weight reads better over the dark HUD and the busy ground
@@ -270,7 +416,7 @@ func build_ui() -> void:
 	main.front.add_child(main.lobby_panel)
 	main.menu_panel.add_child(menu)
 	main.lobby_panel.add_child(lobby)
-	menu.add_theme_constant_override("separation", 8)
+	menu.add_theme_constant_override("separation", 4)
 	lobby.add_theme_constant_override("separation", 8)
 	main.lobby_panel.add_theme_stylebox_override("panel", self.ui_style(Color("0D1823"), Color("3C505A"), 1, 16))
 	menu.add_child(self.ui_label("NEW GAME", 32, Color.WHITE, true))
@@ -285,9 +431,13 @@ func build_ui() -> void:
 	main.role_opt.selected = 2
 	menu.add_child(self.ui_label("ROLE", 10, Color("8499AC")))
 	menu.add_child(main.role_opt)
-	menu.add_child(self.role_card(main.role_opt))
+	main.role_opt.hide()
+	menu.add_child(create_role_picker(main.role_opt, false))
 	play_btn = self.ui_button("PLAY  >", true)
-	play_btn.pressed.connect(main._open_directory)
+	play_btn.pressed.connect(func():
+		browser_name.text = name_edit.text
+		main._open_directory()
+	)
 	menu.add_child(play_btn)
 	solo_btn = self.ui_button("PLAY SOLO")
 	solo_btn.pressed.connect(main.start_solo)
@@ -311,68 +461,93 @@ func build_ui() -> void:
 	menu.add_child(main.status)
 	main.role_opt.item_selected.connect(func(a0):
 		var signal_args = [a0]
-		self.update_role_cards()
+		self.update_role_pickers()
 	)
 	var lobby_header = HBoxContainer.new()
-	var lobby_titles = VBoxContainer.new()
-	lobby_titles.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lobby_titles.add_child(self.ui_label("CREW", 30, Color.WHITE, true))
-	lobby_header.add_child(lobby_titles)
+	lobby_header.add_theme_constant_override("separation", 12)
+	lobby_title = self.ui_label("CREW", 30, Color.WHITE, true)
+	lobby_header.add_child(lobby_title)
+	room_kind = self.ui_label("Crew room", 11, Color("8499AC"))
+	room_kind.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	room_kind.size_flags_vertical = Control.SIZE_SHRINK_END
+	lobby_header.add_child(room_kind)
 	lobby_count = self.ui_label("0 / 5 CREW", 12, Color("9CB9B2"))
 	lobby_count.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	lobby_header.add_child(lobby_count)
 	lobby.add_child(lobby_header)
 	lobby.add_child(HSeparator.new())
 	var columns = HBoxContainer.new()
-	columns.add_theme_constant_override("separation", 24)
+	columns.add_theme_constant_override("separation", 20)
 	lobby.add_child(columns)
 	var crew = VBoxContainer.new()
-	var component4 = crew.custom_minimum_size
-	component4.x = 408
-	crew.custom_minimum_size = component4
 	crew.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	crew.add_theme_constant_override("separation", 7)
+	crew.add_theme_constant_override("separation", 6)
 	columns.add_child(crew)
-	crew.add_child(self.ui_label("THE CREW", 10, Color("8499AC")))
+	var crew_heading = HBoxContainer.new()
+	crew.add_child(crew_heading)
+	var crew_label = self.ui_label("THE CREW", 10, Color("8499AC"))
+	crew_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	crew_heading.add_child(crew_label)
+	ready_count = self.ui_label("", 10, Color("8499AC"))
+	crew_heading.add_child(ready_count)
 	for i in 5:
-		var card = PanelContainer.new()
+		var card = DashedPanel.new()
+		card.custom_minimum_size.y = 48
 		card.add_theme_stylebox_override("panel", self.ui_style(Color("152330"), Color("2C4050"), 1, 6))
-		var component5 = card.custom_minimum_size
-		component5.y = 40
-		card.custom_minimum_size = component5
 		var row = HBoxContainer.new()
 		row.add_theme_constant_override("separation", 9)
 		card.add_child(row)
+		var face = PanelContainer.new()
+		face.custom_minimum_size = Vector2(32, 32)
+		face.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(face)
 		var icon = TextureRect.new()
-		icon.custom_minimum_size = Vector2(28, 28)
+		icon.custom_minimum_size = Vector2(30, 30)
 		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		row.add_child(icon)
+		face.add_child(icon)
+		var slot_number = self.ui_label(("%02d" % [i + 1]), 11, Color("8499AC"))
+		slot_number.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		slot_number.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		face.add_child(slot_number)
 		var names = VBoxContainer.new()
 		names.add_theme_constant_override("separation", 1)
 		names.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		names.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var name_line = HBoxContainer.new()
+		name_line.add_theme_constant_override("separation", 7)
+		names.add_child(name_line)
 		var pname = self.ui_label("Empty slot", 13)
-		var meta = self.ui_label("Add bot", 10, Color("8499AC"))
-		names.add_child(pname)
+		name_line.add_child(pname)
+		var leader_tag = PanelContainer.new()
+		leader_tag.add_theme_stylebox_override("panel", self.ui_style(GOLD, GOLD, 0, 1))
+		var leader_text = self.ui_label("LEADER", 9, Color("14212C"))
+		leader_tag.add_child(leader_text)
+		name_line.add_child(leader_tag)
+		var you_tag = self.ui_label("YOU", 9, Color("F1CC76"))
+		name_line.add_child(you_tag)
+		var meta = self.ui_label("Waiting for a crewmate", 10, Color("8499AC"))
 		names.add_child(meta)
 		row.add_child(names)
+		var state = PanelContainer.new()
+		state.custom_minimum_size = Vector2(104, 26)
+		state.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		var badge = self.ui_label("", 10, GOLD)
-		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		row.add_child(badge)
-		crew.add_child(card)
+		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		state.add_child(badge)
+		row.add_child(state)
 		var solo_role := OptionButton.new()
 		for title in ["Empty", "Scout", "Healer", "Engineer"]: solo_role.add_item(title)
 		solo_role.custom_minimum_size = Vector2(110, 26)
 		solo_role.hide()
 		solo_role.item_selected.connect(func(choice): main.set_solo_bot(i, int(choice) - 1))
 		row.add_child(solo_role)
-		roster.append({"icon": icon, "name": pname, "meta": meta, "badge": badge, "solo_role": solo_role})
+		crew.add_child(card)
+		roster.append({"card": card, "face": face, "icon": icon, "slot_number": slot_number, "name": pname, "meta": meta, "leader": leader_tag, "you": you_tag, "state": state, "badge": badge, "solo_role": solo_role})
 	var setup = VBoxContainer.new()
-	var component6 = setup.custom_minimum_size
-	component6.x = 248
-	setup.custom_minimum_size = component6
-	setup.add_theme_constant_override("separation", 8)
+	setup.custom_minimum_size.x = 272
+	setup.add_theme_constant_override("separation", 6)
 	columns.add_child(setup)
 	setup.add_child(self.ui_label("YOUR ROLE", 10, Color("8499AC")))
 	lobby_role.item_selected.connect(func(a0):
@@ -380,8 +555,23 @@ func build_ui() -> void:
 		main.act("role", signal_args[0])
 	)
 	setup.add_child(lobby_role)
-	setup.add_child(self.role_card(lobby_role))
-	setup.add_child(self.ui_label("DIFFICULTY", 10, Color("8499AC")))
+	lobby_role.hide()
+	setup.add_child(create_role_picker(lobby_role, true))
+	var role_info = HBoxContainer.new()
+	role_info.add_theme_constant_override("separation", 7)
+	lobby_role_heading.add_theme_font_size_override("font_size", 10)
+	role_info.add_child(lobby_role_heading)
+	lobby_role_detail.add_theme_font_size_override("font_size", 11)
+	lobby_role_detail.add_theme_color_override("font_color", Color("9AAEBB"))
+	role_info.add_child(lobby_role_detail)
+	setup.add_child(role_info)
+	var difficulty_heading = HBoxContainer.new()
+	setup.add_child(difficulty_heading)
+	var difficulty_label = self.ui_label("DIFFICULTY", 10, Color("8499AC"))
+	difficulty_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	difficulty_heading.add_child(difficulty_label)
+	mode_note = self.ui_label("SET BY LEADER", 9, Color("8499AC"))
+	difficulty_heading.add_child(mode_note)
 	for m in GameSim.MODES:
 		mode_opt.add_item(m)
 	mode_opt.item_selected.connect(func(a0):
@@ -389,49 +579,91 @@ func build_ui() -> void:
 		main.act("mode", signal_args[0])
 	)
 	setup.add_child(mode_opt)
+	mode_opt.hide()
+	var segments = HBoxContainer.new()
+	segments.add_theme_constant_override("separation", 0)
+	setup.add_child(segments)
+	for i in GameSim.MODES.size():
+		var segment = self.ui_button(GameSim.MODES[i])
+		segment.toggle_mode = true
+		segment.custom_minimum_size.y = 28
+		segment.add_theme_font_size_override("font_size", 12)
+		segment.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		segment.pressed.connect(func():
+			mode_opt.select(i)
+			mode_opt.item_selected.emit(i)
+			shown_mode = -1
+			update_mode_segments()
+		)
+		segments.add_child(segment)
+		mode_buttons.append(segment)
+	var checklist_panel = PanelContainer.new()
+	checklist_panel.add_theme_stylebox_override("panel", self.ui_style(Color("101B25"), Color("263541"), 1, 7))
+	lobby_checklist.add_theme_constant_override("separation", 4)
+	checklist_panel.add_child(lobby_checklist)
+	setup.add_child(checklist_panel)
+	for line in [engineer_check, ready_check, access_check]:
+		line.add_theme_font_size_override("font_size", 11)
+		line.add_theme_color_override("font_color", Color("F2B544"))
+		lobby_checklist.add_child(line)
+	access_check.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	self.style_primary(start_btn)
+	start_btn.custom_minimum_size.y = 36
+	start_btn.pressed.connect(func():
+		var signal_args = []
+		main.act("start")
+	)
+	setup.add_child(start_btn)
 	ready_btn.text = "Mark ready"
+	ready_btn.custom_minimum_size.y = 32
 	ready_btn.pressed.connect(func():
 		var ready: Array = main.snap.get("room", {}).get("ready", [])
 		main.act("ready", main.my_id not in ready)
 	)
 	ready_btn.hide()
 	setup.add_child(ready_btn)
+	waiting_label.text = "WAITING FOR LEADER TO START"
+	waiting_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	waiting_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	waiting_label.custom_minimum_size.y = 28
+	waiting_label.add_theme_font_size_override("font_size", 10)
+	waiting_label.add_theme_color_override("font_color", Color("8499AC"))
+	waiting_panel = PanelContainer.new()
+	waiting_panel.custom_minimum_size.y = 28
+	waiting_panel.add_theme_stylebox_override("panel", self.ui_style(Color.TRANSPARENT, Color("263541"), 1, 2))
+	waiting_label.custom_minimum_size.y = 0
+	waiting_panel.add_child(waiting_label)
+	setup.add_child(waiting_panel)
+	lobby.add_child(HSeparator.new())
+	var bottom = HBoxContainer.new()
+	bottom.add_theme_constant_override("separation", 12)
+	var leave = self.ui_button("<  LEAVE")
+	leave.custom_minimum_size.y = 28
+	leave.pressed.connect(func():
+		var signal_args = []
+		main.back_to_menu("Left the lobby")
+	)
+	bottom.add_child(leave)
+	lobby_text.add_theme_font_size_override("font_size", 11)
+	lobby_text.add_theme_color_override("font_color", Color("F2B544"))
+	lobby_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lobby_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	bottom.add_child(lobby_text)
+	bot_row.alignment = BoxContainer.ALIGNMENT_END
 	for b in [["Add bot", "add_bot"], ["Remove bot", "remove_bot"]]:
 		var bb = self.ui_button(b[0])
-		bb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bb.custom_minimum_size.y = 28
+		bb.add_theme_font_size_override("font_size", 11)
 		bb.pressed.connect(func():
 			var signal_args = []
 			main.act(b[1])
 		)
 		bot_row.add_child(bb)
 		bot_buttons.append(bb)
-	setup.add_child(bot_row)
-	lobby_hint.add_theme_font_size_override("font_size", 11)
-	setup.add_child(lobby_hint)
-	self.style_primary(start_btn)
-	var component7 = start_btn.custom_minimum_size
-	component7.y = 38
-	start_btn.custom_minimum_size = component7
-	start_btn.pressed.connect(func():
-		var signal_args = []
-		main.act("start")
-	)
-	setup.add_child(start_btn)
-	lobby.add_child(HSeparator.new())
-	var bottom = HBoxContainer.new()
-	lobby_text.add_theme_font_size_override("font_size", 11)
-	lobby_text.add_theme_color_override("font_color", Color("F2B544"))
-	lobby_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lobby_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	bottom.add_child(lobby_text)
-	var leave = self.ui_button("<  LEAVE")
-	leave.pressed.connect(func():
-		var signal_args = []
-		main.back_to_menu("Left the lobby")
-	)
-	bottom.add_child(leave)
+	bottom.add_child(bot_row)
 	lobby.add_child(bottom)
-	self.update_role_cards()
+	self.update_role_pickers()
+	self.update_mode_segments()
 	main.banner.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	main.banner.offset_top = 86
 	main.banner.horizontal_alignment = 1
@@ -535,49 +767,104 @@ func portrait(role) -> Variant:
 	portraits[role] = atlas
 	return atlas
 
-func role_card(option) -> Variant:
-	var panel_ = PanelContainer.new()
-	panel_.add_theme_stylebox_override("panel", self.ui_style(Color("152530"), Color("2B4552"), 1, 9))
-	var row = HBoxContainer.new()
-	row.add_theme_constant_override("separation", 9)
-	panel_.add_child(row)
-	var icon = TextureRect.new()
-	icon.custom_minimum_size = Vector2(38, 38)
-	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	row.add_child(icon)
-	var words = VBoxContainer.new()
-	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	words.add_theme_constant_override("separation", 3)
-	var heading = self.ui_label("", 10, GOLD)
-	var detail = self.ui_label("", 11, Color("9AAEBB"))
-	words.add_child(heading)
-	words.add_child(detail)
-	row.add_child(words)
-	role_cards.append({"option": option, "icon": icon, "heading": heading, "detail": detail, "role": -1})
-	return panel_
+func set_ready_primary(primary: bool) -> void:
+	if ready_is_primary == primary:
+		return
+	ready_is_primary = primary
+	if primary:
+		self.style_primary(ready_btn)
+		return
+	for style in ["normal", "hover", "pressed"]:
+		ready_btn.remove_theme_stylebox_override(style)
+	for color in ["font_color", "font_hover_color", "font_pressed_color"]:
+		ready_btn.remove_theme_color_override(color)
 
-func update_role_cards() -> void:
-	for card in role_cards:
-		var role: int = int(card.option.selected)
-		if card.role == role:
-			continue
-		card.role = role
-		card.icon.texture = self.portrait(role)
-		card.heading.text = ROLE_INFO[role][0]
-		card.heading.add_theme_color_override("font_color", Main.ROLE_COL[role])
-		card.detail.text = ROLE_INFO[role][1]
+func update_mode_segments() -> void:
+	var enabled: bool = not mode_opt.disabled
+	if shown_mode == mode_opt.selected and shown_mode_enabled == enabled:
+		return
+	shown_mode = mode_opt.selected
+	shown_mode_enabled = enabled
+	for i in mode_buttons.size():
+		var button: Button = mode_buttons[i]
+		var selected: bool = i == shown_mode
+		button.button_pressed = selected
+		button.disabled = not enabled
+		var normal = self.ui_style(Color("203444") if selected else Color("101B25"), Color("344957") if selected else Color("263541"), 1, 3)
+		button.add_theme_stylebox_override("normal", normal)
+		button.add_theme_stylebox_override("pressed", normal)
+		button.add_theme_stylebox_override("disabled", normal)
+		var color = Color.WHITE if selected else Color("8499AC")
+		button.add_theme_color_override("font_color", color)
+		button.add_theme_color_override("font_pressed_color", color)
+		button.add_theme_color_override("font_disabled_color", color)
+
+# The option is the selection source; card clicks emit item_selected just like an OptionButton.
+func create_role_picker(option: OptionButton, compact: bool) -> Control:
+	var box: BoxContainer = HBoxContainer.new() if compact else VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	var picker = {"option": option, "buttons": [], "compact": compact}
+	for role in GameSim.ROLES.size():
+		var button := Button.new()
+		button.toggle_mode = true
+		button.focus_mode = Control.FOCUS_ALL
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var content: BoxContainer = VBoxContainer.new() if compact else HBoxContainer.new()
+		content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		content.add_theme_constant_override("separation", 7)
+		button.add_child(content)
+		content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 4)
+		var icon := TextureRect.new()
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon.custom_minimum_size = Vector2(30, 30) if not compact else Vector2(28, 28)
+		icon.texture = portrait(role)
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		content.add_child(icon)
+		var words := VBoxContainer.new()
+		words.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var role_name = self.ui_label(GameSim.ROLES[role], 12)
+		role_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		words.add_child(role_name)
+		if not compact:
+			var perk = self.ui_label(ROLE_INFO[role][1], 10, Color("9AAEBB"))
+			perk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			words.add_child(perk)
+		content.add_child(words)
+		button.custom_minimum_size.y = 44 if not compact else 68
+		button.pressed.connect(func():
+			option.select(role)
+			option.item_selected.emit(role)
+			update_role_pickers()
+		)
+		box.add_child(button)
+		picker.buttons.append(button)
+	pickers.append(picker)
+	return box
+
+func update_role_pickers() -> void:
+	for picker in pickers:
+		for i in picker.buttons.size():
+			var button: Button = picker.buttons[i]
+			var selected: bool = picker.option.selected == i
+			button.button_pressed = selected
+			button.add_theme_stylebox_override("normal", self.ui_style(Color("2A2118") if selected else Color("152530"), Main.ROLE_COL[i] if selected else Color("2B4552"), 2 if selected else 1, 4))
+			button.add_theme_stylebox_override("pressed", self.ui_style(Color("2A2118"), Main.ROLE_COL[i], 2, 4))
 
 func layout_frontend() -> void:
 	var vs = main.front.size
+	update_role_pickers()
+	connection_label.visible = browser_panel.visible
+	browser_panel.size = Vector2(minf(856, vs.x - 64), browser_panel.get_combined_minimum_size().y)
+	browser_panel.position = Vector2((vs.x - browser_panel.size.x) / 2.0, 62)
+	connection_label.position = Vector2(browser_panel.position.x + browser_panel.size.x - connection_label.size.x, 26)
 	main.menu_panel.position = Vector2(vs.x - 368, maxf(66, (vs.y - main.menu_panel.size.y) / 2.0 + 4))
 	var component9 = main.menu_panel.size
 	component9.x = 328
 	main.menu_panel.size = component9
-	var component10 = main.lobby_panel.size
-	component10.x = minf(856, vs.x - 64)
-	main.lobby_panel.size = component10
+	main.lobby_panel.size = Vector2(minf(856, vs.x - 64), main.lobby_panel.get_combined_minimum_size().y)
 	main.lobby_panel.position = Vector2((vs.x - main.lobby_panel.size.x) / 2.0, maxf(64, (vs.y - main.lobby_panel.size.y) / 2.0 + 8))
 
 func front_sprite(n, at, scale, col) -> void:
@@ -628,8 +915,9 @@ func draw_frontend() -> void:
 	c.draw_rect(Rect2(37, 33, 10, 4), Color("14212C"))
 	main.text(c, Vector2(62, 36), "HOLD 'TIL DAWN", 15, Color("D6DFDD"), 0, -1, true)
 	main.text(c, Vector2(62, 49), "SURVIVAL", 9, Color("6F8A99"))
-	for i in 5:
-		c.draw_rect(Rect2(w - 105 + i * 14, 44, 8, 3), GOLD if i == 0 else Color("334955"))
+	if not browser_panel.visible:
+		for i in 5:
+			c.draw_rect(Rect2(w - 105 + i * 14, 44, 8, 3), GOLD if i == 0 else Color("334955"))
 	if main.menu_panel.visible:
 		main.text(c, Vector2(40, 160), "HOLD 'TIL", 60, Color("E7E4D8"), 0, -1, true)
 		main.text(c, Vector2(40, 240), "DAWN", 76, GOLD, 0, -1, true)

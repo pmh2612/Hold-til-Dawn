@@ -700,18 +700,18 @@ func _check_lobby_labels() -> bool:
 	client.snap = {"ph": "lobby", "leader": 2, "mode": 0, "msg": "",
 		"ps": {2: ["Alice", 2], 3: ["Bob", 1], -1: ["Bot Scout", 0]}}
 	client.lobby_ui()
-	check(client.front_end.roster[0].meta.text == "Engineer  ·  You", "direct lobby labels the local row You")
-	check(client.front_end.roster[1].meta.text == "Healer  ·  Crew", "direct lobby labels a remote human Crew")
-	check(client.front_end.roster[2].meta.text == "Scout  ·  AI teammate", "direct lobby labels a negative-id bot AI teammate")
+	check(client.front_end.roster[0].you.visible and client.front_end.roster[0].meta.text == "Engineer", "direct lobby labels the local row You")
+	check(not client.front_end.roster[1].you.visible and client.front_end.roster[1].meta.text == "Healer" and client.front_end.roster[1].badge.text == "CREW", "direct lobby labels a remote human Crew")
+	check(client.front_end.roster[2].meta.text == "Scout" and client.front_end.roster[2].badge.text == "BOT", "direct lobby labels a negative-id bot AI teammate")
 	# A managed room marks both negative-id and managed bot identifiers as AI, and shows human readiness.
 	client.connection = Main.Connection.CREW
 	client.snap = {"ph": "lobby", "leader": 2, "mode": 0, "msg": "", "room": {"ready": [2], "bots": [4]},
 		"ps": {2: ["Alice", 2], 3: ["Bob", 1], 4: ["Bot Healer", 1]}}
 	client.lobby_ui()
-	check(client.front_end.roster[0].meta.text == "Engineer  ·  Ready", "managed lobby shows the local player's Ready state")
-	check(client.front_end.roster[1].meta.text == "Healer  ·  Not ready", "managed lobby shows a waiting human's state")
-	check(client.front_end.roster[2].meta.text == "Healer  ·  AI teammate", "a managed bot identifier still reads AI teammate")
-	check(client.front_end.roster.map(func(r): return r.meta.text).filter(func(s): return s.ends_with("·  You")).is_empty(),
+	check(client.front_end.roster[0].meta.text == "Engineer" and client.front_end.roster[0].badge.text == "✓ READY", "managed lobby shows the local player's Ready state")
+	check(client.front_end.roster[1].meta.text == "Healer" and client.front_end.roster[1].badge.text == "NOT READY", "managed lobby shows a waiting human's state")
+	check(client.front_end.roster[2].meta.text == "Healer" and client.front_end.roster[2].badge.text == "BOT", "a managed bot identifier still reads AI teammate")
+	check(client.front_end.roster[0].you.visible and client.front_end.roster.slice(1).all(func(r): return not r.you.visible),
 		"a managed lobby never labels a remote row You")
 	# The same rows from a real direct lobby snapshot: one You per client, and only that client's row.
 	var direct := GameSim.new()
@@ -725,12 +725,11 @@ func _check_lobby_labels() -> bool:
 		client.my_id = id
 		client.snap = lobby_snap
 		client.lobby_ui()
-		var labels: Array = client.front_end.roster.map(func(r): return r.meta.text)
-		var you_rows: Array = labels.filter(func(t): return t.ends_with("·  You"))
+		var you_rows: Array = client.front_end.roster.filter(func(r): return r.you.visible)
 		seen_you += you_rows.size()
-		check(you_rows.size() == 1 and client.front_end.roster[id - 1].meta.text.ends_with("·  You"), "client %d marks exactly its own row You" % id)
-		check(labels.filter(func(t): return t.ends_with("·  Crew")).size() == 2, "client %d marks the two remote humans Crew" % id)
-		check(labels.filter(func(t): return t.ends_with("·  AI teammate")).size() == 1, "client %d marks the lobby bot AI teammate" % id)
+		check(you_rows.size() == 1 and client.front_end.roster[id - 1].you.visible, "client %d marks exactly its own row You" % id)
+		check(client.front_end.roster.filter(func(r): return not r.you.visible and r.badge.text == "CREW").size() == 2, "client %d marks the two remote humans Crew" % id)
+		check(client.front_end.roster.filter(func(r): return r.badge.text == "BOT").size() == 1, "client %d marks the lobby bot AI teammate" % id)
 	check(seen_you == 3, "a direct lobby shows exactly one You per client and none twice")
 	# Banner guard: visible in a live match, gone under the solo pause overlay, unchanged by the HUD layout.
 	client.connection = Main.Connection.DIRECTORY
@@ -791,11 +790,11 @@ func _check_solo_lobby() -> void:
 		await process_frame
 		check(client.lobby_panel.visible and client.snap.leader == client.my_id and not ui.start_btn.disabled,
 			"the solo player leads the visible crew lobby and can start")
-		check(ui.mode_opt.selected == 1 and client.sim.players.size() == 1,
+		check(ui.mode_buttons[1].button_pressed and client.sim.players.size() == 1,
 			"the solo lobby defaults to Medium with no automatic bots")
-		check(not ui.mode_opt.disabled and ui.roster[1].solo_role.visible and not ui.bot_row.visible,
+		check(ui.mode_buttons.all(func(button): return not button.disabled) and ui.roster[1].solo_role.visible and not ui.bot_row.visible,
 			"the solo leader can choose a mode and add or remove bots")
-		ui.mode_opt.item_selected.emit(2)
+		ui.mode_buttons[2].pressed.emit()
 		client.set_solo_bot(1, 0)
 		client.set_solo_bot(1, -1)
 		check(client.sim.players.size() == 1, "Empty removes the selected AI teammate before the match")
