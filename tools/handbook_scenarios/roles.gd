@@ -20,13 +20,13 @@ func stage(_game: Main, _sim: GameSim) -> void:
 	var engineer: Dictionary = sim.players[ENGINEER]
 	tower_spot = sim.free_tower_spot(2)
 	sim.teleport(scout, tower_spot + Vector2(-56, -20))
-	sim.teleport(healer, tower_spot + Vector2(-52, 32))
-	sim.teleport(engineer, tower_spot + Vector2(40, 24))
+	sim.teleport(healer, tower_spot + Vector2(-32, -44))
+	sim.teleport(engineer, tower_spot + Vector2(40, -36))
 	sim.set_count(engineer, "wood", 10)
 	sim.set_count(engineer, "titanium", 5)
 	sim.hurt(engineer, 35)
 	enemy = sim.spawn(GameSim.GRUNT, 2, 0)
-	enemy.pos = sim.world.resolve_fast(Vector2(scout.pos) + Vector2(96, -4), enemy.r)
+	enemy.pos = sim.world.resolve_fast(Vector2(scout.pos) + Vector2(112, 0), enemy.r)
 	# Keep the daytime target stationary and harmless so each role's beat stays readable.
 	enemy.spd = 0.0
 	enemy.dmg = 0.0
