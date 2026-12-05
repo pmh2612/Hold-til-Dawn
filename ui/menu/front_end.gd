@@ -832,7 +832,9 @@ func create_role_picker(option: OptionButton, compact: bool) -> Control:
 		var role_name = self.ui_label(GameSim.ROLES[role], 12)
 		role_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		words.add_child(role_name)
-		if not compact:
+		if compact:
+			role_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		else:
 			var perk = self.ui_label(ROLE_INFO[role][1], 10, Color("9AAEBB"))
 			perk.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			words.add_child(perk)

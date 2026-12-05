@@ -77,6 +77,11 @@ func run() -> void:
 	check(lobby_pickers.size() == 1 and lobby_pickers[0].buttons[2].button_pressed and ui.lobby_role_heading.text == "DEFENCE", "compact role cards and perk follow the snapshot")
 	check(ui.mode_buttons[1].button_pressed and ui.mode_buttons.all(func(button): return button.disabled), "difficulty reflects Medium and is locked for a non-leader")
 	await settle()
+	for card: Button in lobby_pickers[0].buttons:
+		var role_name := card.find_children("*", "Label", true, false)[0] as Label
+		var name_center := role_name.get_global_rect().get_center().x
+		var card_center := card.get_global_rect().get_center().x
+		check(role_name.horizontal_alignment == HORIZONTAL_ALIGNMENT_CENTER and is_equal_approx(name_center, card_center), "%s name is centered in its role card" % role_name.text)
 	await capture("crew-member")
 
 	game.my_id = 1
