@@ -36,3 +36,9 @@ func send_input(id: int, aim: float, interact := false, attack := false,
 	sim.input(id, pos, aim, attack, interact, enter, player.tp, player.input_sequence + 1)
 	if id == game.my_id:
 		game.local_pos = player.pos
+
+## Hold the camera on a fixed point, including on the frame after a staged teleport.
+func hold_camera(centre: Vector2) -> void:
+	game.camera_tp = game.local_tp
+	game.camera_focus = centre
+	game.cam.position = centre

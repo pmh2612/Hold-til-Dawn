@@ -45,8 +45,3 @@ func drive(t: float, _dt: float) -> void:
 	if t >= 5.0:
 		hold_camera(GameSim.DOOR_POS[0] + NIGHT_CAMERA)
 
-## Hold the camera on a fixed point, including on the frame after a staged teleport.
-func hold_camera(centre: Vector2) -> void:
-	game.camera_tp = game.local_tp
-	game.camera_focus = centre
-	game.cam.position = centre

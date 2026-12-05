@@ -153,6 +153,18 @@ func _ready() -> void:
 		ids.append(topic.id)
 		populated = populated and not topic.title.is_empty() and not topic.text.is_empty()
 	check(ids == IDS and populated and HowToPlayTopics.TOPICS.size() == 8, "the table has the eight populated topics in display order")
+	for topic in HowToPlayTopics.TOPICS:
+		var scenario_path := "res://tools/handbook_scenarios/%s.gd" % topic.id
+		var clip_path := HowToPlayTopics.clip_path(topic.id)
+		check(FileAccess.file_exists(scenario_path) and ResourceLoader.exists(clip_path) and load(clip_path) is VideoStream, "the scenario and video exist for " + topic.id)
+	var scenarios := DirAccess.open("res://tools/handbook_scenarios")
+	check(scenarios != null, "the scenario directory exists")
+	if scenarios != null:
+		var unknown: Array = []
+		for file in scenarios.get_files():
+			if file.ends_with(".gd") and not file.get_basename() in ids:
+				unknown.append(file)
+		check(unknown.is_empty(), "every scenario belongs to a topic")
 	check(panel.selected_id() == IDS[0], "setup selects the first topic")
 	check(not panel.is_open(), "setup leaves the panel hidden")
 	check(panel.clip_player().stream == null and not panel.clip_player().is_playing(), "setup does not start a clip")
@@ -177,11 +189,7 @@ func _ready() -> void:
 	panel.open()
 	for topic in HowToPlayTopics.TOPICS:
 		panel.select(topic.id)
-		var path := HowToPlayTopics.clip_path(topic.id)
-		if ResourceLoader.exists(path):
-			check(panel.clip_player().stream != null and panel.clip_player().loop, "an existing clip loads and loops for " + topic.id)
-		else:
-			check(panel.clip_player().stream == null, "a missing clip leaves a dark area for " + topic.id)
+		check(panel.clip_player().stream != null and panel.clip_player().loop, "the clip loads and loops for " + topic.id)
 	check(panel.clip_player().volume_db == -80.0, "the clip player is silent")
 	panel.close()
 	check(not panel.is_open() and not panel.clip_player().is_playing() and panel.clip_player().stream == null, "close hides the panel and stops and clears the clip")

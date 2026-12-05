@@ -164,8 +164,3 @@ func boss_beat(t: float, dt: float) -> void:
 func off_mark(point: Vector2) -> float:
 	return Geometry2D.get_closest_point_to_segment(point, mark_from, mark_to).distance_to(point) - mark_half_width
 
-## Hold the camera on a fixed point, including on the frame after a staged teleport.
-func hold_camera(centre: Vector2) -> void:
-	game.camera_tp = game.local_tp
-	game.camera_focus = centre
-	game.cam.position = centre
