@@ -264,7 +264,7 @@ One Compose stack runs the directory with its three workers in one container, ng
 
 ### 1. Build the image and matched clients
 
-Run the **Release** workflow from the game repository Actions tab using **Run workflow**. Select the game revision, enter a unique `release_id` and the public `game_hostname`, and run it. The workflow pushes `ghcr.io/pmh2612/hold-til-dawn:<release_id>` to GHCR and uploads the matched macOS universal zip, Windows x86-64 executable and `RELEASE` manifest as an Actions artifact. Its job summary records the image digest and the game and server commits; use the recorded server commit on the host. The macOS build is unsigned or ad-hoc signed, as in a local build.
+Run the **Release** workflow from the game repository Actions tab using **Run workflow**. Select the game revision, enter a unique `release_id` and the public `game_hostname`, and run it. The workflow pushes `ghcr.io/pmh2612/hold-til-dawn:<release_id>` to GHCR and uploads the matched macOS universal zip, Windows x86-64 executable and `RELEASE` manifest as an Actions artifact. On the host, use the server commit that the selected game revision pins, which `git -C multiplayer-server rev-parse HEAD` prints in a checkout of that revision. The macOS build is unsigned or ad-hoc signed, as in a local build.
 
 As an alternative, on the build machine check out the game revision to release with its submodule, fetch the SDK, then build the image and desktop clients from that same revision:
 

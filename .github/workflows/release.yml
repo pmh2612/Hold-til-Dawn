@@ -89,16 +89,5 @@ jobs:
             ${{ runner.temp }}/release/clients/
             ${{ runner.temp }}/release/RELEASE
           if-no-files-found: error
-      - name: Push image and record release
-        shell: bash
-        run: |
-          docker push "$IMAGE"
-          digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE")
-          {
-            echo "- Image: $IMAGE"
-            echo "- Pushed digest: $digest"
-            echo "- Game commit: $(git rev-parse HEAD)"
-            echo "- Server commit: $(git -C multiplayer-server rev-parse HEAD)"
-            echo "- Release ID: $RELEASE_ID"
-            echo "- Hostname: $GAME_HOSTNAME"
-          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Push image
+        run: docker push "$IMAGE"
