@@ -56,7 +56,6 @@ var deadline := 0
 var use_bots := false
 var empty_since: int
 var empty_paused_at := -1
-var initial_deadline: int
 var started := false
 var exit_code := -1
 var report_sequence := 0
@@ -107,7 +106,6 @@ func _init(game: GameSim, config: Dictionary, now: int) -> void:
 	development = OS.is_debug_build() and config.get("development", false)
 	control = Protocol.new(config.roomId, config.generation, config.udp, config.tcp, config.key)
 	empty_since = now
-	initial_deadline = now + HANDSHAKE_MS
 	last_name = config.name
 
 
@@ -186,8 +184,6 @@ func update_control(now: int, wall_ms: int) -> void:
 			_:
 				_send("error", {"code": "unknown_command"}, now)
 	if control.status != "online":
-		if not started and now >= initial_deadline:
-			exit_code = 1
 		return
 	var report := _report()
 	if before != "online":

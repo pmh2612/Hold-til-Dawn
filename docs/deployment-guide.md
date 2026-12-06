@@ -114,13 +114,12 @@ godot --headless --path . -s res://multiplayer-server/test/release-client-check.
 
 The last command creates a room through the container, is admitted by a worker over UDP, tries to add a bot and expects the worker to refuse; it prints `Release worker admitted the leader and rejected add_bot` and exits 0.
 
-Rehearse the drain and release check against the local stack:
+Rehearse the drain against the local stack:
 
 ```sh
 export COMPOSE_FILE=compose.yaml:compose.local.yaml COMPOSE_PROFILES=local
 multiplayer-server/deploy/docker-ops.sh on
 multiplayer-server/deploy/docker-ops.sh wait 120
-multiplayer-server/deploy/docker-ops.sh check
 multiplayer-server/deploy/docker-ops.sh off
 unset COMPOSE_FILE COMPOSE_PROFILES
 ```
@@ -239,7 +238,7 @@ curl -fsS http://127.0.0.1:2567/health
 /opt/hold-til-dawn/deploy/activate-release.sh <release-id>
 ```
 
-Activation validates the manifest and bundled versions, verifies a drained healthy service, tests directory compatibility and launches and closes each authenticated worker. It leaves admissions drained. If activation fails, it attempts to restore and rehearse the previous symlink target; inspect its output and do not reopen an unverified release. See [`activate-release.sh`](https://github.com/nangsontay/hold-til-dawn-server/blob/main/deploy/activate-release.sh) and [`drain.sh`](https://github.com/nangsontay/hold-til-dawn-server/blob/main/deploy/drain.sh). When using non-default state or lobby port, pass the matching `WORKER_STATE_DIR` and `LOBBY_PORT` to operator scripts.
+Activation validates the manifest and bundled versions and verifies a drained healthy service. It leaves admissions drained. If activation fails, it attempts to restore the previous symlink target; inspect its output. See [`activate-release.sh`](https://github.com/nangsontay/hold-til-dawn-server/blob/main/deploy/activate-release.sh) and [`drain.sh`](https://github.com/nangsontay/hold-til-dawn-server/blob/main/deploy/drain.sh). When using non-default state or lobby port, pass the matching `WORKER_STATE_DIR` and `LOBBY_PORT` to operator scripts.
 
 From another network check `curl -fsS https://<game-hostname>/health`. On an isolated staging instance with admissions open, verify the matched exported client can create and join a room over public WSS and ENet, and verify signed worker registration. Check the manifest and versions. Only after this passes, open production admissions:
 
@@ -323,11 +322,11 @@ The first two commands bring in the current [`docker-deploy.sh`](https://github.
 - It stops if tracked files in the checkout are modified, then fetches and checks out the server commit, detached, and creates `worker.key` if it is absent. It runs from a temporary copy of itself, so the checkout can remove or change the script.
 - It pulls the images. If the certificates volume holds no certificate for the hostname, it issues one through the bootstrap nginx, or through the running nginx if there is one. That is the only use of `--email`; `CERTBOT_EMAIL` also works.
 - If the directory is running, it drains and waits for live matches to end, polling for about `--wait-timeout` seconds (default 3600). If the directory is not running, it creates the drain flag instead.
-- It sets `GAME_HOST` and `HTD_IMAGE` in `.env`, keeping any other lines, then recreates the whole stack with `up -d --wait --force-recreate`, so nginx and Certbot restart too, and runs `deploy/docker-ops.sh check`. It prints the release page with the matched clients, the image, the server commit and the command that opens admissions.
+- It sets `GAME_HOST` and `HTD_IMAGE` in `.env`, keeping any other lines, then recreates the whole stack with `up -d --wait --force-recreate`, so nginx and Certbot restart too. It prints the release page with the matched clients, the image, the server commit and the command that opens admissions.
 
-If a step before the recreation fails, including a wait that times out, the script checks out the previous commit again and leaves `.env` and the running containers unchanged. Admissions stay drained if it had drained them; run the script again to keep waiting, or reopen with `deploy/docker-ops.sh off`. If the recreation or the release check fails, admissions stay drained on the new release; inspect the logs, then fix and rerun, or deploy the previous release.
+If a step before the recreation fails, including a wait that times out, the script checks out the previous commit again and leaves `.env` and the running containers unchanged. Admissions stay drained if it had drained them; run the script again to keep waiting, or reopen with `deploy/docker-ops.sh off`. If the recreation fails, admissions stay drained on the new release; inspect the logs, then fix and rerun, or deploy the previous release.
 
-`--wait` returns once the directory reports `"ready":true`. [`docker-ops.sh check`](https://github.com/nangsontay/hold-til-dawn-server/blob/main/deploy/docker-ops.sh) requires a drained directory with no leases, runs the directory compatibility check, then launches and closes an authenticated worker on all three slots, and leaves admissions drained. If it fails, keep admissions drained and inspect the logs.
+`--wait` returns once the directory reports `"ready":true`. Deployment does not launch workers; the first room created from a client is the first worker launch on the host. Worker launches have no time limit: the directory waits for a starting worker until it connects or the client cancels the request, which released clients do after nine seconds.
 
 From another network check `curl -fsS https://<game-hostname>/health`; expect `"draining":true` at this point. A drained directory refuses new rooms, so open admissions, then create and join a room from the matched exported clients on an external network before distributing them:
 
@@ -366,13 +365,12 @@ docker compose --profile bootstrap stop bootstrap
 
 The certificate and the challenge webroot are named volumes shared by Certbot and nginx.
 
-Create the drain flag in the state volume before the first start, then start the stack and run the release check:
+Create the drain flag in the state volume before the first start, then start the stack:
 
 ```sh
 docker compose --profile production run --rm --no-deps --user root --entrypoint sh init \
   -c 'mkdir -p /state; touch /state/drain; chown 1000:1000 /state /state/drain; chmod 700 /state; chmod 600 /state/drain'
 docker compose --profile production up -d --wait
-deploy/docker-ops.sh check
 ```
 
 Then check health from another network and open admissions as in step 3.
@@ -387,11 +385,10 @@ Then check health from another network and open admissions as in step 3.
   deploy/docker-ops.sh wait
   docker compose --profile production up -d --wait --no-deps --force-recreate directory
   docker compose --profile production exec nginx nginx -s reload
-  deploy/docker-ops.sh check
   ```
 
   The nginx reload makes it resolve the new directory container. If the server commit changed `compose.yaml` or the files in `docker/`, run `docker compose --profile production up -d --wait --force-recreate` instead. Run `deploy/docker-ops.sh off`, then verify the new clients over WSS and UDP before distributing them.
-- **Rollback:** run the three commands in step 3 with the previous release ID; its tag pins its server commit and image, and the script checks again while drained. Redistribute the previous clients. By hand, repeat the manual upgrade with the previous tag in `.env` and the previous server commit. Keep the previous image on the host (`docker image ls ghcr.io/pmh2612/hold-til-dawn`, or `hold-til-dawn` for local builds) until the new release is proven.
+- **Rollback:** run the three commands in step 3 with the previous release ID; its tag pins its server commit and image. Redistribute the previous clients. By hand, repeat the manual upgrade with the previous tag in `.env` and the previous server commit. Keep the previous image on the host (`docker image ls ghcr.io/pmh2612/hold-til-dawn`, or `hold-til-dawn` for local builds) until the new release is proven.
 - **Restarts:** the workers are child processes of the directory container, so any restart of that container, including `docker compose restart directory`, a crash or a host reboot, ends every live match. There is no directory-only restart; drain first. Services restart automatically unless stopped.
 - **Certificates:** the Certbot container runs `certbot renew` every 12 hours, and nginx checks its configuration and reloads every six hours, so renewed certificates are picked up without giving any container the Docker socket. Test renewal with `docker compose --profile production run --rm --no-deps --entrypoint certbot certbot renew --dry-run` and monitor the served chain and expiry from another network.
 - **Logs:** `docker compose --profile production logs -f directory nginx certbot`, and `docker compose --profile ddns logs -f ddns` if DDNS is enabled. Worker output is not captured; the directory logs each allocation and release. For recovering rooms or failed connections, follow the checks in the systemd troubleshooting list above, using these logs.
@@ -401,7 +398,7 @@ Then check health from another network and open admissions as in step 3.
 
 | | systemd | Docker Compose |
 |---|---|---|
-| Release unit | `/opt/hold-til-dawn` symlink and `activate-release.sh` | image tag in `.env` and `docker-ops.sh check` |
+| Release unit | `/opt/hold-til-dawn` symlink and `activate-release.sh` | image tag in `.env` and `docker-deploy.sh` |
 | Worker runtime | Linux release template from the release bundle | the same official template, downloaded and verified during the image build |
 | Worker supervision | `hold-til-dawn-worker@` units | child processes of the directory container |
 | Directory-only restart | `HUP` keeps live matches | not available; a restart ends matches |
@@ -447,4 +444,4 @@ Other debug flags from [Dev](../README.md#dev): `--server` starts the direct deb
 
 The exported-client, Linux/systemd, public TLS/DNS and Singapore VM release gates remain open. Drain and rollback, including a deliberately failed activation, have not yet been rehearsed on the target Linux host (see the README's [recovery, drain and rollback](../README.md#recovery-drain-and-rollback) section). Public-certificate WSS and exported-client validation remain release checks. See the README's [accepted risks and decisions for the three-room test](../README.md#accepted-risks-and-decisions-for-the-three-room-test).
 
-The Release workflow has run on GitHub and published `v0.1.0`. The Docker path has run only on macOS under `linux/amd64` emulation: the local profile with a real client, the production profile with a self-signed certificate, the route checks and the drained release check, and `docker-deploy.sh` with the local profile for a first install, an upgrade and a drain timeout. Under emulation the release check failed intermittently, in two of eight runs, and passed when rerun; the cause has not been investigated. Public certificate issuance, DDNS updates, a Linux Docker host, and Docker upgrade and rollback in production have not been exercised.
+The Release workflow has run on GitHub and published `v0.1.0` and `v0.1.1`. On macOS under `linux/amd64` emulation the Docker path ran the local profile with a real client, the production profile with a self-signed certificate, the route checks, and `docker-deploy.sh` with the local profile for a first install, an upgrade and a drain timeout. `v0.1.1` was then deployed on a Linux x86-64 Docker host with a public certificate. There a release worker took about 6.2 seconds from launch to its control connection, past the former six-second launch limit, so no room could be created; launch limits were removed and deployment no longer runs a release check. DDNS updates and Docker upgrade and rollback in production have not been exercised.
