@@ -139,6 +139,8 @@ static func can_craft(sim: GameSim, p, idx: int, tell: bool = true) -> bool:
 		why = "%s is locked" % [r[0]]
 	elif role >= 0 and int(p.role) != role:
 		why = "%s only" % GameSim.ROLES[role]
+	elif r[3] == "chest_key" and SimInventory.count(sim, p, "chest_key") > 0:
+		why = "Already owned"
 	elif r[3] == "base" and sim.phase == "night":
 		why = "Day only"
 	elif r[3] == "base" and sim.base_hp >= BASE_HP:
@@ -608,6 +610,14 @@ static func try_engineer_repair_interact(sim: GameSim, p) -> bool:
 	return false
 
 # Continues farming a nearby resource node after a single E tap, as long as the player stands still.
+static func gather_multiplier(weapon: String) -> float:
+	match weapon:
+		"hammer": return 1.35
+		"stone_spear": return 1.5
+		"long_spear": return 1.8
+		"titanium_blade", "stun_maul": return 2.25
+	return 1.0
+
 static func tick_gather(sim: GameSim, p, dt: float) -> void:
 	if p.state != 0 or p.inside or p.atk or p.channel > 0 or p.craft_idx >= 0 or p.get("tower_build_t", 0.0) > 0 or p.get("repair_kit_t", 0.0) > 0:
 		p.gathering = false
@@ -629,9 +639,9 @@ static func tick_gather(sim: GameSim, p, dt: float) -> void:
 		return
 	p.activity = "gather"
 	p.activity_target = nd.pos
-	p.gather_acc += 0.35 * dt
+	p.gather_acc += 0.35 * gather_multiplier(SimInventory.weapon_of(sim, p)) * dt
 	if p.gather_acc >= 1.0:
-		p.gather_acc = 0.0
+		p.gather_acc = fmod(p.gather_acc, 1.0)
 		sim.set_node_amount(nd, int(nd.amount) - 1)
 		SimInventory.add_to_player(p.inv, GameSim.RES[nd.type], 1)
 		if nd.amount <= 0 or SimInventory.room(sim, p, GameSim.RES[nd.type]) <= 0:

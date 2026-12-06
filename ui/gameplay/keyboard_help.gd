@@ -23,7 +23,7 @@ const ACTIONS = {
 	&"move_left": ["Move", MOVE, "MOVE LEFT", "{move}: move\nMouse: aim"],
 	&"move_down": ["Move", MOVE, "MOVE BACK", "{move}: move\nMouse: aim"],
 	&"move_right": ["Move", MOVE, "MOVE RIGHT", "{move}: move\nMouse: aim"],
-	&"interact": ["Interact", ACTION, "INTERACT", "Tap: gather (stand still) / repair\nChest: key + hold 2s\nHold: revive ally"],
+	&"interact": ["Interact", ACTION, "INTERACT", "Tap: gather / repair\nChest: reusable key + hold 2s\nHealer carrying flasks: aim\nHold: revive ally"],
 	&"build": ["Tower", ENGINEER, "PLACE TOWER", "Engineer | Build: 6s\nLMB: place; stay still\nRMB / Esc: cancel"],
 	&"enter_door": ["Enter", ENGINEER, "ENTER / LEAVE", "Engineer | Night only\nHold {enter_door} at intact door"],
 	&"pickup": ["Pick up", ACTION, "PICK UP", "Pick up nearby dropped\nitems (enemy or player)."],

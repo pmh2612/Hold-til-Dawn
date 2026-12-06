@@ -473,7 +473,7 @@ static func try_loot_chest(sim: GameSim, p, dt: float = 0.05) -> bool:
 		c.unlock_progress = minf(1, float(p.unlock_t) / CHEST_UNLOCK_TIME)
 		p.activity = "loot"
 		p.activity_target = c.pos
-		if float(p.unlock_t) + 0.00001 >= CHEST_UNLOCK_TIME and SimInventory.take(sim, p, "chest_key", 1):
+		if float(p.unlock_t) + 0.00001 >= CHEST_UNLOCK_TIME and SimInventory.count(sim, p, "chest_key") > 0:
 			c.opened = true
 			c.opened_at = float(sim.clock)
 			cancel_chest_unlock(sim, p)

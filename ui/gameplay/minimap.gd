@@ -92,8 +92,10 @@ func draw_minimap(c, vs, me) -> void:
 		c.draw_rect(cam_, Color(1, 1, 1, 0.35), false, 1)
 	# landmarks: a dot where each one's structure stands, named on the large map
 	self.draw_landmark_dots(ci, inside, _draw_minimap_to.bind(focus, mid, scale), big)
-	# Two states only: closed lid / raised lid, with the same warm colour.
+	# A chest is charted for the whole crew only after somebody unlocks it.
 	for chest in main.snap.get("sup", []):
+		if not chest[4]:
+			continue
 		var at: Vector2 = _draw_minimap_to(chest[1], focus, mid, scale)
 		if not inside.grow(-5).has_point(at):
 			continue

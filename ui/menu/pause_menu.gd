@@ -88,6 +88,9 @@ func timeout_ui() -> void:
 	vote_panel.position = ((main.get_viewport_rect().size - vote_panel.size) * 0.5).round()
 
 func escape_key() -> void:
+	if main.gameplay_hud.heal_aiming:
+		main.gameplay_hud.heal_aiming = false
+		return
 	var controls: ControlsPanel = main.front_end.controls_panel
 	if controls != null and controls.is_open():
 		controls.close()

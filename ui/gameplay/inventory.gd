@@ -229,17 +229,15 @@ func draw_slot(c, r: Rect2, s, selected: bool, key_) -> void:
 	if s == null:
 		return
 	self.draw_item_icon(c, s[0], r.get_center(), 2.0)
-	if s[1] > 1:
+	if s[1] > 1 and s[0] != "chest_key":
 		main.text(c, Vector2(r.position.x, r.end.y - 3), Cs.s(s[1]), 11, Color.WHITE, 2, r.size.x - 3, true)
 	if is_bow_slot:
 		# Show BOTH explosive arrow count (top-right, fiery orange) and normal arrow count (bottom-right, gold/INF).
 		# The active arrow mode gets a crisp highlight pill so the player sees at a glance which type will fire.
 		var exp_n: int = SimInventory.loaded_explosive(s)
-		var norm_n: int = SimInventory.loaded(s)
-		var is_starter: bool = SimInventory.is_starter_bow(s)
 		var mode_: int = SimInventory.bow_mode(s)
 		var exp_col := Color("FF9B45") if exp_n > 0 else Color(0.62, 0.48, 0.38, 0.7)
-		var norm_col := GOLD if (is_starter or norm_n > 0) else NEON_RED
+		var norm_col := GOLD
 		var exp_pill := Rect2(r.end.x - 24.0, r.position.y + 2.0, 22.0, 12.0)
 		var norm_pill := Rect2(r.end.x - 24.0, r.end.y - 14.0, 22.0, 12.0)
 		c.draw_rect(exp_pill, Color(0.85, 0.32, 0.08, 0.52) if mode_ == 1 else Color(0.05, 0.06, 0.09, 0.68))
@@ -252,13 +250,12 @@ func draw_slot(c, r: Rect2, s, selected: bool, key_) -> void:
 		c.draw_rect(norm_pill, Color(0.85, 0.66, 0.29, 0.34) if mode_ == 0 else Color(0.05, 0.06, 0.09, 0.68))
 		if mode_ == 0:
 			c.draw_rect(norm_pill, GOLD, false, 1.0)
-		var norm_txt: String = "INF" if is_starter else Cs.s(norm_n)
-		main.text(c, Vector2(norm_pill.position.x, norm_pill.end.y - 2.0), norm_txt, 9, Color.WHITE if (mode_ == 0 and (is_starter or norm_n > 0)) else norm_col, 2, norm_pill.size.x - 2.0, true)
+		main.text(c, Vector2(norm_pill.position.x, norm_pill.end.y - 2.0), "INF", 9, Color.WHITE if mode_ == 0 else norm_col, 2, norm_pill.size.x - 2.0, true)
 
 func item_label(s) -> String:
 	var name_: String = SimInventory.item_name(s[0])
 	if SimInventory.is_any_bow(s):
-		var norm_txt: String = "INF" if SimInventory.is_starter_bow(s) else Cs.s(SimInventory.loaded(s))
+		var norm_txt: String = "INF"
 		var exp_n: int = SimInventory.loaded_explosive(s)
 		if SimInventory.bow_mode(s) == 1:
 			return "%s | [Explosive: %d] | Normal: %s | RMB: switch" % [name_, exp_n, norm_txt]

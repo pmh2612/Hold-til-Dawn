@@ -24,7 +24,6 @@ func dev_args(args) -> void:
 			main.sim.set_count(me, "stone", 12)
 			main.sim.set_count(me, "titanium", 8)
 			main.sim.set_count(me, "bow", 1)
-			main.sim.set_count(me, "arrow", 10)
 			main.sim.set_count(me, "bandage", 2)
 			main.sim.unlock = 2
 		elif a_ == "--arsenal":
@@ -35,7 +34,6 @@ func dev_args(args) -> void:
 			me.inv[1] = ["titanium_blade", 1]
 			me.inv[2] = ["hammer", 1]
 			me.inv[3] = ["bow", 1]
-			main.sim.set_count(me, "arrow", 99)
 			me.sel = 0
 		elif a_ == "--walls":
 			# a wood and a stone wall beside door A, to look at

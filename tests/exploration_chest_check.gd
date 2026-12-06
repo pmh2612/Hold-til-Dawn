@@ -226,10 +226,10 @@ func run() -> void:
 	p.inter = true
 	s.try_loot_chest(p, 3)
 	check(not part_chest.opened and s.chest_contents_snapshot().size() == 0, "a key is mandatory and locked contents stay hidden")
-	s.set_count(p, "chest_key", 2)
+	s.set_count(p, "chest_key", 1)
 	p.inter = true
 	s.try_loot_chest(p, 1)
-	check(not part_chest.opened and p.unlock_t == 1 and s.count(p, "chest_key") == 2, "first second only progresses the lock without consuming a key")
+	check(not part_chest.opened and p.unlock_t == 1 and s.count(p, "chest_key") == 1, "first second only progresses the lock without consuming a key")
 	q.pos = part_chest.pos
 	q.inter = true
 	s.set_count(q, "chest_key", 1)
@@ -239,7 +239,7 @@ func run() -> void:
 	q.inter = false
 	p.inter = false
 	s.tick_players(0.01)
-	check(p.unlock_t == 0 and part_chest.unlocker == null and s.count(p, "chest_key") == 2, "release E cancels lock progress and keeps the key")
+	check(p.unlock_t == 0 and part_chest.unlocker == null and s.count(p, "chest_key") == 1, "release E cancels lock progress and keeps the key")
 	p.inter = true
 	s.try_loot_chest(p, 1)
 	p.pos += Vector2(8, 0)
@@ -250,7 +250,7 @@ func run() -> void:
 	s.try_loot_chest(p, 1)
 	p.invuln = 0
 	s.hurt(p, 1)
-	check(p.unlock_t == 0 and s.count(p, "chest_key") == 2, "damage cancels unlocking without spending keys")
+	check(p.unlock_t == 0 and s.count(p, "chest_key") == 1, "damage cancels unlocking without spending keys")
 	p.inter = true
 	s.try_loot_chest(p, 1)
 	p.atk = true
@@ -260,9 +260,9 @@ func run() -> void:
 	p.inter = true
 	s.phase = "night"
 	s.try_loot_chest(p, 1.99)
-	check(not part_chest.opened and s.count(p, "chest_key") == 2, "lock requires the full two seconds, including at night")
+	check(not part_chest.opened and s.count(p, "chest_key") == 1, "lock requires the full two seconds, including at night")
 	s.try_loot_chest(p, 0.01)
-	check(part_chest.opened and s.count(p, "chest_key") == 1 and p.open_chest == part_chest.id, "two seconds consumes exactly one key and opens the selection panel")
+	check(part_chest.opened and s.count(p, "chest_key") == 1 and p.open_chest == part_chest.id, "two seconds keeps the permanent key and opens the selection panel")
 	check(s.supplies_got() == 0 and s.count(p, "wood") == 0 and SimInventory.count_in(part_chest.slots, "wood") > 0, "unlocking takes no resources or radio parts automatically")
 	var view = s.chest_contents_snapshot().get(1)
 	check(view != null and view[1].size() == 8, "reachable unlocked chest publishes exactly eight slots")
@@ -344,10 +344,12 @@ func run() -> void:
 	s.try_build_radio(q, 1)
 	check(s.radio_parts_placed.count(1) == 3 and s.snapshot().rescue[3] == [1, 1, 1], "inserting carried parts at the radio consumes them from bag and occupies all three slots")
 	check(s.radio_builder == -1 and s.radio_build_t == 1, "negative bot IDs own the channel and a second teammate cannot speed it up")
-	s.set_count(helper, "wood", GameSim.RECIPES[0][1].wood)
-	s.set_count(q, "wood", GameSim.RECIPES[0][1].wood)
+	s.set_count(helper, "wood", GameSim.RECIPES[GameSim.recipe_idx("hammer")][1].wood)
+	s.set_count(helper, "stone", GameSim.RECIPES[GameSim.recipe_idx("hammer")][1].stone)
+	s.set_count(q, "wood", GameSim.RECIPES[GameSim.recipe_idx("hammer")][1].wood)
+	s.set_count(q, "stone", GameSim.RECIPES[GameSim.recipe_idx("hammer")][1].stone)
 	q.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
-	check(not s.can_craft(helper, 0, false) and s.can_craft(q, 0, false), "only the radio builder is prevented from crafting another item at the same time")
+	check(not s.can_craft(helper, GameSim.recipe_idx("hammer"), false) and s.can_craft(q, GameSim.recipe_idx("hammer"), false), "only the radio builder is prevented from crafting another item at the same time")
 	helper.inter = false
 	s.tick_players(0.01)
 	check(s.radio_builder == -1 and s.radio_build_t > 1, "radio repair continues without holding E")
@@ -414,9 +416,8 @@ func run() -> void:
 	s.set_count(q, "stone", 12)
 	s.finish_craft(q, GameSim.recipe_idx("bow"))
 	check(s.count(q, "bow") == 1 and s.count(q, "arrow") == 0, "crafting a day-one bow needs no titanium and gives no free arrows")
-	s.set_count(q, "wood", 2)
-	s.finish_craft(q, GameSim.recipe_idx("arrow"))
-	check(s.count(q, "arrow") == 5, "arrows are crafted separately and load into the empty bow")
+	q.sel = range(q.inv.size()).filter(func(i): return SimInventory.is_bow(q.inv[i]))[0]
+	check(GameSim.recipe_idx("arrow") < 0 and SimInventory.consume_bow_ammo(q) == "arrow", "crafted bow fires infinite normal arrows without a normal-arrow recipe")
 	var rk_idx: int = GameSim.recipe_idx("repair_kit")
 	check(is_equal_approx(s.player_craft_duration(q, 0), 3.0) and is_equal_approx(s.player_craft_duration(q, rk_idx), 3.0), "crafting uses normal three-second recipes including unified repair kit")
 	q.role = 2
@@ -433,8 +434,8 @@ func run() -> void:
 	q.role = 0
 	q.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
 	q.inv = SimInventory.empty_slots(8)
-	s.set_count(q, "wood", 4)
-	s.set_count(q, "stone", 4)
+	s.set_count(q, "wood", 10)
+	s.set_count(q, "stone", 10)
 	check(Bots.fetch_rescue_by_day(s, q, 0.05) and q.craft_idx >= 0 and GameSim.RECIPES[q.craft_idx][3] == "chest_key", "Scout bot still starts the chest key recipe after kit removal")
 	s.tick_craft(q, 3.0)
 	check(s.count(q, "chest_key") == 1 and s.count(q, "wood") == 0 and s.count(q, "stone") == 0, "bot chest key craft completes and spends the correct materials")

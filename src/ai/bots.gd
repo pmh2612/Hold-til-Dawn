@@ -752,8 +752,6 @@ static func bot_craft_plan(sim, p) -> Array:
 	if p.role == 0:
 		if sim.count(p, "bow") == 0:
 			plan.append(GameSim.recipe_idx("bow"))
-		if sim.count(p, "bow") > 0 and sim.count(p, "arrow") < 15:
-			plan.append(GameSim.recipe_idx("arrow"))
 		if not has_t0_melee:
 			plan.append(GameSim.recipe_idx("stone_spear"))
 	else:
@@ -778,9 +776,7 @@ static func bot_craft_plan(sim, p) -> Array:
 	if sim.count(p, "bandage") < 4:
 		plan.append(GameSim.recipe_idx("bandage"))
 	if p.role == 0:
-		if sim.count(p, "bow") > 0 and sim.count(p, "arrow") < 25:
-			plan.append(GameSim.recipe_idx("arrow"))
-		if not sim.radio_built and sim.count(p, "chest_key") < 2:
+		if not sim.radio_built and sim.count(p, "chest_key") == 0:
 			plan.append(GameSim.recipe_idx("chest_key"))
 	elif p.role == 1:
 		if sim.count(p, "healing_flask") < 4:

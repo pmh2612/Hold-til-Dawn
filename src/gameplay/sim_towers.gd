@@ -19,14 +19,11 @@ const TOWER_RANGE = GameSim.TOWER_RANGE
 const WALL_DOOR_GAP = GameSim.WALL_DOOR_GAP
 
 # --- towers (AGT-12, MEC-11, MEC-28) -------------------------------------
-# A tower goes anywhere outside the base on open land, except on a helicopter landing pad (FML-13) and
-# right in front of a door. Returns "" when the spot is fine, else what is wrong.
+# Towers can stand on landing pads and other open ground outside the base; keep door approaches clear.
 static func tower_spot_problem(pos: Vector2, world_) -> Variant:
 	if SimWorld.inside_base(pos, TOWER_R * T):
 		return "Build outside base"
 	for i in 3:
-		if pos.distance_to(Vector2(SimWorld.pad_pos(i))) < float(PAD_R) + TOWER_R * T:
-			return "Landing pad blocked"
 		if pos.distance_to(Vector2(GameSim.DOOR_POS[i])) < WALL_DOOR_GAP * T:
 			return "Keep 3 tiles from door"
 	if not IslandMap.on_land(pos, TOWER_R * T):

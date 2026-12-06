@@ -10,6 +10,9 @@ const T = Main.T
 var main: Main
 var help_open: bool = false
 var keyboard_help: KeyboardHelpUi
+var heal_aiming: bool = false
+# Keep a held E from starting farming/revival after confirming or cancelling a throw.
+var heal_interact_held: bool = false
 
 func _init(host: Main) -> void:
 	main = host
@@ -132,6 +135,12 @@ func gameplay_key(code) -> void:
 	if action == &"interact":
 		if main.craft_open and main.craft_panel.radio_mode:
 			main.craft_panel.repair_radio()
+		elif heal_aiming:
+			heal_aiming = false
+			heal_interact_held = true
+		elif can_aim_heal() and not main.inventory.ui_captures_mouse() and not has_interact_target():
+			heal_aiming = true
+			heal_interact_held = true
 		elif not main.inventory.ui_captures_mouse():
 			main.act("interact_tap")
 		return
@@ -221,6 +230,9 @@ func hotbar_wheel(step: int) -> void:
 		main.act("select", (int(me[25]) + step + GameSim.HOTBAR) % GameSim.HOTBAR)
 
 func gameplay_right_click() -> void:
+	if heal_aiming:
+		heal_aiming = false
+		return
 	if main.inventory.ui_captures_mouse():
 		return
 	var me = main.snap.ps.get(main.my_id)
@@ -228,8 +240,74 @@ func gameplay_right_click() -> void:
 	if slot != null and SimInventory.is_any_bow(slot):
 		main.act("toggle_bow_ammo", int(me[25]))
 		return
+	if can_aim_heal():
+		heal_aiming = true
+		return
 	var use: bool = slot != null and SimTacticalItems.is_tactical_use(Cs.s(slot[0]))
 	main.act("use_item" if use else "use_healing_flask", main.get_global_mouse_position())
+
+func can_aim_heal() -> bool:
+	var me = main.snap.get("ps", {}).get(main.my_id)
+	return me != null and int(me[1]) == 1 and int(me[5]) == 0 and not me[19] and int(me[26]) < 0 and InventoryUi.carried(me, "healing_flask") > 0 and main.snap.get("ph", "") in ["day", "dusk", "night"]
+
+func has_interact_target() -> bool:
+	# Use the replicated world, so the same E priority works in solo and hosted matches.
+	var me = main.snap.get("ps", {}).get(main.my_id)
+	if me == null:
+		return false
+	for id in main.snap.ps:
+		var ally = main.snap.ps[id]
+		if id != main.my_id and int(ally[5]) in [1, 2] and main.local_pos.distance_squared_to(Vector2(ally[2])) <= pow(1.5 * T, 2) and interaction_line_clear(Vector2(ally[2])):
+			return true
+	for chest in main.snap.get("sup", []):
+		if main.local_pos.distance_squared_to(Vector2(chest[1])) <= GameSim.CHEST_REACH * GameSim.CHEST_REACH and interaction_line_clear(Vector2(chest[1])):
+			return true
+	for node in main.snap.get("nodes", []):
+		if int(node[2]) > 0 and main.local_pos.distance_squared_to(Vector2(node[1])) <= pow(1.5 * T, 2) and interaction_line_clear(Vector2(node[1]), Vector2(node[1])):
+			return true
+	return false
+
+func interaction_line_clear(at: Vector2, ignore: Vector2 = Vector2.INF) -> bool:
+	if main.geometry.first_hit(main.local_pos, at, 0.0, true, ignore) != INF:
+		return false
+	for wall in SimWorld.wall_rects(SimWorld.open_mask(main.doors_open())):
+		if WorldGeometry.segment_box(main.local_pos, at, wall) < INF:
+			return false
+	return true
+
+func update_heal_aim() -> void:
+	if not main.bindings.held(&"interact"):
+		heal_interact_held = false
+	if heal_aiming and (not can_aim_heal() or main.inventory.ui_captures_mouse() or main.snap.get("room", {}).get("state", "playing") != "playing"):
+		heal_aiming = false
+
+func heal_aim_point() -> Vector2:
+	return main.local_pos + (main.get_global_mouse_position() - main.local_pos).limit_length(5.5 * T)
+
+func heal_aim_mouse(ev: InputEventMouseButton) -> bool:
+	if not heal_aiming or not ev.pressed:
+		return false
+	if ev.button_index == MOUSE_BUTTON_RIGHT:
+		heal_aiming = false
+		return true
+	if ev.button_index != MOUSE_BUTTON_LEFT:
+		return false
+	if can_aim_heal():
+		main.act("use_healing_flask", heal_aim_point())
+	heal_aiming = false
+	main.panel_click_held = true
+	return true
+
+func draw_heal_aim() -> void:
+	if not heal_aiming:
+		return
+	var at: Vector2 = heal_aim_point()
+	var valid: bool = IslandMap.on_land(at, 8.0) and main.geometry.navigation_segment_clear(main.local_pos, at, 0.0, SimWorld.wall_rects(SimWorld.open_mask(main.doors_open())), Vector2.INF)
+	var col := Color("7FD38A") if valid else Color("FF4C42")
+	main.draw_circle(at, SimTacticalItems.HEAL_RADIUS, Color(col, 0.14))
+	main.draw_arc(at, SimTacticalItems.HEAL_RADIUS, 0, TAU, 48, col, 1.5)
+	main.draw_dashed_line(main.local_pos - Vector2(0, Main.LIFT), at, Color(col, 0.65), 1.0, 6.0)
+	main.inventory.draw_item_icon(main, "healing_flask", at - Vector2(0, 10), 1.0)
 
 func draw_controls(c, vs: Vector2, _me) -> void:
 	if help_open:

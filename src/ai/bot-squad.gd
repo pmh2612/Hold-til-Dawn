@@ -636,7 +636,7 @@ func _expedition(sim, p) -> Dictionary:
 		var prep := 0.0
 		if (chest_id < 0 or not sim.chest_by_id(chest_id).opened) and sim.count(p, "chest_key") == 0:
 			prep = _travel(sim, p, BENCH) + GameSim.CRAFT_TIME + 7.0 * (
-				maxi(0, 2 - sim.count(p, "wood")) + maxi(0, 2 - sim.count(p, "stone")))
+				maxi(0, int(GameSim.RECIPES[CHEST_KEY][1].wood) - sim.count(p, "wood")) + maxi(0, int(GameSim.RECIPES[CHEST_KEY][1].stone) - sim.count(p, "stone")))
 		var return_seconds: float = pos.length() * 1.5 / sim.player_speed(p)
 		var seconds: float = _travel(sim, p, pos) + prep + return_seconds + GameSim.CHEST_UNLOCK_TIME + (8.0 if chest_id < 0 else 0.0)
 		var risk := _threats(sim, pos)

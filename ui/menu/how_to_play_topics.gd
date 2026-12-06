@@ -10,7 +10,7 @@ const TOPICS := [
 	{
 		"id": "keys_and_chests",
 		"title": "KEYS & CHESTS",
-		"text": "Open the workbench with {craft} and craft a Chest key: 4 wood and 4 stone. Stand by a locked chest and hold {interact} for 2 seconds. Moving, attacking or taking damage interrupts the unlock. Drag what you need into your bag.",
+		"text": "Craft one reusable key: 10 wood + 10 stone. Hold {interact} by a chest for 2 seconds, then drag loot into your bag. Only opened chests appear on the map.",
 	},
 	{
 		"id": "radio",
@@ -20,7 +20,7 @@ const TOPICS := [
 	{
 		"id": "roles",
 		"title": "ROLES",
-		"text": "Scout: starts with a bow and moves faster, the expedition runner. Engineer: repairs and builds towers. Healer: starts with healing flasks and revives faster. An online crew needs an Engineer before everyone marks Ready.",
+		"text": "Scout: faster, starts with a bow. Engineer: repairs and builds towers. Healer: carry a healing flask, press {interact} to aim, left-click to throw. Nearby interactions take priority. Bows have infinite normal arrows. An online crew needs an Engineer.",
 	},
 	{
 		"id": "repair_and_towers",

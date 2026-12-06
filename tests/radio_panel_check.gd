@@ -123,8 +123,8 @@ func _ready() -> void:
 			check(rect.position.y > panel.craft_category_button(vs, category).end.y and rect.end.y < panel.craft_panel_rect(vs).position.y + 330 and rect.end.x < panel.craft_detail(panel.craft_panel_rect(vs)).position.x, "recipe %d fits between the two tabs and bag" % i)
 			for other in choices:
 				check(other == i or not rect.intersects(panel.craft_card(vs, other)), "recipe %d does not overlap recipe %d" % [i, other])
-	check(seen.size() == GameSim.RECIPES.size() and seen.size() == 17, "all 17 recipes are visible across Weapons, Equipment and Armor, independent of unlock level")
-	check(game.inventory.item_label(["starter_bow", 1]).contains("INF") and game.inventory.item_label(["starter_bow", 1]).contains("Explosive: 0") and game.inventory.item_label(["bow", 1, 7, 3, 1]).contains("Explosive: 3") and game.inventory.item_label(["bow", 1, 7, 3, 1]).contains("Normal: 7"), "starter and crafted bow both display normal and explosive arrow counts")
+	check(seen.size() == GameSim.RECIPES.size() and seen.size() == 16, "all 16 recipes are visible across Weapons, Equipment and Armor, independent of unlock level")
+	check(game.inventory.item_label(["starter_bow", 1]).contains("INF") and game.inventory.item_label(["starter_bow", 1]).contains("Explosive: 0") and game.inventory.item_label(["bow", 1, 7, 3, 1]).contains("Explosive: 3") and game.inventory.item_label(["bow", 1, 7, 3, 1]).contains("Normal: INF"), "both bows display infinite normals and the actual explosive count")
 	check(game.inventory.item_label(["explosive_arrow", 3]).contains("Drag onto any Bow") and panel.craft_desc("explosive_arrow").size() >= 2, "explosive ammo explains bow loading and RMB switching")
 	panel.select_craft_category(0)
 	p.inv = SimInventory.empty_slots(8)
@@ -143,7 +143,7 @@ func _ready() -> void:
 	check(p.craft_idx < 0 and p.note == "" and s.count(p, "wood") == 20, "locked-day recipe cannot be crafted by its shortcut even with enough materials")
 	s.unlock = 0
 	refresh(game, p)
-	press(game, KEY_4)
+	press(game, KEY_1 + panel.craft_choices().find(GameSim.recipe_idx("bow")))
 	check(p.craft_idx == GameSim.recipe_idx("bow"), "bow is craftable from day one without titanium")
 	s.tick_craft(p, 3)
 	check(s.count(p, "bow") == 1 and s.count(p, "wood") == 20 - GameSim.RECIPES[GameSim.recipe_idx("bow")][1].wood and s.count(p, "stone") == 20 - GameSim.RECIPES[GameSim.recipe_idx("bow")][1].stone and s.count(p, "titanium") == 20, "bow charges its recipe cost and zero titanium")
@@ -156,10 +156,11 @@ func _ready() -> void:
 	check(p.craft_idx < 0 and p.note == "" and s.count(p, "herb") == 20, "Engineer flask shortcut stays disabled silently despite sufficient materials")
 	p.role = 1
 	refresh(game, p)
+	var flask_stone_before: int = s.count(p, "stone")
 	press(game, KEY_1 + flask_pos)
 	check(p.craft_idx == GameSim.recipe_idx("healing_flask"), "Healer flask shortcut enables at the unlocked workbench")
 	s.tick_craft(p, 3)
-	check(s.count(p, "healing_flask") == 1 and s.count(p, "herb") == 20 - GameSim.RECIPES[GameSim.recipe_idx("healing_flask")][1].herb and s.count(p, "titanium") == 20 - GameSim.RECIPES[GameSim.recipe_idx("healing_flask")][1].titanium, "Healer crafts one flask with the normal recipe cost")
+	check(s.count(p, "healing_flask") == 1 and s.count(p, "herb") == 20 - GameSim.RECIPES[GameSim.recipe_idx("healing_flask")][1].herb and s.count(p, "stone") == flask_stone_before - 3 and s.count(p, "titanium") == 20, "Healer crafts one flask using herbs and stone, without titanium")
 	p.role = 2
 	p.inv = SimInventory.empty_slots(8)
 	s.set_count(p, "wood", 7)
@@ -301,7 +302,7 @@ func check_inventory_upgrades(game: Main, p) -> void:
 	s.action(1, "toggle_bow_ammo", 0)
 	check(SimInventory.bow_mode(p.inv[0]) == 0, "RMB toggles crafted bow to normal arrows")
 	s.attack(p)
-	check(SimInventory.loaded(p.inv[0]) == 31 and SimInventory.loaded_explosive(p.inv[0]) == 20, "shooting in normal mode decrements normal arrows only")
+	check(SimInventory.loaded(p.inv[0]) == 32 and SimInventory.loaded_explosive(p.inv[0]) == 20, "normal shots are infinite and preserve loaded explosives")
 	p.inv[0] = ["starter_bow", 1]
 	p.inv[1] = ["arrow", 2]
 	s.move_slot(p, ["inv", 1, "inv", 0])
@@ -365,15 +366,15 @@ func check_inventory_upgrades(game: Main, p) -> void:
 			s.phase = phase_
 			p.role = role
 			p.inv = SimInventory.empty_slots(12)
-			s.set_count(p, "herb", GameSim.RECIPES[9][1].herb)
-			s.set_count(p, "titanium", GameSim.RECIPES[9][1].titanium)
+			s.set_count(p, "herb", GameSim.RECIPES[GameSim.recipe_idx("revive")][1].herb)
+			s.set_count(p, "titanium", GameSim.RECIPES[GameSim.recipe_idx("revive")][1].titanium)
 			refresh(game, p)
 			press(game, KEY_C)
 			check(not game.craft_open, "C outside base does not open crafting for %s during %s" % [GameSim.ROLES[role], phase_])
-			check(panel.craft_block(game.snap.ps[1], 9) == "Move to workbench" and not s.can_craft(p, 9, false) and not s.can_craft(p, 16, false), "crafting outside base is blocked for all recipes")
-			s.craft(p, 9)
+			check(panel.craft_block(game.snap.ps[1], GameSim.recipe_idx("revive")) == "Move to workbench" and not s.can_craft(p, GameSim.recipe_idx("revive"), false) and not s.can_craft(p, GameSim.recipe_idx("cargo_frame"), false), "crafting outside base is blocked for all recipes")
+			s.craft(p, GameSim.recipe_idx("revive"))
 			s.tick_craft(p, 3)
-			check(s.count(p, "revive") == 0 and s.count(p, "herb") == GameSim.RECIPES[9][1].herb, "no craft completes outside base")
+			check(s.count(p, "revive") == 0 and s.count(p, "herb") == GameSim.RECIPES[GameSim.recipe_idx("revive")][1].herb, "no craft completes outside base")
 	# Standing right at workbench allows crafting Revival kit, and Tab cannot open simultaneously with C.
 	s.phase = "day"
 	p.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
@@ -410,6 +411,6 @@ func check_inventory_upgrades(game: Main, p) -> void:
 	press(game, KEY_TAB)
 	check(game.inventory.bag_open and not game.inventory.bag_at_chest and game.inventory.bag_slots(Vector2(960, 540), game.snap.ps[1]).size() == p.inv.size(), "Tab away from storage shows personal bag only without 40-slot chest")
 	press(game, KEY_TAB)
-	s.craft(p, 9)
+	s.craft(p, GameSim.recipe_idx("revive"))
 	SimPlayers.reset_player(s, p)
 	check(p.bag_tier == 0 and p.inv.size() == 8, "new player reset restores the starting eight-slot bag")

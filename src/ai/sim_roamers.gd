@@ -11,6 +11,8 @@ const ROAM_PMAX = 0.65
 const VIEW_HALF = Vector2(15.0, 8.5) * T
 const CHEST_ACTIVATION_RANGE: float = 18.0 * T
 const CHEST_SPAWN_GAP: float = 0.8
+const BEACH_BAND: float = 6.0 * T
+const BEACH_ROAM_CHANCE: float = 0.2
 
 # constants shared with GameSim
 const GRUNT = GameSim.GRUNT
@@ -101,7 +103,7 @@ static func chest_patrol_spot(sim: GameSim, centre: Vector2) -> Vector2:
 static func roam_chance(pos) -> Variant:
 	# tiles from the nearest base wall (FML-16)
 	var d = SimWorld.wall_dist(pos) / T
-	return ROAM_PMAX * clampf((d - ROAM_D0) / (ROAM_D1 - ROAM_D0), 0.0, 1.0)
+	return ROAM_PMAX * clampf((d - ROAM_D0) / (ROAM_D1 - ROAM_D0), 0.0, 1.0) * (BEACH_ROAM_CHANCE if IslandMap.depth(pos) < BEACH_BAND else 1.0)
 
 static func spawn_roamers(sim: GameSim, p) -> void:
 	# Just outside this player's camera view, on the side away from the base.
@@ -110,7 +112,10 @@ static func spawn_roamers(sim: GameSim, p) -> void:
 	var at: Vector2 = p.pos + away * (VIEW_HALF.x + 2 * T) + side * sim.rng.randf_range(-4.0, 4.0) * T
 	if not IslandMap.on_land(at, 2 * T):
 		at = p.pos + side * (VIEW_HALF.x + 2 * T) * (1.0 if sim.rng.randf() < 0.5 else -1.0)
-	at = IslandMap.pull_inland(at, 2 * T)
+	# Ambient patrols prefer the interior; chest patrols above keep their actual coastal home.
+	at = IslandMap.pull_inland(at, BEACH_BAND)
+	if IslandMap.depth(at) < BEACH_BAND and sim.rng.randf() >= BEACH_ROAM_CHANCE:
+		return
 	for q in sim.players.values():
 		if absf(q.pos.x - at.x) < VIEW_HALF.x + T and absf(q.pos.y - at.y) < VIEW_HALF.y + T:
 			return
@@ -128,6 +133,13 @@ static func roamer_count(sim: GameSim) -> Variant:
 
 static func wander(sim: GameSim, e, dt) -> void:
 	if e.pos.distance_to(e.wander) < 4.0:
-		e.wander = e.home + Vector2.from_angle(sim.rng.randf() * TAU) * sim.rng.randf_range(0.0, 3.0) * T
+		for attempt in range(8):
+			var at: Vector2 = e.home + Vector2.from_angle(sim.rng.randf() * TAU) * sim.rng.randf_range(0.0, 3.0) * T
+			if not IslandMap.on_land(at, float(e.r)):
+				continue
+			if not e.has("chest_patrol") and IslandMap.depth(at) < BEACH_BAND and sim.rng.randf() >= BEACH_ROAM_CHANCE:
+				continue
+			e.wander = at
+			break
 	e.pos += (SimEnemies.enemy_waypoint(sim, e, e.wander) - e.pos).normalized() * minf(SimEnemies.movement_speed(sim, e) * 0.4 * dt, e.pos.distance_to(e.wander))
 	e.pos = SimWorld.push_out(e.pos, e.r)

@@ -1058,14 +1058,15 @@ func move(dt) -> void:
 	send_acc += dt
 	if send_acc >= 0.05:
 		send_acc = 0.0
+		gameplay_hud.update_heal_aim()
 		# from the body, not the feet
 		var aim = (get_global_mouse_position() - (local_pos - Vector2(0, LIFT))).angle()
 		var primary_attack: bool = inventory.filter_primary_attack(build_menu.filter_primary_attack(Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)))
-		var atk = playing and not reacting and not input_blocked and not inventory.ui_captures_mouse() and not panel_click_held and primary_attack
+		var atk = playing and not reacting and not input_blocked and not inventory.ui_captures_mouse() and not panel_click_held and not gameplay_hud.heal_aiming and primary_attack
 		var hand_item = me[7][int(me[25])]
 		if hand_item != null and SimTacticalItems.is_tactical_use(Cs.s(hand_item[0])):
 			atk = false
-		var inter = playing and not reacting and not input_blocked and not inventory.ui_captures_mouse() and bindings.held(&"interact")
+		var inter = playing and not reacting and not input_blocked and not inventory.ui_captures_mouse() and not gameplay_hud.heal_aiming and not gameplay_hud.heal_interact_held and bindings.held(&"interact")
 		var ent = playing and not reacting and not input_blocked and bindings.held(&"enter_door")
 		input_sequence += 1
 		if playing:
@@ -1123,11 +1124,17 @@ func _unhandled_input(input_event) -> void:
 			if ev.button_index == MOUSE_BUTTON_LEFT and ev.pressed:
 				panel_click_held = true
 			return
+		if gameplay_hud.heal_aim_mouse(ev):
+			return
 		if ev.pressed and ev.button_index == 1 and not inventory.ui_captures_mouse():
 			var me = snap.ps.get(my_id)
 			var hand = null if me == null else me[7][int(me[25])]
 			if hand != null and SimTacticalItems.is_tactical_use(Cs.s(hand[0])):
-				act("use_item", get_global_mouse_position())
+				if hand[0] == "healing_flask" and gameplay_hud.can_aim_heal():
+					gameplay_hud.heal_aiming = true
+					panel_click_held = true
+				else:
+					act("use_item", get_global_mouse_position())
 		if ev.pressed and ev.button_index == 2:
 			gameplay_hud.gameplay_right_click()
 
@@ -1472,6 +1479,7 @@ func _draw() -> void:
 	enemy_view.draw_telegraphs()
 	boss_fx_view.draw_ground_fx()
 	tactical_items.draw_tactical_areas()
+	gameplay_hud.draw_heal_aim()
 	survival_feedback.draw_construction_ground()
 	# from outside, the inside of the base is fogged over (src/world/view/base_fog.gd)
 	base_fog_view.tick_base_fog()
@@ -1539,7 +1547,7 @@ func _draw() -> void:
 	compound_boundaries.compound_boundary_items(items, Rect2(view))
 	lookouts.lookout_items(items, Rect2(view))
 	supplies.exploration_items(items, Rect2(view))
-	items.sort_custom(func(a_, b): return a_[0] < b[0])
+	items.sort_custom(depth_item_less)
 	var tnow = Time.get_ticks_msec() / 1000.0
 	for it in items:
 		if base_fog_view.hidden_item(it):
@@ -1729,6 +1737,17 @@ func door_gap(i) -> Variant:
 	var th = GameSim.WALL_IN + GameSim.WALL_OUT
 	var g = GameSim.DOOR_GAP
 	return [Rect2(-h.x - GameSim.WALL_OUT, -g, th, 2 * g), Rect2(-g, -h.y - GameSim.WALL_OUT, 2 * g, th), Rect2(h.x - GameSim.WALL_IN, -g, th, 2 * g)][i]
+
+# Wall ends and gate pillars share a depth. Quantize sub-pixel roundoff and always draw the
+# pillar after its wall at that depth; an unstable equal-key sort made the wall cover its lamp.
+static func depth_item_less(a_: Array, b: Array) -> bool:
+	var ay: int = roundi(float(a_[0]) * 1000.0)
+	var by: int = roundi(float(b[0]) * 1000.0)
+	if ay != by:
+		return ay < by
+	var a_rank: int = 0 if int(a_[1]) == 1 else 2 if int(a_[1]) == 8 else 1
+	var b_rank: int = 0 if int(b[1]) == 1 else 2 if int(b[1]) == 8 else 1
+	return a_rank < b_rank
 
 func wall_items(items, r, height, top, face) -> void:
 	# A horizontal wall is one item. A vertical wall is cut into 1-tile pieces so a player

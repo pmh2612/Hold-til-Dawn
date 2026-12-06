@@ -61,14 +61,14 @@ func _ready() -> void:
 	sim.set_count(p, "stone", 2)
 	var key: int = GameSim.recipe_idx("chest_key")
 	check(not sim.can_craft(p, key, false), "old two-wood/two-stone key cost is insufficient")
-	sim.set_count(p, "wood", 4)
-	sim.set_count(p, "stone", 4)
-	check(sim.can_craft(p, key, false), "four wood and four stone afford a key")
+	sim.set_count(p, "wood", 10)
+	sim.set_count(p, "stone", 10)
+	check(sim.can_craft(p, key, false), "ten wood and ten stone afford a reusable key")
 	sim.craft(p, key)
 	sim.tick_craft(p, 3.0)
 	check(sim.count(p, "chest_key") == 1 and sim.count(p, "wood") == 0 and sim.count(p, "stone") == 0, "craft completion spends the full new key cost")
 	check(GameSim.RECIPES[GameSim.recipe_idx("hammer")][1] == {"wood": 10, "stone": 6} and GameSim.RECIPES[GameSim.recipe_idx("bow")][1] == {"wood": 18, "stone": 12}, "entry weapons cost more without changing their unlocks")
-	check(GameSim.RECIPES[GameSim.recipe_idx("light_armour")][1] == {"wood": 12} and GameSim.RECIPES[GameSim.recipe_idx("stone_armour")][1] == {"wood": 12, "stone": 20}, "wood and stone armour use the configured costs")
+	check(GameSim.RECIPES[GameSim.recipe_idx("light_armour")][1] == {"wood": 12} and GameSim.RECIPES[GameSim.recipe_idx("stone_armour")][1] == {"wood": 10, "stone": 10}, "wood and stone armour use the configured costs")
 	check(GameSim.RECIPES[GameSim.recipe_idx("revive")][1] == {"herb": 6, "titanium": 6} and GameSim.RECIPES[GameSim.recipe_idx("cargo_frame")][1] == {"wood": 18, "stone": 10, "titanium": 4}, "equipment costs also increase")
 	sim.rng.seed = 42
 	for door in range(3):

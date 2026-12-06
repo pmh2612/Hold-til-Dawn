@@ -8,7 +8,7 @@ extends RefCounted
 # ingredients + ingredients -> result, the steps to follow and a Craft button. A number key still crafts at once.
 # The server decides (GameSim.CanCraft); the reasons shown here only mirror its rules.
 # the recipe shown on the right
-var craft_sel: int = 15 # Hammer leads the weapons list.
+var craft_sel: int = GameSim.recipe_idx("hammer") # Hammer leads the weapons list.
 var craft_category: int = 0
 var radio_mode: bool = false
 var field_mode: bool = false
@@ -25,7 +25,7 @@ func _init(host: Main) -> void:
 func craft_choices() -> Variant:
 	if craft_category == 0:
 		# Ordered by crafting tier / progression: Starter -> Day 1 -> Day 2 -> Post-Boss.
-		var ids := ["hammer", "arrow", "stone_spear", "bow", "long_spear", "stun_maul", "titanium_blade", "explosive_arrow"]
+		var ids := ["hammer", "stone_spear", "bow", "long_spear", "stun_maul", "titanium_blade", "explosive_arrow"]
 		var out: Array = []
 		for id in ids:
 			var idx: int = GameSim.recipe_idx(id)
@@ -147,8 +147,10 @@ func craft_desc(id) -> Variant:
 		var ranged: bool = s[3]
 		out.append("DMG " + num(s[0]) + " | " + num(s[1]) + "/s | " + ("Range " if ranged else "Reach ") + num(s[2]))
 		if id == "bow":
-			out.append("Holds 30 arrows + 12 explosive (fires first)")
-			out.append("Drag arrows onto Bow to load")
+			out.append("Normal arrows: INF")
+			out.append("Load explosive arrows | RMB: switch")
+		elif not ranged:
+			out.append("Gather x" + num(SimPlayers.gather_multiplier(id)))
 		return out
 	var k: int = 1
 	while k < GameSim.ARMOUR_ITEMS.size():
@@ -184,6 +186,8 @@ func craft_block(me, i: int) -> Variant:
 	var role: int = SimPlayers.craft_role(r)
 	if role >= 0 and int(me[1]) != role:
 		return "%s only" % GameSim.ROLES[role]
+	if id == "chest_key" and InventoryUi.carried(me, "chest_key") > 0:
+		return "Already owned"
 	if SimInventory.kind_of(id) == "armour" and GameSim.ARMOUR_ITEMS.find(id) <= int(me[9]):
 		return "Already worn"
 	if SimInventory.kind_of(id) == "bag" and GameSim.INV_SLOTS + GameSim.BAG_BONUS[GameSim.BAG_ITEMS.find(id)] <= me[7].size():

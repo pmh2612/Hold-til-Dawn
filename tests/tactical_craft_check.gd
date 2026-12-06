@@ -15,7 +15,7 @@ var field: Vector2 = Vector2(0, 640)
 
 # Hold the attack input through the real player tick, rather than calling attacks through cooldowns.
 func check_weapon_cadence() -> void:
-	var old_rates = {"fists": 1.5, "stone_spear": 1.5, "titanium_blade": 1.5, "hammer": 1.2, "long_spear": 1.0, "stun_maul": 0.65, "starter_bow": 1.0, "bow": 1.0}
+	var old_rates = {"fists": 1.5, "stone_spear": 1.5, "titanium_blade": 1.5, "hammer": 1.2, "long_spear": 1.0, "stun_maul": 0.65, "starter_bow": 1.5, "bow": 1.5}
 	var dt: float = 1.0 / 60.0
 	for role in range(3):
 		for weapon in old_rates:
@@ -42,7 +42,7 @@ func check_weapon_cadence() -> void:
 				gaps_ok = gaps_ok and gap >= expected_gap - 0.001 and gap <= expected_gap + dt + 0.001
 			check(gaps_ok, "%s / %s repeats attacks 50%% faster without bypassing cooldown" % [GameSim.ROLES[role], weapon])
 			if weapon in ["bow", "starter_bow"]:
-				check(sim.arrows.size() == strikes.size() and sim.count(p, "arrow") == 30 - (strikes.size() if weapon == "bow" else 0), "%s / %s fires once per attack with correct ammunition use" % [GameSim.ROLES[role], weapon])
+				check(sim.arrows.size() == strikes.size() and sim.count(p, "arrow") == 30, "%s / %s fires once per attack with correct ammunition use" % [GameSim.ROLES[role], weapon])
 			p.atk = false
 			var stopped: int = sim.audio_sequence
 			sim.tick_players(2.0)
@@ -58,11 +58,12 @@ func check_weapon_cadence() -> void:
 	p.atk = true
 	sim.tick_players(dt)
 	check(sim.arrows.size() == 1 and bool(sim.arrows[0].get("explosive", false)) and SimInventory.loaded_explosive(p.inv[0]) == 2, "first loaded explosive arrow fires from bow")
-	sim.clock += 0.61
-	sim.tick_players(0.61)
+	var shot_gap: float = SimPlayers.attack_interval("bow", int(p.role))
+	sim.clock += shot_gap - 0.01
+	sim.tick_players(shot_gap - 0.01)
 	check(sim.arrows.size() == 1 and SimInventory.loaded_explosive(p.inv[0]) == 2, "loaded explosive arrow cannot bypass bow cooldown")
-	sim.clock += 0.07
-	sim.tick_players(0.07)
+	sim.clock += 0.02
+	sim.tick_players(0.02)
 	check(sim.arrows.size() == 2 and bool(sim.arrows[1].get("explosive", false)) and SimInventory.loaded_explosive(p.inv[0]) == 1, "loaded explosive arrow fires again after bow cooldown")
 	p.atk = false
 
@@ -113,8 +114,8 @@ func boss_at(pos: Vector2) -> Variant:
 func _ready() -> void:
 	# try (GDScript has no exceptions; the body runs unguarded)
 	run()
-	print("TACTICAL CRAFT ALL OK ", checks)
-	get_tree().quit()
+	print("TACTICAL CRAFT %s %d" % ["FAILED" if Cs.failures else "ALL OK", checks])
+	get_tree().quit(1 if Cs.failures else 0)
 	# catch (Exception E) dropped
 
 func run() -> void:
@@ -127,7 +128,7 @@ func run() -> void:
 	p = sim.players[1]
 	ally = sim.players[2]
 	check_weapon_cadence()
-	check(GameSim.RECIPES.size() == 17 and not GameSim.ITEMS.has("wood_shield") and GameSim.recipe_idx("base") < 0 and GameSim.recipe_idx("repair_kit") >= 0, "17 approved recipes with unified repair kit, no separate base repair or shield")
+	check(GameSim.RECIPES.size() == 16 and not GameSim.ITEMS.has("wood_shield") and GameSim.recipe_idx("base") < 0 and GameSim.recipe_idx("repair_kit") >= 0, "16 approved recipes with unified repair kit, no separate base repair or shield")
 	for i in range(GameSim.RECIPES.size()):
 		reset()
 		p.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
@@ -143,7 +144,7 @@ func run() -> void:
 				p.role = role
 				check(not sim.can_craft(p, i, false), GameSim.ROLES[role] + " cannot craft healing flasks")
 				sim.action(1, "craft", i)
-				check(p.craft_idx < 0 and sim.count(p, "herb") == 9 and sim.count(p, "titanium") == 3, "direct non-Healer craft request cannot spend flask materials")
+				check(p.craft_idx < 0 and sim.count(p, "herb") == 6 and sim.count(p, "stone") == 3, "direct non-Healer craft request cannot spend flask materials")
 			p.role = 1
 		if id == "hammer":
 			for role in range(3):
@@ -171,12 +172,12 @@ func run() -> void:
 	p.role = 1
 	p.pos = GameSim.WORKBENCH_POS + Vector2(0, 24)
 	sim.unlock = 1
-	give("herb", 9)
-	give("titanium", 3)
-	sim.craft(p, 13)
+	give("herb", 6)
+	give("stone", 3)
+	sim.craft(p, GameSim.recipe_idx("healing_flask"))
 	p.role = 2
 	sim.tick_craft(p, 3)
-	check(sim.count(p, "healing_flask") == 0 and sim.count(p, "herb") == 9 and sim.count(p, "titanium") == 3, "losing the Healer role before completion prevents flask output without charging materials")
+	check(sim.count(p, "healing_flask") == 0 and sim.count(p, "herb") == 6 and sim.count(p, "stone") == 3, "losing the Healer role before completion prevents flask output without charging materials")
 	reset()
 	give("haste_tonic", 2)
 	var normal_speed: float = sim.player_speed(p)
@@ -323,7 +324,7 @@ func run() -> void:
 	sim.attack(p)
 	check(SimInventory.loaded_explosive(p.inv[1]) == 2 and SimInventory.loaded(p.inv[1]) == 5, "bow prioritizes explosive arrows ahead of normal arrows")
 	sim.tick_arrows(0.2)
-	check(grunt.hp == 142.0 and b.hp == 142.0 and float(grunt.get("slow_until", 0.0)) > float(sim.clock) and p.hp == p.maxhp, "explosive arrow deals 58 AoE DMG (2-tile radius) + slow, no friendly fire")
+	check(grunt.hp == 150.0 and b.hp == 150.0 and float(grunt.get("slow_until", 0.0)) > float(sim.clock) and p.hp == p.maxhp, "explosive arrow deals 50 AoE DMG (2-tile radius) + slow, no friendly fire")
 	check(sim.arrows.size() == 0, "explosive projectile consumed on impact")
 	# Exhaust remaining explosive arrows, then verify bow seamlessly switches to normal arrows
 	sim.attack(p)
@@ -331,7 +332,7 @@ func run() -> void:
 	sim.arrows.clear()
 	check(SimInventory.loaded_explosive(p.inv[1]) == 0 and SimInventory.loaded(p.inv[1]) == 5, "all explosive arrows fire before any normal arrow is spent")
 	sim.attack(p)
-	check(sim.arrows.size() == 1 and not bool(sim.arrows[0].get("explosive", false)) and SimInventory.loaded(p.inv[1]) == 4, "after explosive arrows run out, bow fires loaded normal arrows")
+	check(sim.arrows.size() == 1 and not bool(sim.arrows[0].get("explosive", false)) and SimInventory.loaded(p.inv[1]) == 5, "after explosive arrows run out, bow fires infinite normal arrows")
 	reset()
 	p.inv[0] = ["bow", 1]
 	p.inv[1] = ["explosive_arrow", 1]

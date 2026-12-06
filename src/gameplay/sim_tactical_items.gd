@@ -4,7 +4,7 @@ extends RefCounted
 # Part of GameSim (game_sim.gd); in the C# version this was src/gameplay/GameSim.TacticalItems.cs.
 # Rules only: the match state lives on GameSim, passed in as `sim`.
 const MAX_VINE_TRAPS: int = 12
-const EXPLOSIVE_ARROW_DAMAGE: float = 58.0
+const EXPLOSIVE_ARROW_DAMAGE: float = 50.0
 const EXPLOSIVE_ARROW_RADIUS: float = 2.0
 const EXPLOSIVE_ARROW_SLOW: float = 1.5
 const HASTE_DURATION: float = 30.0
@@ -57,7 +57,7 @@ static func tactical_description(id) -> Variant:
 		return ["%d AoE DMG | Roots group %.1fs" % [int(VINE_TRAP_DAMAGE), VINE_TRAP_ROOT], "%d DMG + %.1fs slow vs Boss" % [int(VINE_TRAP_BOSS_DAMAGE), VINE_TRAP_BOSS_SLOW]]
 	if id == "poison_flask":
 		return ["%d DMG/s | Speed -50%%" % int(POISON_PULSE_DAMAGE * 2.0), "Toxic cloud | %ds" % int(POISON_DURATION)]
-	return ["+8 HP/s | 5s"] if id == "healing_flask" else ["Speed +20%% | Immune %ds" % int(HASTE_DURATION)] if id == "haste_tonic" else ["Hold {interact} 2s: unlock", "Single use"] if id == "chest_key" else ["+100 HP: base / door / tower", "Engineer only | 3s channel"] if id == "repair_kit" else []
+	return ["+8 HP/s | 5s", "{interact}: aim | LMB: throw"] if id == "healing_flask" else ["Speed +20%% | Immune %ds" % int(HASTE_DURATION)] if id == "haste_tonic" else ["Hold {interact} 2s: unlock", "Reusable"] if id == "chest_key" else ["+100 HP: base / door / tower", "Engineer only | 3s channel"] if id == "repair_kit" else []
 
 static func player_speed(sim: GameSim, p) -> float:
 	var speed: float = float(SPEED) * (1.2 if int(p.role) == 0 else 1.0) * (1.2 if p.get("haste_until", 0.0) > float(sim.clock) else 1.0)

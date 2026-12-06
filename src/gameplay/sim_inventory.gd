@@ -4,9 +4,9 @@ extends RefCounted
 # Part of GameSim (game_sim.gd); in the C# version this was src/gameplay/GameSim.Inventory.cs.
 # Rules only: the match state lives on GameSim, passed in as `sim`.
 const STACK: int = 20
-# Bows hold unlimited arrows: slot layout is [id, 1, normal_arrows, explosive_arrows, mode]
-# where mode is 0 (normal arrows) or 1 (explosive arrows). Both crafted Bow and Scout's Starter bow
-# accept unlimited explosive arrows; crafted Bow also auto-loads unlimited normal arrows.
+# Bow slot: [id, 1, legacy_normal_arrows, explosive_arrows, mode].
+# Every bow fires infinite normal arrows. Only explosive ammunition is consumed.
+# Keep the existing wire layout so inventory transfers and older slots remain compatible.
 const UNLIMITED_QUIVER: int = 999999
 
 # constants shared with GameSim
@@ -95,11 +95,8 @@ static func toggle_bow_ammo(sim: GameSim, p, slot_idx: int = -1) -> bool:
 		p.inv[idx] = bow_slot(norm_n, exp_n, 1, id_)
 		SimPlayers.note(sim, p, "Explosive arrows (%d)" % [exp_n])
 		return true
-	if is_bow(s) and norm_n <= 0 and count_in(p.inv, "arrow") <= 0:
-		SimPlayers.note(sim, p, "No normal arrows")
-		return false
 	p.inv[idx] = bow_slot(norm_n, exp_n, 0, id_)
-	SimPlayers.note(sim, p, "Normal arrows (%s)" % ["INF" if is_starter_bow(s) else str(norm_n)])
+	SimPlayers.note(sim, p, "Normal arrows: INF")
 	return true
 
 # Consumes one arrow for the selected bow according to its active arrow mode.
@@ -115,20 +112,7 @@ static func consume_bow_ammo(p) -> String:
 			var next_mode: int = 1 if next_exp > 0 else 0
 			p.inv[int(p.sel)] = bow_slot(norm_n, next_exp, next_mode, id_)
 			return "explosive_arrow"
-		if is_starter_bow(selected):
-			return "arrow"
-		if norm_n > 0:
-			var next_norm: int = norm_n - 1
-			var next_mode: int = 0 if (next_norm > 0 or count_in(p.inv, "arrow") > 0 or exp_n <= 0) else 1
-			p.inv[int(p.sel)] = bow_slot(next_norm, exp_n, next_mode, id_)
-			return "arrow"
-		if take_from(p.inv, "arrow", 1):
-			return "arrow"
-		if exp_n > 0:
-			var next_exp: int = exp_n - 1
-			p.inv[int(p.sel)] = bow_slot(0, next_exp, 1 if next_exp > 0 else 0, id_)
-			return "explosive_arrow"
-		return ""
+		return "arrow"
 	if take_from(p.inv, "arrow", 1):
 		return "arrow"
 	return ""
