@@ -264,7 +264,7 @@ One Compose stack runs the directory with its three workers in one container, ng
 
 ### 1. Build the image and matched clients
 
-Run the **Release** workflow from the game repository Actions tab using **Run workflow**. Select the game revision, enter a unique `release_id` and the public `game_hostname`, and run it. The workflow pushes `ghcr.io/pmh2612/hold-til-dawn:<release_id>` to GHCR and publishes a GitHub Release containing the matched macOS universal zip, Windows x86-64 zip and `RELEASE` manifest. On the host, use the server commit that the selected game revision pins, which `git -C multiplayer-server rev-parse HEAD` prints in a checkout of that revision. The macOS build is unsigned or ad-hoc signed, as in a local build.
+Run the **Release** workflow from the game repository Actions tab using **Run workflow**. Select the game revision, enter a unique `release_id` and the public `game_hostname`, and run it. The workflow pushes `ghcr.io/pmh2612/hold-til-dawn:<release_id>` to GHCR and publishes a GitHub Release containing the matched macOS universal zip, Windows x86-64 zip and `RELEASE` manifest. The host deploy script in step 3 finds the rest from the release: the lobby hostname in the `RELEASE` asset and the server commit in the submodule that the release tag pins. The macOS build is unsigned or ad-hoc signed, as in a local build.
 
 As an alternative, on the build machine check out the game revision to release with its submodule, fetch the SDK, then build the image and desktop clients from that same revision:
 
@@ -286,38 +286,74 @@ docker save hold-til-dawn:<release-id> | ssh <host> docker load
 
 ### 2. Prepare the host
 
-Install Docker Engine and the Compose plugin with the distribution's method. Clone the server repository at the recorded commit; every later command runs in this checkout:
+Install Docker Engine and the Compose plugin with the distribution's method, then clone the server repository; every later command runs in this checkout:
 
 ```sh
 git clone https://github.com/nangsontay/hold-til-dawn-server.git
 cd hold-til-dawn-server
-git checkout <server-commit>
 ```
-
-Create the gitignored `.env` with the public hostname and the release image, and the worker key. For a CI image, use `ghcr.io/pmh2612/hold-til-dawn:<release_id>` in place of the local image tag:
-
-```sh
-printf 'GAME_HOST=%s\nHTD_IMAGE=%s\n' <game-hostname> hold-til-dawn:<release-id> > .env
-(umask 077; openssl rand -hex 32 > worker.key)
-```
-
-For the CI path, run `docker compose --profile production pull` from the server checkout after setting `HTD_IMAGE`. If the GHCR package is private, first run `docker login ghcr.io` on the host with credentials permitted to read it. This pull replaces the local `docker save | ssh` transfer.
-
-Compose reads `.env` automatically and refuses to start if `GAME_HOST` or `HTD_IMAGE` is missing. Shell variables override `.env`, so unset any stale `GAME_HOST` or `HTD_IMAGE` in the operator shell. A one-shot root `init` container copies `worker.key` into a private volume owned by the unprivileged directory user with mode 0600 each time the stack starts; keep the host file private as well and never commit or distribute it.
 
 Permit inbound TCP 80 and 443 and UDP 7778–7780. The production profile does not publish TCP 2567. Docker publishes ports through its own packet-filter rules, which can bypass host firewall front-ends such as ufw, so check reachability from another network.
 
-### 3. DNS and the first certificate
-
-With a static IP, point the A record for `<game-hostname>` at the host. With a dynamic IP, start the DDNS updater first. Copy [`ddns.conf.example`](https://github.com/nangsontay/hold-til-dawn-server/blob/main/deploy/ddns.conf.example) to `ddns.conf`, set `DDNS_NAME`, `DDNS_ZONE`, `DDNS_SERVER` and `DDNS_IP_URL`, and set `DDNS_KEY_FILE=/config/ddns.key`. Put the TSIG key in `ddns.key` with mode 0600. The `DDNS_CONFIG` and `DDNS_KEY` variables select other host paths. Then:
+With a static IP, point the A record for `<game-hostname>` at the host. With a dynamic IP, start the DDNS updater first. Copy [`ddns.conf.example`](https://github.com/nangsontay/hold-til-dawn-server/blob/main/deploy/ddns.conf.example) to `ddns.conf`, set `DDNS_NAME`, `DDNS_ZONE`, `DDNS_SERVER` and `DDNS_IP_URL`, and set `DDNS_KEY_FILE=/config/ddns.key`. Put the TSIG key in `ddns.key` with mode 0600. The `DDNS_CONFIG` and `DDNS_KEY` variables select other host paths. Every Compose command needs `GAME_HOST` and `HTD_IMAGE`, so before the first deploy create `.env` with the release values; the deploy script keeps its other lines. Then:
 
 ```sh
+printf 'GAME_HOST=%s\nHTD_IMAGE=%s\n' <game-hostname> ghcr.io/pmh2612/hold-til-dawn:<release_id> > .env
 docker compose --profile ddns up -d --build ddns
 docker compose --profile ddns logs ddns
 dig @<authoritative-server> <game-hostname> A +short
 ```
 
 The updater runs the existing [`update-dns.sh`](https://github.com/nangsontay/hold-til-dawn-server/blob/main/deploy/update-dns.sh) immediately and every five minutes, and keeps running independently of the production services.
+
+### 3. Deploy a release
+
+Once DNS resolves to the host, deploy a release published by the Release workflow. The same commands perform the first install, an upgrade and a rollback:
+
+```sh
+git fetch origin
+git checkout --detach origin/main
+deploy/docker-deploy.sh <release_id> --email <operator-email>
+```
+
+The first two commands bring in the current [`docker-deploy.sh`](https://github.com/nangsontay/hold-til-dawn-server/blob/main/deploy/docker-deploy.sh). Run them before every deploy: the script then checks out the server commit the release pins, which may predate the script, as `v0.1.0`'s does. The script performs the manual steps in step 4, in this order:
+
+- It reads GitHub Release `<release_id>` of `pmh2612/Hold-til-Dawn` without credentials: the lobby hostname from its `RELEASE` asset and the server commit from the submodule that the release tag pins. The image is `ghcr.io/pmh2612/hold-til-dawn:<release_id>`.
+- It stops if `.env` already names a different `GAME_HOST`, unless given `--change-host`. It ignores `GAME_HOST` and `HTD_IMAGE` set in the shell, with a warning.
+- It stops if tracked files in the checkout are modified, then fetches and checks out the server commit, detached, and creates `worker.key` if it is absent. It runs from a temporary copy of itself, so the checkout can remove or change the script.
+- It pulls the images. If the certificates volume holds no certificate for the hostname, it issues one through the bootstrap nginx, or through the running nginx if there is one. That is the only use of `--email`; `CERTBOT_EMAIL` also works.
+- If the directory is running, it drains and waits for live matches to end, polling for about `--wait-timeout` seconds (default 3600). If the directory is not running, it creates the drain flag instead.
+- It sets `GAME_HOST` and `HTD_IMAGE` in `.env`, keeping any other lines, then recreates the whole stack with `up -d --wait --force-recreate`, so nginx and Certbot restart too, and runs `deploy/docker-ops.sh check`. It prints the release page with the matched clients, the image, the server commit and the command that opens admissions.
+
+If a step before the recreation fails, including a wait that times out, the script checks out the previous commit again and leaves `.env` and the running containers unchanged. Admissions stay drained if it had drained them; run the script again to keep waiting, or reopen with `deploy/docker-ops.sh off`. If the recreation or the release check fails, admissions stay drained on the new release; inspect the logs, then fix and rerun, or deploy the previous release.
+
+`--wait` returns once the directory reports `"ready":true`. [`docker-ops.sh check`](https://github.com/nangsontay/hold-til-dawn-server/blob/main/deploy/docker-ops.sh) requires a drained directory with no leases, runs the directory compatibility check, then launches and closes an authenticated worker on all three slots, and leaves admissions drained. If it fails, keep admissions drained and inspect the logs.
+
+From another network check `curl -fsS https://<game-hostname>/health`; expect `"draining":true` at this point. A drained directory refuses new rooms, so open admissions, then create and join a room from the matched exported clients on an external network before distributing them:
+
+```sh
+deploy/docker-ops.sh off
+```
+
+If the room fails, drain again with `deploy/docker-ops.sh on` and deploy the previous release.
+
+If the GHCR package is private, first run `docker login ghcr.io` on the host with credentials permitted to read it. To rehearse on a workstation, run the script with `COMPOSE_FILE=compose.yaml:compose.local.yaml COMPOSE_PROFILES=local`. It then uses the `hold-til-dawn-local` Compose project, skips the certificate and nginx, advertises 127.0.0.1 and leaves `.env` untouched. It still checks out the release's server commit, so in a game checkout the submodule then shows as modified. Stop the rehearsal with the `down` command in the server README's local debug section. In production the script refuses to run while `COMPOSE_FILE` or `COMPOSE_PROJECT_NAME` still names the local rehearsal.
+
+### 4. Manual steps
+
+The script performs these steps. Use them for a locally built image, which the script cannot deploy, or to repair a partial run.
+
+Check out the recorded server commit, then create the gitignored `.env` with the public hostname and the release image, and the worker key. For a CI image, use `ghcr.io/pmh2612/hold-til-dawn:<release_id>` in place of the local image tag:
+
+```sh
+git checkout <server-commit>
+printf 'GAME_HOST=%s\nHTD_IMAGE=%s\n' <game-hostname> hold-til-dawn:<release-id> > .env
+(umask 077; openssl rand -hex 32 > worker.key)
+```
+
+For the CI path, run `docker compose --profile production pull` from the server checkout after setting `HTD_IMAGE`. This pull replaces the local `docker save | ssh` transfer.
+
+Compose reads `.env` automatically and refuses to start if `GAME_HOST` or `HTD_IMAGE` is missing. Shell variables override `.env`, so unset any stale `GAME_HOST` or `HTD_IMAGE` in the operator shell. A one-shot root `init` container copies `worker.key` into a private volume owned by the unprivileged directory user with mode 0600 each time the stack starts; keep the host file private as well and never commit or distribute it.
 
 TLS nginx cannot start before a certificate exists, so a bootstrap nginx serves only HTTP-01 challenges on TCP 80 for the first issuance. Once DNS resolves to the host:
 
@@ -330,8 +366,6 @@ docker compose --profile bootstrap stop bootstrap
 
 The certificate and the challenge webroot are named volumes shared by Certbot and nginx.
 
-### 4. Start drained, check and open
-
 Create the drain flag in the state volume before the first start, then start the stack and run the release check:
 
 ```sh
@@ -341,18 +375,12 @@ docker compose --profile production up -d --wait
 deploy/docker-ops.sh check
 ```
 
-`--wait` returns once the directory reports `"ready":true`. [`docker-ops.sh check`](https://github.com/nangsontay/hold-til-dawn-server/blob/main/deploy/docker-ops.sh) requires a drained directory with no leases, runs the directory compatibility check, then launches and closes an authenticated worker on all three slots, and leaves admissions drained. If it fails, keep admissions drained and inspect the logs.
-
-From another network check `curl -fsS https://<game-hostname>/health`; expect `"draining":true` at this point. Open admissions, then create and join a room from the matched exported clients on an external network before distributing them:
-
-```sh
-deploy/docker-ops.sh off
-```
+Then check health from another network and open admissions as in step 3.
 
 ### 5. Operate
 
 - **Drain:** `deploy/docker-ops.sh on` stops new rooms. `deploy/docker-ops.sh wait [seconds]` waits until no worker leases remain (default 3600 seconds), and `deploy/docker-ops.sh shutdown [seconds]` waits and then stops the directory. The drain flag persists in the state volume across restarts and reboots.
-- **Upgrade:** build and move the new image and build its matched clients as in step 1, and check out the new server commit in the host checkout. Then drain and wait, edit `HTD_IMAGE` in `.env` to the new tag, and recreate the directory:
+- **Upgrade:** run the Release workflow for the new game revision, then the three commands in step 3 with the new release ID. Open admissions and verify the new clients over WSS and UDP before distributing them. To upgrade by hand, for example to a locally built image, build and move the new image and build its matched clients as in step 1, and check out the new server commit in the host checkout. Then drain and wait, edit `HTD_IMAGE` in `.env` to the new tag, and recreate the directory:
 
   ```sh
   deploy/docker-ops.sh on
@@ -362,8 +390,8 @@ deploy/docker-ops.sh off
   deploy/docker-ops.sh check
   ```
 
-  The nginx reload makes it resolve the new directory container. If the server commit changed `compose.yaml` or the files in `docker/`, run `docker compose --profile production up -d --wait --force-recreate` instead. Verify the new clients over WSS and UDP, then `deploy/docker-ops.sh off`.
-- **Rollback:** repeat the upgrade with the previous tag in `.env` and the previous server commit, checking again while drained, and redistribute the previous clients. Keep the previous image on the host (`docker image ls hold-til-dawn`) until the new release is proven.
+  The nginx reload makes it resolve the new directory container. If the server commit changed `compose.yaml` or the files in `docker/`, run `docker compose --profile production up -d --wait --force-recreate` instead. Run `deploy/docker-ops.sh off`, then verify the new clients over WSS and UDP before distributing them.
+- **Rollback:** run the three commands in step 3 with the previous release ID; its tag pins its server commit and image, and the script checks again while drained. Redistribute the previous clients. By hand, repeat the manual upgrade with the previous tag in `.env` and the previous server commit. Keep the previous image on the host (`docker image ls ghcr.io/pmh2612/hold-til-dawn`, or `hold-til-dawn` for local builds) until the new release is proven.
 - **Restarts:** the workers are child processes of the directory container, so any restart of that container, including `docker compose restart directory`, a crash or a host reboot, ends every live match. There is no directory-only restart; drain first. Services restart automatically unless stopped.
 - **Certificates:** the Certbot container runs `certbot renew` every 12 hours, and nginx checks its configuration and reloads every six hours, so renewed certificates are picked up without giving any container the Docker socket. Test renewal with `docker compose --profile production run --rm --no-deps --entrypoint certbot certbot renew --dry-run` and monitor the served chain and expiry from another network.
 - **Logs:** `docker compose --profile production logs -f directory nginx certbot`, and `docker compose --profile ddns logs -f ddns` if DDNS is enabled. Worker output is not captured; the directory logs each allocation and release. For recovering rooms or failed connections, follow the checks in the systemd troubleshooting list above, using these logs.
@@ -419,4 +447,4 @@ Other debug flags from [Dev](../README.md#dev): `--server` starts the direct deb
 
 The exported-client, Linux/systemd, public TLS/DNS and Singapore VM release gates remain open. Drain and rollback, including a deliberately failed activation, have not yet been rehearsed on the target Linux host (see the README's [recovery, drain and rollback](../README.md#recovery-drain-and-rollback) section). Public-certificate WSS and exported-client validation remain release checks. See the README's [accepted risks and decisions for the three-room test](../README.md#accepted-risks-and-decisions-for-the-three-room-test).
 
-The CI workflow has not yet run on GitHub. The Docker path has run only on macOS under `linux/amd64` emulation: the local profile with a real client, and the production profile with a self-signed certificate, the route checks and the drained release check. Public certificate issuance, DDNS updates, a Linux Docker host, and Docker upgrade and rollback have not been exercised.
+The Release workflow has run on GitHub and published `v0.1.0`. The Docker path has run only on macOS under `linux/amd64` emulation: the local profile with a real client, the production profile with a self-signed certificate, the route checks and the drained release check, and `docker-deploy.sh` with the local profile for a first install, an upgrade and a drain timeout. Under emulation the release check failed intermittently, in two of eight runs, and passed when rerun; the cause has not been investigated. Public certificate issuance, DDNS updates, a Linux Docker host, and Docker upgrade and rollback in production have not been exercised.
