@@ -19,7 +19,7 @@ The C# version is kept on the `csharp-demo` branch.
 
 ## Play
 
-Start with the [gameplay guide](docs/gameplay-guide.md) for the first day, radio expeditions, night defense and default controls. **How to play**, on the title screen or the Esc pause screen, explains eight topics with current key bindings and short recorded clips. The **Controls** panel, on the title screen or the Esc pause screen, changes the keyboard bindings; they are saved in `user://keybinds.cfg`.
+Start with the [gameplay guide](docs/gameplay-guide.md) for the first day, radio expeditions, night defense and default controls. **How to play**, on the title screen or the Esc pause screen, explains eight topics with current key bindings and short recorded clips. The **Controls** panel, on the title screen or the Esc pause screen, changes the keyboard bindings; they are saved in `user://keybinds.cfg`. A splash screen (the team, then the game logo) plays on the first launch only (any key skips it; delete `user://splash_seen` to see it again), and **Credits** on the title screen lists the team.
 
 Open the desktop build and set your callsign and role. **Play Solo** opens the local crew lobby even if the directory is offline. You lead the crew, starting with Medium difficulty and no automatic bots. Choose zero to four teammates and their roles in the crew slots, then select **Start Expedition**. **Leave** returns you to the title screen. During the match, Esc closes any open panel first, then opens the solo pause screen. **Leave Match** returns you to the title screen.
 

@@ -69,6 +69,7 @@ class DashedPanel extends PanelContainer:
 			draw_line(Vector2(w - 1, y), Vector2(w - 1, minf(y + 5, h)), dash_color)
 
 var audio_credits: AcceptDialog
+var credits: AcceptDialog
 ## The one Controls panel, shared by the title screen and the pause screen; build_ui creates it.
 var controls_panel: ControlsPanel
 var how_to_play_panel: HowToPlayPanel
@@ -446,7 +447,7 @@ func build_ui() -> void:
 	build_directory_ui()
 	var small_buttons := HBoxContainer.new()
 	menu.add_child(small_buttons)
-	for entry in [["CONTROLS", func(): controls_panel.open()], ["HOW TO PLAY", func(): how_to_play_panel.open()], ["AUDIO CREDITS", show_audio_credits]]:
+	for entry in [["CONTROLS", func(): controls_panel.open()], ["HOW TO PLAY", func(): how_to_play_panel.open()], ["CREDITS", show_credits], ["AUDIO CREDITS", show_audio_credits]]:
 		var small_btn = self.ui_button(entry[0])
 		small_btn.custom_minimum_size.y = 26
 		small_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -739,6 +740,14 @@ func ui_button(value, primary = null) -> Variant:
 	if primary:
 		self.style_primary(button)
 	return button
+
+func show_credits() -> void:
+	if credits == null:
+		credits = AcceptDialog.new()
+		credits.title = "Credits"
+		credits.dialog_text = "HOLD 'TIL DAWN\n\nTeam\nMai Thien Ngon\nPham Minh Hieu\nVu Duc Viet Anh\n\nAudio and font licences: see AUDIO CREDITS\non the title screen."
+		main.add_child(credits)
+	credits.popup_centered(Vector2i(520, 320))
 
 func show_audio_credits() -> void:
 	if audio_credits == null:

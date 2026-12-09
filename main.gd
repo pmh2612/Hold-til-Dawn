@@ -853,6 +853,11 @@ func _ready() -> void:
 	if loading:
 		await get_tree().process_frame
 		loading.finish()
+	# the splash opens on the first launch only; automation flags and headless runs skip it
+	if DisplayServer.get_name() != "headless" and args.is_empty() and not Splash.seen():
+		var splash := Splash.new()
+		add_child(splash)
+		await splash.play()
 	for a_ in args:
 		if a_.begins_with("--shot="):
 			shot_path = a_.substr(7)
