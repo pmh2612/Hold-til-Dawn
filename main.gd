@@ -819,24 +819,24 @@ func _ready() -> void:
 		if direct_autojoin:
 			_join()
 		return
-	if animated_loading and DisplayServer.get_name() != "headless":
+	# The splash covers startup and the assets load behind it; automation flags keep the loading screen.
+	var splash: Splash = null
+	var playing: Signal
+	if animated_loading and not headless:
 		initializing = true
 		loading = LoadingOverlay.new()
 		add_child(loading)
 		loading.cancelled.connect(func(): _back_to_menu(""))
-		await loading.present("LOADING ISLAND")
-		if geometry == null:
-			# No active nodes or renderer resources are touched by this worker.
-			var layout_data := WorldGeometry.read_layout()
-			preparation_thread = Thread.new()
-			if preparation_thread.start(func(): return WorldGeometry.new([], layout_data)) != OK:
-				get_tree().quit(1)
-				return
-			while preparation_thread.is_alive(): await get_tree().process_frame
-			geometry = preparation_thread.wait_to_finish()
-			preparation_thread = null
-		loading.heading = "LOADING ASSETS"
-		if not await loading.preload_assets(_loading_asset_paths()):
+		if args.is_empty():
+			splash = Splash.new()
+			splash.hold()
+			add_child(splash)
+			playing = splash.finished
+			splash.play()
+		else:
+			await loading.present("LOADING ISLAND")
+		var loaded: bool = await _startup_loading()
+		if not loaded:
 			push_error("Could not preload game assets")
 			get_tree().quit(1)
 			return
@@ -850,14 +850,14 @@ func _ready() -> void:
 	hud.move_child(chat_ui, hud.get_node("ResultScreen").get_index())
 	_setup_directory(args)
 	initializing = false
-	if loading:
+	# the title screen is drawn under the splash before it fades out over it
+	if splash:
+		await RenderingServer.frame_post_draw
+		splash.release()
+		await playing
+	elif loading:
 		await get_tree().process_frame
 		loading.finish()
-	# the splash opens on the first launch only; automation flags and headless runs skip it
-	if DisplayServer.get_name() != "headless" and args.is_empty() and not Splash.seen():
-		var splash := Splash.new()
-		add_child(splash)
-		await splash.play()
 	for a_ in args:
 		if a_.begins_with("--shot="):
 			shot_path = a_.substr(7)
@@ -2068,6 +2068,19 @@ func _prepare_local_match() -> void:
 		game.say(error)
 		_clear_loading()
 	_on_snap(GameSim.snapshot_for(game.snapshot(), my_id))
+
+func _startup_loading() -> bool:
+	if geometry == null:
+		# No active nodes or renderer resources are touched by this worker.
+		var layout_data := WorldGeometry.read_layout()
+		preparation_thread = Thread.new()
+		if preparation_thread.start(func(): return WorldGeometry.new([], layout_data)) != OK:
+			return false
+		while preparation_thread.is_alive(): await get_tree().process_frame
+		geometry = preparation_thread.wait_to_finish()
+		preparation_thread = null
+	loading.heading = "LOADING ASSETS"
+	return await loading.preload_assets(_loading_asset_paths())
 
 func _loading_asset_paths() -> PackedStringArray:
 	var paths: Dictionary = {}

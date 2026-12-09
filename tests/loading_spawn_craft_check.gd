@@ -34,11 +34,9 @@ func _ready() -> void:
 	add_child(game)
 	var has_display := DisplayServer.get_name() != "headless"
 	if has_display:
-		check(game.initializing and game.loading.active, "loading is visible before island preparation")
-		while game.initializing and game.loading.animation_frames < 8: await get_tree().process_frame
-		await capture("res://.tmp/island-loading.png")
-		while game.initializing or game.loading.active: await get_tree().process_frame
-		check(game.geometry != null and game.loading.animation_frames >= 8 and game.preparation_thread == null, "loading keeps animating while the background island and assets load")
+		check(game.initializing and not game.loading.active, "startup loads behind the splash, not the loading screen")
+		while game.initializing: await get_tree().process_frame
+		check(game.geometry != null and game.preparation_thread == null, "the island and assets load while the splash plays")
 	game.set_physics_process(false)
 	game.start_solo()
 	game.act("start")
