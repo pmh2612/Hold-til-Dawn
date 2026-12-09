@@ -82,9 +82,9 @@ func _fade(from: float) -> float:
 
 func _draw_surface() -> void:
 	var out := 1.0 - clampf((elapsed - (end_at - END_FADE)) / END_FADE, 0.0, 1.0)
-	surface.draw_rect(Rect2(Vector2.ZERO, surface.size), Color(BG, out))
 	if _skipping:
 		out *= 1.0 - clampf((elapsed - _skip_start) / SKIP_FADE, 0.0, 1.0)
+	surface.draw_rect(Rect2(Vector2.ZERO, surface.size), Color(BG, out))
 	draw_logo(surface, surface.size, maxf(1.0 - _fade(FIRST_LOGO_END), _fade(TEAM_END)) * out)
 	draw_team(surface, surface.size, minf(_fade(FIRST_LOGO_END), 1.0 - _fade(TEAM_END)) * out)
 	if elapsed >= 1.0 and end_at <= DURATION:
