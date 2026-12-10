@@ -1,8 +1,8 @@
 class_name Splash
 extends CanvasLayer
-# Splash shown at every startup while the game loads behind it. It opens on the game logo, which
-# is also the engine boot screen (application/boot_splash, art/ui/boot_splash.png), so the hand-over
-# from the engine is seamless, then shows the team card and returns to the logo.
+# Splash shown at every startup while the game loads behind it: the team card first, then the game
+# logo. The team card is also the engine boot screen (application/boot_splash, art/ui/boot_splash.png),
+# and the logo stays until the title screen is ready, then fades out over it.
 
 signal finished
 
@@ -13,10 +13,9 @@ const TEXT := Color("E7E4D8")
 const GOLD := Color("D9A94A")
 const DIM := Color("8499AC")
 const TEAM := ["A GAME BY", "Mai Thien Ngon", "Pham Minh Hieu", "Vu Duc Viet Anh"]
-const FIRST_LOGO_END := 0.8
-const TEAM_END := 3.4
+const TEAM_END := 2.6
 const FADE := 0.8
-const DURATION := 6.2
+const DURATION := 5.0
 const END_FADE := 0.6
 const SKIP_FADE := 0.25
 
@@ -85,12 +84,12 @@ func _draw_surface() -> void:
 	if _skipping:
 		out *= 1.0 - clampf((elapsed - _skip_start) / SKIP_FADE, 0.0, 1.0)
 	surface.draw_rect(Rect2(Vector2.ZERO, surface.size), Color(BG, out))
-	draw_logo(surface, surface.size, maxf(1.0 - _fade(FIRST_LOGO_END), _fade(TEAM_END)) * out)
-	draw_team(surface, surface.size, minf(_fade(FIRST_LOGO_END), 1.0 - _fade(TEAM_END)) * out)
+	draw_logo(surface, surface.size, _fade(TEAM_END) * out)
+	draw_team(surface, surface.size, (1.0 - _fade(TEAM_END)) * out)
 	if elapsed >= 1.0 and end_at <= DURATION:
 		_spaced(surface, HINT, Vector2(surface.size.x * 0.5, surface.size.y - 28), 13, 0, Color(DIM, out))
 
-## The team card, the middle of the splash.
+## The team card, which opens the splash; tools/make_boot_splash.gd renders it to the boot screen image.
 static func draw_team(c: CanvasItem, size: Vector2, alpha: float) -> void:
 	if alpha <= 0.0: return
 	var centre := size * 0.5
